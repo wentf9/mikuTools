@@ -4,16 +4,16 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/wentf9/xops-cli/core/domain/execution"
+	"github.com/wentf9/xops-cli/core/internal/sshnet/dial/chanconn"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
-// idempotentStdinPipe 使 StdinPipe.Close 幂等，并吞掉快速退出命令已关通道引发的 io.EOF/net.ErrClosed。
+// idempotentStdinPipe 使 StdinPipe.Close 幂等，并收敛快速退出命令或父跳断连引发的良性关闭错误。
 type idempotentStdinPipe struct {
 	w         io.WriteCloser
 	closeOnce sync.Once
@@ -27,7 +27,7 @@ func (p *idempotentStdinPipe) Write(b []byte) (int, error) {
 func (p *idempotentStdinPipe) Close() error {
 	p.closeOnce.Do(func() {
 		err := p.w.Close()
-		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		if chanconn.IsBenignCloseErr(err) {
 			err = nil
 		}
 		p.closeErr = err

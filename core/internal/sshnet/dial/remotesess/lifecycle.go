@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"io"
-	"net"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -316,7 +314,7 @@ func (s *Session) Close() error {
 		} else if s.sshSess != nil {
 			sessErr = s.sshSess.Close()
 		}
-		if errors.Is(sessErr, io.EOF) || errors.Is(sessErr, net.ErrClosed) {
+		if chanconn.IsBenignCloseErr(sessErr) {
 			sessErr = nil
 		}
 		chanconn.WaitBounded(s.currentPumpsDone(), chanconn.CloseGraceTimeout)

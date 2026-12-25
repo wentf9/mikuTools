@@ -412,7 +412,7 @@ func (c *WatchedConn) Close() error {
 		c.mu.Unlock()
 		c.signalAbort(false)
 		chErr := c.ch.Close()
-		if errors.Is(chErr, io.EOF) || errors.Is(chErr, net.ErrClosed) {
+		if IsBenignCloseErr(chErr) {
 			chErr = nil
 		}
 		<-c.watcherDone

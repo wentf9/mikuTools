@@ -4,7 +4,6 @@ package dialconn
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"slices"
 	"sync"
@@ -219,12 +218,12 @@ func (c *TransportConn) Close() error {
 		c.alive.Store(false)
 		c.lifeNursery.Cancel(ports.ErrClosed)
 		cErr := c.client.Close()
-		if errors.Is(cErr, net.ErrClosed) || errors.Is(cErr, io.EOF) {
+		if chanconn.IsBenignCloseErr(cErr) {
 			cErr = nil
 		}
 		var rErr error
 		if c.rawConn != nil {
-			if err := c.rawConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.EOF) {
+			if err := c.rawConn.Close(); err != nil && !chanconn.IsBenignCloseErr(err) && !errors.Is(cErr, err) {
 				rErr = err
 			}
 		}
