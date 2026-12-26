@@ -24,6 +24,7 @@ type TUIStartRequest struct {
 	InitialNode     string
 	RefreshInterval algebraic.Option[algebraic.Duration]
 	NoAltScreen     bool
+	ZModemOverride  algebraic.Option[domzmodem.SessionOverride]
 	Stdin           io.Reader
 	Stdout          io.Writer
 	Stderr          io.Writer

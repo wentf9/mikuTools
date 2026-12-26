@@ -3,6 +3,7 @@ package cmdops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -18,6 +19,7 @@ type tuiArgs struct {
 	initialNode string
 	refresh     algebraic.Option[algebraic.Duration]
 	noAltScreen bool
+	zmodem      clikit.ZModemFlags
 }
 
 func RunTUI(ctx context.Context, rt *clikit.Runtime, args []string) int {
@@ -34,6 +36,14 @@ func RunTUI(ctx context.Context, rt *clikit.Runtime, args []string) int {
 	if jsonOut {
 		return rt.Fail(clikit.ExitUsage, true, i18n.EF(clikit.ErrUsage, i18n.KeyCLIInteractiveNoJSON, i18n.Str("mode", "tui")))
 	}
+	zmOverride, zErr := clikit.ResolveZModemSessionOverride(rt, parsed.zmodem)
+	if zErr != nil {
+		code := clikit.ExitUsage
+		if errors.Is(zErr, clikit.ErrNotConfigured) {
+			code = clikit.ExitGeneral
+		}
+		return rt.Fail(code, jsonOut, zErr)
+	}
 	if rt.Hooks.RunTUI == nil {
 		return rt.Fail(clikit.ExitGeneral, jsonOut, i18n.EF(clikit.ErrNotConfigured, i18n.KeyCLIHookNotConfigured, i18n.Str("hook", "RunTUI")))
 	}
@@ -44,12 +54,17 @@ func RunTUI(ctx context.Context, rt *clikit.Runtime, args []string) int {
 		InitialNode:     parsed.initialNode,
 		RefreshInterval: parsed.refresh,
 		NoAltScreen:     parsed.noAltScreen,
+		ZModemOverride:  zmOverride,
 		Stdin:           rt.Stdin,
 		Stdout:          rt.Stdout,
 		Stderr:          rt.Stderr,
 	}
 	if err := rt.Hooks.RunTUI(ctx, req); err != nil {
-		return rt.Fail(clikit.ExitGeneral, jsonOut, err)
+		code := rt.Fail(clikit.ExitGeneral, jsonOut, err)
+		if !jsonOut && rt.Stderr != nil && clikit.IsUnsupportedDirectTTYError(err) {
+			_, _ = fmt.Fprintln(rt.Stderr, rt.StderrStyle(false).Hint(rt.Loc().T(i18n.KeyCLIHintZModemDirectTTY)))
+		}
+		return code
 	}
 	return clikit.ExitOK
 }
@@ -76,11 +91,19 @@ func parseTUIArgs(args []string) (tuiArgs, error) {
 	if len(parsed.Positionals) > 0 {
 		return tuiArgs{}, i18n.EF(clikit.ErrUsage, i18n.KeyCLIUnexpectedArg, i18n.BoundStr("arg", parsed.Positionals[0]))
 	}
+	zm, err := clikit.FinalizeZModemFlags(out.zmodem)
+	if err != nil {
+		return tuiArgs{}, err
+	}
+	out.zmodem = zm
 	return out, nil
 }
 
 func applyTUIOccurrence(occ cliflag.Occurrence, out *tuiArgs) error {
 	if handled, err := clikit.ApplyCommonOccurrence(occ, &out.common); handled || err != nil {
+		return err
+	}
+	if handled, err := clikit.ApplyZModemOccurrence(occ, &out.zmodem); handled || err != nil {
 		return err
 	}
 	switch occ.ID {

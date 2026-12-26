@@ -270,7 +270,15 @@ func FinishExecOutcomeWithHintsAndTrace(
 		rt.WriteErr(diag)
 	}
 	rt.WriteErrorHints(runErr)
+	writeZModemExecHint(rt, loc, runErr)
 	return code
+}
+
+func writeZModemExecHint(rt *clikit.Runtime, loc *i18n.Localizer, runErr error) {
+	if rt == nil || rt.Stderr == nil || loc == nil || !loc.IsValid() || !clikit.IsUnsupportedDirectTTYError(runErr) {
+		return
+	}
+	_, _ = fmt.Fprintln(rt.Stderr, rt.StderrStyle(false).Hint(loc.T(i18n.KeyCLIHintZModemDirectTTY)))
 }
 
 func ReportCleanupError(rt *clikit.Runtime, err error, exitCode *int) {

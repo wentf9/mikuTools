@@ -173,6 +173,11 @@ cli.help.ssh: |
     --priv / --sudo / --su / --doas  显式启用远端提权（--priv 按节点/模板配置提权或回落 auto；或 --privilege <auto|sudo|su|doas|none>；可选 --privilege-user、--privilege-prompt-pattern）
     --password-ref <s/i> / --prompt-password / --privilege-non-interactive  提权密码凭据库引用、强制交互式提示（覆盖节点引用与登录复用），或仅允许免密 NOPASSWD 快速失败
     --remember [--alias <name>] / --no-remember  连接认证成功后保存已验目标与凭据（覆盖默认自动记忆设置；--no-remember 跳过本次记忆提示）
+    --zmodem / --no-zmodem           显式启用（命中原生 OpenSSH ControlMaster 时失败关闭）或禁用交互会话内联 ZMODEM rz/sz 拦截
+    --zmodem-dir <dir>               覆盖内联 ZMODEM 下载保存目录（支持 ~/）
+    --zmodem-picker <mode>           覆盖远端 rz 本地文件选择器模式：auto | native | tui | prompt
+    --zmodem-overwrite <mode>        覆盖内联 ZMODEM 下载冲突策略：ask | no-clobber | rename | force | overwrite | resume
+    --zmodem-no-confirm              跳过内联 ZMODEM 下载前的交互确认提示
     --policy <profile>               安全策略配置档：direct_operator | strict_operator | strict_agent
     --lang <zh|en>                   界面语言：zh | en
     --color <auto|always|never>      彩色输出模式：auto | always | never
@@ -896,6 +901,11 @@ cli.help.tui: |
     --node <id>                  初始聚焦的目标节点 ID
     --refresh <duration>         指标与投影刷新周期（如 2s）
     --no-alt-screen              禁用交替屏幕缓冲区
+    --zmodem / --no-zmodem       显式启用或禁用 TUI 接管 SSH 会话的内联 ZMODEM rz/sz 拦截
+    --zmodem-dir <dir>           覆盖 TUI 接管 SSH 会话的 ZMODEM 下载目录（支持 ~/）
+    --zmodem-picker <mode>       覆盖远端 rz 本地文件选择器模式：auto | native | tui | prompt
+    --zmodem-overwrite <mode>    覆盖内联 ZMODEM 下载冲突策略：ask | no-clobber | rename | force | overwrite | resume
+    --zmodem-no-confirm          跳过 TUI 接管 SSH 会话中内联 ZMODEM 下载前的交互确认
     --policy <profile>           安全策略配置档：direct_operator | strict_operator | strict_agent
     --lang <zh|en>               界面语言：zh | en
     --color <auto|always|never>  彩色输出模式：auto | always | never（never 启用无障碍单色主题）

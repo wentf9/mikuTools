@@ -173,6 +173,11 @@ cli.help.ssh: |
     --priv / --sudo / --su / --doas  Explicitly elevate privileges (--priv uses node/profile privilege or auto; or --privilege <auto|sudo|su|doas|none>; optional --privilege-user, --privilege-prompt-pattern)
     --password-ref <s/i> / --prompt-password / --privilege-non-interactive  Privilege Vault ref, forced interactive prompt (overrides node ref/login reuse), or passwordless-only NOPASSWD fail-fast
     --remember [--alias <name>] / --no-remember  Save verified target & credentials (overrides auto-remember setting; --no-remember skips prompt)
+    --zmodem / --no-zmodem           Force-enable (fails closed on native OpenSSH ControlMaster) or disable inline ZMODEM rz/sz interception
+    --zmodem-dir <dir>               Override local download directory for inline ZMODEM transfers (supports ~/)
+    --zmodem-picker <mode>           Override local file picker for remote rz: auto | native | tui | prompt
+    --zmodem-overwrite <mode>        Override download conflict policy: ask | no-clobber | rename | force | overwrite | resume
+    --zmodem-no-confirm              Skip interactive confirmation prompt for inline ZMODEM downloads
     --policy <profile>               Policy profile: direct_operator | strict_operator | strict_agent
     --lang <zh|en>                   Display language: zh | en
     --color <auto|always|never>      Color output mode: auto | always | never
@@ -896,6 +901,11 @@ cli.help.tui: |
     --node <id>                  Initial focused node ID
     --refresh <duration>         Metrics/projection refresh interval (e.g. 2s)
     --no-alt-screen              Disable alternate screen buffer
+    --zmodem / --no-zmodem       Force-enable or disable inline ZMODEM rz/sz interception for SSH takeover sessions
+    --zmodem-dir <dir>           Override local download directory for SSH takeover ZMODEM transfers (supports ~/)
+    --zmodem-picker <mode>       Override local file picker for remote rz: auto | native | tui | prompt
+    --zmodem-overwrite <mode>    Override download conflict policy: ask | no-clobber | rename | force | overwrite | resume
+    --zmodem-no-confirm          Skip interactive confirmation prompt for SSH takeover ZMODEM downloads
     --policy <profile>           Policy profile: direct_operator | strict_operator | strict_agent
     --lang <zh|en>               Display language: zh | en
     --color <auto|always|never>  Color output mode: auto | always | never (never enables monochrome theme)

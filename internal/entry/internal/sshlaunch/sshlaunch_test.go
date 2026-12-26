@@ -9,6 +9,8 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
 	"github.com/wentf9/xops-cli/core/domain/option"
+	"github.com/wentf9/xops-cli/core/domain/pathalg"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/entry/internal/sshlaunch"
 )
@@ -184,5 +186,117 @@ func TestRunExplicitSession_ThreadsExplicitForwardX11(t *testing.T) {
 	}
 	if !runSSHStub.lastRunSSH.ExplicitForwardX11 || !runSSHStub.lastRunSSH.CLIOptions.ForwardX11().OrElse(false) {
 		t.Fatalf("RunSSHRequest 未透传 ExplicitForwardX11/CLIOptions: %+v", runSSHStub.lastRunSSH)
+	}
+}
+
+type stubInteractiveOnly struct {
+	lastInteractive engine.InteractiveSSHRequest
+}
+
+func (s *stubInteractiveOnly) InteractiveSSH(_ context.Context, req engine.InteractiveSSHRequest) (execution.ExecutionOutcome, error) {
+	s.lastInteractive = req
+	return execution.NewOutcomeCompleted(execution.NewExitCode(0), false)
+}
+
+func TestRunExplicitSessionAndTakeover_ThreadsZModemOverride(t *testing.T) {
+	dlDir, err := pathalg.ParseLocalDir("/tmp/zmodem-dl")
+	if err != nil {
+		t.Fatalf("ParseLocalDir: %v", err)
+	}
+	ov, err := domzmodem.NewSessionOverride(domzmodem.SessionOverrideSpec{
+		Enabled:         algebraic.Some(true),
+		DownloadDir:     algebraic.Some(dlDir),
+		ConfirmDownload: algebraic.Some(false),
+		Overwrite:       algebraic.Some(domzmodem.OverwriteRename),
+		FilePicker:      algebraic.Some(domzmodem.FilePickerTUI),
+	})
+	if err != nil {
+		t.Fatalf("NewSessionOverride: %v", err)
+	}
+	rc := engine.RemoteCall{
+		TargetInput: engine.TargetInput{
+			TargetSpec: "web",
+			CLIOptions: option.UnsetOptionLayer(),
+		},
+	}
+
+	// 1. ExplicitSessionClient receives ZModemOverride directly.
+	explicitStub := &stubExplicitAndInteractive{}
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), explicitStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:     rc,
+		ZModemOverride: algebraic.Some(ov),
+	}); err != nil {
+		t.Fatalf("RunExplicitSession(ExplicitSessionClient): %v", err)
+	}
+	gotExpOv, ok := explicitStub.lastExplicit.ZModemOverride.Get()
+	if !ok || !gotExpOv.Equal(ov) {
+		t.Fatalf("ExplicitSSHSessionRequest.ZModemOverride mismatch: ok=%v got=%+v want=%+v", ok, gotExpOv, ov)
+	}
+
+	// 2. InteractiveSessionClient fallback preserves ZModemOverride when no remote command is set.
+	interStub := &stubInteractiveOnly{}
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), interStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:     rc,
+		ZModemOverride: algebraic.Some(ov),
+	}); err != nil {
+		t.Fatalf("RunExplicitSession(InteractiveSessionClient fallback): %v", err)
+	}
+	gotInterOv, ok := interStub.lastInteractive.ZModemOverride.Get()
+	if !ok || !gotInterOv.Equal(ov) {
+		t.Fatalf("Interactive fallback ZModemOverride mismatch: ok=%v got=%+v", ok, gotInterOv)
+	}
+
+	// 3. RunSSH-only fallback must fail closed when ZModemOverride is Some (never silently drop).
+	runSSHStub := &stubRunSSHOnly{}
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), runSSHStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:     rc,
+		ZModemOverride: algebraic.Some(ov),
+	}); !errors.Is(err, engine.ErrUnsupported) {
+		t.Fatalf("RunSSH-only fallback with ZModemOverride expected ErrUnsupported, got %v", err)
+	}
+
+	// 4. Interactive fallback with CommandArgs without ExplicitSessionClient also fails closed.
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), interStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:     rc,
+		CommandArgs:    []string{"id"},
+		ZModemOverride: algebraic.Some(ov),
+	}); !errors.Is(err, engine.ErrUnsupported) {
+		t.Fatalf("Interactive-only fallback with CommandArgs + ZModemOverride expected ErrUnsupported, got %v", err)
+	}
+
+	// 5. RunInteractiveTakeover forwards both None and Some(ov).
+	takeoverStub := &stubExplicitAndInteractive{}
+	if _, err := sshlaunch.RunInteractiveTakeover(context.Background(), takeoverStub, sshlaunch.InteractiveTakeoverInput{
+		NodeID: "tui-default",
+	}); err != nil {
+		t.Fatalf("RunInteractiveTakeover(default): %v", err)
+	}
+	if takeoverStub.lastInteractive.ZModemOverride.IsSome() {
+		t.Fatalf("RunInteractiveTakeover without override must pass None, got %v", takeoverStub.lastInteractive.ZModemOverride)
+	}
+	if _, err := sshlaunch.RunInteractiveTakeover(context.Background(), takeoverStub, sshlaunch.InteractiveTakeoverInput{
+		NodeID:         "tui-override",
+		ZModemOverride: algebraic.Some(ov),
+	}); err != nil {
+		t.Fatalf("RunInteractiveTakeover(override): %v", err)
+	}
+	gotTkOv, ok := takeoverStub.lastInteractive.ZModemOverride.Get()
+	if !ok || !gotTkOv.Equal(ov) {
+		t.Fatalf("RunInteractiveTakeover ZModemOverride mismatch: ok=%v got=%+v", ok, gotTkOv)
+	}
+
+	// 6. Invalid zero SessionOverride fails closed on both RunExplicitSession and RunInteractiveTakeover.
+	badOv := algebraic.Some(algebraic.Zero[domzmodem.SessionOverride]())
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), explicitStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:     rc,
+		ZModemOverride: badOv,
+	}); !errors.Is(err, domzmodem.ErrInvalidConfig) {
+		t.Fatalf("RunExplicitSession with invalid ZModemOverride expected ErrInvalidConfig, got %v", err)
+	}
+	if _, err := sshlaunch.RunInteractiveTakeover(context.Background(), takeoverStub, sshlaunch.InteractiveTakeoverInput{
+		NodeID:         "tui-bad",
+		ZModemOverride: badOv,
+	}); !errors.Is(err, domzmodem.ErrInvalidConfig) {
+		t.Fatalf("RunInteractiveTakeover with invalid ZModemOverride expected ErrInvalidConfig, got %v", err)
 	}
 }

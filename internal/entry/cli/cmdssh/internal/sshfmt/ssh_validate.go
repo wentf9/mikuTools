@@ -34,6 +34,10 @@ func (p *sshFlagParser) finish(pos []string) (SSHCommandArgs, error) {
 	if err != nil {
 		return SSHCommandArgs{}, err
 	}
+	zm, err := clikit.FinalizeZModemFlags(p.zmodem)
+	if err != nil {
+		return SSHCommandArgs{}, err
+	}
 	var cmdArgs []string
 	if len(pos) > 1 {
 		cmdArgs = append([]string(nil), pos[1:]...)
@@ -76,6 +80,7 @@ func (p *sshFlagParser) finish(pos []string) (SSHCommandArgs, error) {
 		DumpConfig:           p.dumpConfig,
 		Privilege:            priv,
 		Remember:             rem,
+		ZModem:               zm,
 	}, nil
 }
 

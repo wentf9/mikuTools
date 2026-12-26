@@ -26,6 +26,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/execution"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/core/osfs"
 	"github.com/wentf9/xops-cli/core/ports"
@@ -33,6 +34,7 @@ import (
 	"github.com/wentf9/xops-cli/internal/entry/tui"
 	"github.com/wentf9/xops-cli/internal/host/sys"
 	"github.com/wentf9/xops-cli/internal/i18n"
+	"github.com/wentf9/xops-cli/internal/termstyle"
 )
 
 func TestMain(m *testing.M) {
@@ -71,7 +73,7 @@ func TestTUITakeover_RealEngineInteractiveSSH(t *testing.T) {
 	}()
 
 	var stdout, stderr bytes.Buffer
-	takeover := buildTUITakeover(rt.engine, strings.NewReader("hi-tui\nexit\n"), &stdout, &stderr)
+	takeover := buildTUITakeover(rt.engine, strings.NewReader("hi-tui\nexit\n"), &stdout, &stderr, algebraic.None[domzmodem.SessionOverride]())
 	if err := takeover(ctx, tui.TakeoverRequest{TargetSpec: "tui-box"}); err != nil {
 		t.Fatalf("TUI OnTakeover 针对真实 Engine 失败（isInvalidReq=%v）: %v stderr=%q", errors.Is(err, engine.ErrInvalidRequest), err, stderr.String())
 	}
@@ -80,12 +82,57 @@ func TestTUITakeover_RealEngineInteractiveSSH(t *testing.T) {
 	}
 
 	var stdout2, stderr2 bytes.Buffer
-	takeover2 := buildTUITakeover(rt.engine, strings.NewReader("by-node\nexit\n"), &stdout2, &stderr2)
+	takeover2 := buildTUITakeover(rt.engine, strings.NewReader("by-node\nexit\n"), &stdout2, &stderr2, algebraic.None[domzmodem.SessionOverride]())
 	if err := takeover2(ctx, tui.TakeoverRequest{NodeID: "tui-box"}); err != nil {
 		t.Fatalf("TUI OnTakeover(NodeID fallback) 失败: %v", err)
 	}
 	if !strings.Contains(stdout2.String(), "echo:by-node\n") {
 		t.Fatalf("NodeID 回退输出失配: stdout=%q", stdout2.String())
+	}
+
+	// Explicit ZModemOverride via buildTUIRunConfig -> OnTakeover propagates cleanly to real Engine.
+	dlDir, err := pathalg.ParseLocalDir(homeDir.String())
+	if err != nil {
+		t.Fatalf("ParseLocalDir(homeDir): %v", err)
+	}
+	zmOv, err := domzmodem.NewSessionOverride(domzmodem.SessionOverrideSpec{
+		Enabled:         algebraic.Some(false),
+		DownloadDir:     algebraic.Some(dlDir),
+		ConfirmDownload: algebraic.Some(false),
+		Overwrite:       algebraic.Some(domzmodem.OverwriteRename),
+		FilePicker:      algebraic.Some(domzmodem.FilePickerPrompt),
+	})
+	if err != nil {
+		t.Fatalf("NewSessionOverride: %v", err)
+	}
+	cat, err := i18n.LoadCatalog()
+	if err != nil {
+		t.Fatalf("LoadCatalog: %v", err)
+	}
+	var stdout3, stderr3 bytes.Buffer
+	tuiCfg := buildTUIRunConfig(rt, cli.TUIStartRequest{
+		Stdin:          strings.NewReader("zm-override\nexit\n"),
+		Stdout:         &stdout3,
+		Stderr:         &stderr3,
+		ZModemOverride: algebraic.Some(zmOv),
+	}, cat, domi18n.LocaleEn, termstyle.ModeUnset, termstyle.HostCaps{})
+	if err := tuiCfg.OnTakeover(ctx, tui.TakeoverRequest{TargetSpec: "tui-box"}); err != nil {
+		t.Fatalf("TUI OnTakeover with ZModemOverride failed: %v stderr=%q", err, stderr3.String())
+	}
+	if !strings.Contains(stdout3.String(), "echo:zm-override\n") {
+		t.Fatalf("TUI OnTakeover with ZModemOverride output mismatch: stdout=%q", stdout3.String())
+	}
+
+	// Invalid zero SessionOverride wrapped in Some must fail closed through takeover wiring.
+	var stdout4, stderr4 bytes.Buffer
+	badCfg := buildTUIRunConfig(rt, cli.TUIStartRequest{
+		Stdin:          strings.NewReader("exit\n"),
+		Stdout:         &stdout4,
+		Stderr:         &stderr4,
+		ZModemOverride: algebraic.Some(algebraic.Zero[domzmodem.SessionOverride]()),
+	}, cat, domi18n.LocaleEn, termstyle.ModeUnset, termstyle.HostCaps{})
+	if err := badCfg.OnTakeover(ctx, tui.TakeoverRequest{TargetSpec: "tui-box"}); !errors.Is(err, domzmodem.ErrInvalidConfig) {
+		t.Fatalf("TUI OnTakeover with invalid zero SessionOverride expected ErrInvalidConfig, got %v", err)
 	}
 
 	assertCheckTakeoverOutcomeFailClosed(t)

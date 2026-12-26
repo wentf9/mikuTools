@@ -86,11 +86,14 @@ func TUI() cliflag.CommandSpec {
 		Name:        "tui",
 		StopPolicy:  cliflag.StopAtDash,
 		CommonFlags: cliflag.CommonFlagsFull,
-		Flags: []cliflag.FlagDef{
-			valFlag("node"),
-			valFlag("refresh"),
-			boolFlag("no-alt-screen"),
-		},
+		Flags: cliflag.ConcatFlags(
+			[]cliflag.FlagDef{
+				valFlag("node"),
+				valFlag("refresh"),
+				boolFlag("no-alt-screen"),
+			},
+			zmodemSessionFlagDefs(),
+		),
 	}
 }
 

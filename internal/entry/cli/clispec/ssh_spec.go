@@ -14,6 +14,7 @@ func SSH() cliflag.CommandSpec {
 			cliflag.PrivilegeFlagDefs(false),
 			cliflag.RememberFlagDefs(),
 			sshForwardFlagDefs(),
+			zmodemSessionFlagDefs(),
 			[]cliflag.FlagDef{
 				{ID: "tty", Shorts: []byte{'t'}, Kind: cliflag.FlagCount},
 				{ID: "no-tty", Shorts: []byte{'T'}, Kind: cliflag.FlagBool},
@@ -122,6 +123,17 @@ func sshForwardFlagDefs() []cliflag.FlagDef {
 		{ID: "dynamic-forward", Shorts: []byte{'D'}, Kind: cliflag.FlagValue},
 		{ID: "tun-forward", Shorts: []byte{'w'}, Kind: cliflag.FlagValue},
 		valFlag("tun-mode"),
+	}
+}
+
+func zmodemSessionFlagDefs() []cliflag.FlagDef {
+	return []cliflag.FlagDef{
+		boolFlag("zmodem"),
+		boolFlag("no-zmodem"),
+		valFlag("zmodem-dir"),
+		valFlag("zmodem-picker"),
+		valFlag("zmodem-overwrite"),
+		boolFlag("zmodem-no-confirm"),
 	}
 }
 

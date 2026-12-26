@@ -10,6 +10,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/secret"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/i18n"
 )
@@ -34,16 +35,18 @@ type ExplicitSessionInput struct {
 	PasswordRef                 algebraic.Option[secret.Ref]
 	PromptMode                  engine.PrivilegePromptMode
 	PrivilegeTimeout            algebraic.Option[algebraic.Duration]
+	ZModemOverride              algebraic.Option[domzmodem.SessionOverride]
 	Localizer                   *i18n.Localizer
 }
 
 type InteractiveTakeoverInput struct {
-	TargetSpec string
-	NodeID     string
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
-	Localizer  *i18n.Localizer
+	TargetSpec     string
+	NodeID         string
+	Stdin          io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	ZModemOverride algebraic.Option[domzmodem.SessionOverride]
+	Localizer      *i18n.Localizer
 }
 
 func RenderEscapeHelp(loc *i18n.Localizer, spec option.EscapeCharSpec) string {
@@ -80,6 +83,9 @@ func ResolveEscapeHelpText(
 }
 
 func RunExplicitSession(ctx context.Context, runner any, in ExplicitSessionInput) (execution.ExecutionOutcome, error) {
+	if ov, ok := in.ZModemOverride.Get(); ok && !ov.IsValid() {
+		return nil, domzmodem.ErrInvalidConfig
+	}
 	escHelp := ResolveEscapeHelpText(in.Localizer, in.EffectiveEscapeChar, in.RemoteCall.CLIOptions)
 	if ec, ok := runner.(ExplicitSessionClient); ok {
 		return ec.RunExplicitSSHSession(ctx, buildExplicitSessionRequest(in, escHelp))
@@ -102,6 +108,32 @@ func RunExplicitSession(ctx context.Context, runner any, in ExplicitSessionInput
 		})
 	}
 	if in.PrivilegePolicy.IsSome() || in.UseNodePrivilegeDefault {
+		return nil, engine.ErrUnsupported
+	}
+	if in.ZModemOverride.IsSome() {
+		if len(in.CommandArgs) == 0 {
+			if ic, ok := runner.(InteractiveSessionClient); ok {
+				return ic.InteractiveSSH(ctx, engine.InteractiveSSHRequest{
+					Target:                      in.RemoteCall.Target,
+					TargetSpec:                  in.RemoteCall.TargetSpec,
+					CLIOptions:                  in.RemoteCall.CLIOptions,
+					AllowDNSResolve:             true,
+					AllowAdHocRules:             true,
+					Stdin:                       in.Stdin,
+					Stdout:                      in.Stdout,
+					Stderr:                      in.Stderr,
+					RequestTTY:                  in.RequestTTY,
+					EscapeChar:                  in.RemoteCall.CLIOptions.EscapeChar(),
+					EscapeHelpText:              escHelp,
+					ExplicitForwardAgent:        in.ExplicitForwardAgent,
+					ExplicitForwardX11:          in.ExplicitForwardX11,
+					ZModemOverride:              in.ZModemOverride,
+					RememberMode:                in.RemoteCall.RememberMode,
+					RememberAllowNonInteractive: in.RemoteCall.RememberAllowNonInteractive,
+					RememberAlias:               in.RemoteCall.RememberAlias,
+				})
+			}
+		}
 		return nil, engine.ErrUnsupported
 	}
 	rc, ok := runner.(RunSSHClient)
@@ -155,6 +187,7 @@ func buildExplicitSessionRequest(in ExplicitSessionInput, escHelp string) engine
 		PasswordRef:                 in.PasswordRef,
 		PromptMode:                  in.PromptMode,
 		PrivilegeTimeout:            in.PrivilegeTimeout,
+		ZModemOverride:              in.ZModemOverride,
 		RememberMode:                in.RemoteCall.RememberMode,
 		RememberAllowNonInteractive: in.RemoteCall.RememberAllowNonInteractive,
 		RememberAlias:               in.RemoteCall.RememberAlias,
@@ -166,6 +199,9 @@ func RunInteractiveTakeover(
 	client InteractiveSessionClient,
 	in InteractiveTakeoverInput,
 ) (execution.ExecutionOutcome, error) {
+	if ov, ok := in.ZModemOverride.Get(); ok && !ov.IsValid() {
+		return nil, domzmodem.ErrInvalidConfig
+	}
 	if client == nil {
 		return nil, engine.ErrUnsupported
 	}
@@ -183,5 +219,6 @@ func RunInteractiveTakeover(
 		RequestTTY:      engine.RequestTTYAuto,
 		EscapeChar:      algebraic.None[option.EscapeCharSpec](),
 		EscapeHelpText:  RenderEscapeHelp(in.Localizer, option.DefaultEscapeCharSpec()),
+		ZModemOverride:  in.ZModemOverride,
 	})
 }

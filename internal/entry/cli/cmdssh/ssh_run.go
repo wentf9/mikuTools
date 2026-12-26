@@ -3,6 +3,7 @@ package cmdssh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -37,6 +38,11 @@ func RunSSH(ctx context.Context, rt *clikit.Runtime, args []string) int {
 	if jsonOut && sshfmt.HasExplicitSSHJSONTTYConflict(parsed) {
 		return rt.Fail(clikit.ExitUsage, true, i18n.EF(clikit.ErrUsage, i18n.KeyCLIInteractiveNoJSON, i18n.Str("mode", "ssh")))
 	}
+	zmOverride, zErr := clikit.ResolveZModemSessionOverride(rt, parsed.ZModem)
+	if zErr != nil {
+		return failZModemResolveErr(rt, jsonOut, zErr)
+	}
+	parsed.ZModemOverride = zmOverride
 	if parsed.Background {
 		return runSSHBackground(ctx, rt, parsed, parsed.CLIOptions.BatchMode().OrElse(false), jsonOut)
 	}
@@ -143,6 +149,13 @@ func runSSHActivated(
 	jsonOut bool,
 	resolveFn targetPolicyResolver,
 ) (exitCode int) {
+	if parsed.ZModemOverride.IsNone() && parsed.ZModem.HasAny() {
+		zmOverride, zErr := clikit.ResolveZModemSessionOverride(rt, parsed.ZModem)
+		if zErr != nil {
+			return failZModemResolveErr(rt, jsonOut, zErr)
+		}
+		parsed.ZModemOverride = zmOverride
+	}
 	if err := requireSSHActivationClients(clients, parsed); err != nil {
 		return rt.Fail(clikit.ExitSSHError, jsonOut, err)
 	}
@@ -217,9 +230,18 @@ func runLaunchedSSHSession(
 		PasswordRef:                 priv.PasswordRef,
 		PromptMode:                  priv.PromptMode,
 		PrivilegeTimeout:            priv.Timeout,
+		ZModemOverride:              parsed.ZModemOverride,
 		Localizer:                   rt.Loc(),
 	})
 	return sshfmt.FinishExecOutcome(rt, outcome, runErr, outBuf.String(), errBuf.String(), jsonOut)
+}
+
+func failZModemResolveErr(rt *clikit.Runtime, jsonOut bool, err error) int {
+	code := clikit.ExitUsage
+	if errors.Is(err, clikit.ErrNotConfigured) {
+		code = clikit.ExitGeneral
+	}
+	return rt.Fail(code, jsonOut, err)
 }
 
 func waitActiveSSHSession(

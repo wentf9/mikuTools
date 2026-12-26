@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 
+	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/entry/cli/clikit"
 	"github.com/wentf9/xops-cli/internal/entry/cli/cmdssh"
@@ -76,6 +78,7 @@ func RunInteractiveSSHTakeover(
 	targetSpec, nodeID string,
 	stdin io.Reader,
 	stdout, stderr io.Writer,
+	zmodemOverride algebraic.Option[domzmodem.SessionOverride],
 	loc *i18n.Localizer,
 ) (execution.ExecutionOutcome, error) {
 	var client sshlaunch.InteractiveSessionClient
@@ -83,11 +86,12 @@ func RunInteractiveSSHTakeover(
 		client = eng.Session()
 	}
 	return sshlaunch.RunInteractiveTakeover(ctx, client, sshlaunch.InteractiveTakeoverInput{
-		TargetSpec: targetSpec,
-		NodeID:     nodeID,
-		Stdin:      stdin,
-		Stdout:     stdout,
-		Stderr:     stderr,
-		Localizer:  loc,
+		TargetSpec:     targetSpec,
+		NodeID:         nodeID,
+		Stdin:          stdin,
+		Stdout:         stdout,
+		Stderr:         stderr,
+		ZModemOverride: zmodemOverride,
+		Localizer:      loc,
 	})
 }

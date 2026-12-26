@@ -3,7 +3,9 @@ package sshfmt
 import (
 	"strings"
 
+	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/option"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/cliflag"
 	"github.com/wentf9/xops-cli/internal/entry/cli/clikit"
@@ -36,6 +38,8 @@ type SSHCommandArgs struct {
 	DumpConfig           bool
 	Privilege            clikit.PrivilegeFlags
 	Remember             clikit.RememberFlags
+	ZModem               clikit.ZModemFlags
+	ZModemOverride       algebraic.Option[domzmodem.SessionOverride]
 	ShowHelp             bool
 }
 
@@ -45,6 +49,7 @@ type sshFlagParser struct {
 	diag       clikit.DiagnosticFlags
 	priv       clikit.RawPrivilegeFlags
 	remember   clikit.RememberFlags
+	zmodem     clikit.ZModemFlags
 	ttyMode    engine.RequestTTYMode
 	ttyCount   int
 	forwards   []engine.ForwardSpec
@@ -123,6 +128,9 @@ func (p *sshFlagParser) applySharedOccurrence(occ cliflag.Occurrence) (bool, err
 	}
 	if clikit.ApplyRememberOccurrence(occ, &p.remember) {
 		return true, nil
+	}
+	if handled, err := clikit.ApplyZModemOccurrence(occ, &p.zmodem); handled || err != nil {
+		return true, err
 	}
 	return false, nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/execution"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/core/ports"
 	"github.com/wentf9/xops-cli/internal/entry/cli"
@@ -93,7 +94,7 @@ func buildTUIRunConfig(
 		Catalog:              catalog,
 		Locale:               initLocale,
 		OnLocaleChange:       buildTUILocaleSync(catalog, ui, noticeLoc),
-		OnTakeover:           buildTUITakeover(eng, req.Stdin, req.Stdout, req.Stderr),
+		OnTakeover:           buildTUITakeover(eng, req.Stdin, req.Stdout, req.Stderr, req.ZModemOverride),
 		TerminalHooks:        buildTUITerminalHooks(ui),
 	}
 	tui.BindEngine(&cfg, eng)
@@ -134,9 +135,14 @@ func buildTUILocaleSync(catalog *i18n.Catalog, ui *interact.Interaction, liveLoc
 	}
 }
 
-func buildTUITakeover(eng *engine.Engine, stdin io.Reader, stdout, stderr io.Writer) tui.TakeoverFunc {
+func buildTUITakeover(
+	eng *engine.Engine,
+	stdin io.Reader,
+	stdout, stderr io.Writer,
+	zmodemOverride algebraic.Option[domzmodem.SessionOverride],
+) tui.TakeoverFunc {
 	return func(tCtx context.Context, tReq tui.TakeoverRequest) error {
-		out, sshErr := cli.RunInteractiveSSHTakeover(tCtx, eng, tReq.TargetSpec, tReq.NodeID, stdin, stdout, stderr, nil)
+		out, sshErr := cli.RunInteractiveSSHTakeover(tCtx, eng, tReq.TargetSpec, tReq.NodeID, stdin, stdout, stderr, zmodemOverride, nil)
 		if sshErr != nil {
 			return sshErr
 		}

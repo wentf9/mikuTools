@@ -336,6 +336,8 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 	assertFlagContract(t, sshSpec, "ipv4", cliflag.FlagBool, true, cliflag.FlagRoleNone)
 	assertFlagContract(t, sshSpec, "ipv6", cliflag.FlagBool, true, cliflag.FlagRoleNone)
 	assertFlagContract(t, sshSpec, "control-path", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertZModemSessionFlags(t, sshSpec)
+	assertZModemSessionFlags(t, clispec.TUI())
 	fx11Def := assertFlagContract(t, sshSpec, "forward-x11", cliflag.FlagBool, false, cliflag.FlagRoleNone)
 	if !slices.Equal(fx11Def.Shorts, []byte{'X'}) {
 		t.Fatalf("ssh forward-x11 必须绑定短标 'X': %+v", fx11Def)
@@ -412,6 +414,27 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 		}
 	}
 	assertZModemTransferFlags(t)
+}
+
+func assertZModemSessionFlags(t *testing.T, spec cliflag.CommandSpec) {
+	t.Helper()
+	expected := []struct {
+		id   string
+		kind cliflag.FlagKind
+	}{
+		{"zmodem", cliflag.FlagBool},
+		{"no-zmodem", cliflag.FlagBool},
+		{"zmodem-dir", cliflag.FlagValue},
+		{"zmodem-picker", cliflag.FlagValue},
+		{"zmodem-overwrite", cliflag.FlagValue},
+		{"zmodem-no-confirm", cliflag.FlagBool},
+	}
+	for _, tc := range expected {
+		f := assertFlagContract(t, spec, tc.id, tc.kind, false, cliflag.FlagRoleNone)
+		if len(f.Shorts) != 0 {
+			t.Fatalf("%s flag %q must be long-only (no short flags for OpenSSH compatibility): %+v", spec.Name, tc.id, f)
+		}
+	}
 }
 
 func assertZModemTransferFlags(t *testing.T) {
