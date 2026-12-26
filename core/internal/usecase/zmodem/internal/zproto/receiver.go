@@ -1,0 +1,734 @@
+package zproto
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"time"
+
+	"github.com/wentf9/xops-cli/core/ports"
+)
+
+// DecisionAction encodes the receiver's fail-closed policy decision for a ZFILE offer.
+type DecisionAction uint8
+
+const (
+	// DecisionInvalid is the zero value and always fails closed.
+	DecisionInvalid DecisionAction = iota
+	// DecisionAccept accepts the file from offset 0.
+	DecisionAccept
+	// DecisionResume resumes the file from FileDecision.ResumeOffset.
+	DecisionResume
+	// DecisionSkip skips the offered file by sending ZSKIP.
+	DecisionSkip
+	// DecisionAbort aborts the entire batch transfer cleanly via SendCancel.
+	DecisionAbort
+)
+
+// ReceiveSink receives decoded file data at explicit byte offsets.
+type ReceiveSink interface {
+	WriteAt(p []byte, off int64) (int, error)
+}
+
+// FileDecision instructs Receiver how to handle an offered file before any
+// file bytes are written.
+type FileDecision struct {
+	Action          DecisionAction
+	Sink            ReceiveSink
+	ResumeOffset    int64          // Starting byte offset for DecisionResume
+	VerifyResumeCRC bool           // If true, send ZCRC(ResumeOffset) before ZRPOS
+	LocalPrefixCRC  uint32         // Expected IEEE CRC-32 of local [0..ResumeOffset)
+	OnCRCMismatch   DecisionAction // Action when ZCRC mismatches: DecisionAccept, DecisionSkip, or DecisionAbort (default)
+	FallbackSink    ReceiveSink    // Optional sink for OnCRCMismatch == DecisionAccept (defaults to Sink)
+}
+
+// ReceiverOptions configures a ZMODEM Receiver session.
+type ReceiverOptions struct {
+	Clock            ports.Clock
+	EscapeCtrlChars  bool          // Advertise ESCCTL in ZRINIT
+	UseCRC16Only     bool          // Omit CANFC32 in ZRINIT (CRC-16 fallback)
+	BufSize          uint16        // Advertised buffer size in ZRINIT ZP0..ZP1 (0 = full streaming)
+	HandshakeTimeout time.Duration // Default 30s
+	RetryInterval    time.Duration // ZRINIT resend interval; default 3s
+	IdleTimeout      time.Duration // Default 60s
+	OOAbsorbTimeout  time.Duration // Bounded wait for trailing "OO" after ZFIN; default 2s
+	MaxRetries       int           // Max CRC/NAK/ZRPOS recovery retries per phase; default 10
+	MaxFiles         uint32        // Max files accepted per session; default 1024
+	MaxFileSize      uint64        // Optional hard cap per file (0 = unlimited at wire layer)
+	MaxSubpacketSize int           // Cap per subpacket (default MaxSubpacketBytes = 65536)
+	OnFileOffer      func(ctx context.Context, meta FileMeta) (FileDecision, error)
+	OnFileComplete   func(ctx context.Context, res FileResult) error
+	OnProgress       func(ProgressEvent)
+}
+
+// Receiver implements the ZMODEM file-receiving protocol state machine.
+type Receiver struct {
+	opts ReceiverOptions
+}
+
+// NewReceiver constructs a Receiver with normalized defaults.
+func NewReceiver(opts ReceiverOptions) *Receiver {
+	if opts.HandshakeTimeout <= 0 {
+		opts.HandshakeTimeout = DefaultHandshakeTimeout
+	}
+	if opts.RetryInterval <= 0 {
+		opts.RetryInterval = DefaultRetryInterval
+	}
+	if opts.IdleTimeout <= 0 {
+		opts.IdleTimeout = DefaultIdleTimeout
+	}
+	if opts.OOAbsorbTimeout <= 0 {
+		opts.OOAbsorbTimeout = DefaultOOAbsorbTimeout
+	}
+	if opts.MaxRetries <= 0 {
+		opts.MaxRetries = DefaultMaxRetries
+	}
+	if opts.MaxFiles == 0 {
+		opts.MaxFiles = DefaultMaxFiles
+	}
+	if opts.MaxSubpacketSize <= 0 || opts.MaxSubpacketSize > MaxSubpacketBytes {
+		opts.MaxSubpacketSize = MaxSubpacketBytes
+	}
+	return &Receiver{opts: opts}
+}
+
+func (rx *Receiver) buildZRInit() Header {
+	zf0 := CANFDX | CANOVIO
+	if !rx.opts.UseCRC16Only {
+		zf0 |= CANFC32
+	}
+	if rx.opts.EscapeCtrlChars {
+		zf0 |= ESCCTL
+	}
+	return ZRInitHeader(rx.opts.BufSize, zf0, 0)
+}
+
+type rxSession struct {
+	stream         *wireStream
+	w              io.Writer
+	clk            ports.Clock
+	zrinit         Header
+	handshakeStart time.Time
+	gotFirstFrame  bool
+	filesCount     uint32
+	retries        int
+	ctrlFrames     int
+	results        []FileResult
+}
+
+// Receive runs a complete ZMODEM receive session on (r, w) until ZFIN + "OO".
+func (rx *Receiver) Receive(ctx context.Context, r io.Reader, w io.Writer) ([]FileResult, error) {
+	if ctx == nil || r == nil || w == nil || rx.opts.OnFileOffer == nil {
+		return nil, ErrInvalidConfig
+	}
+
+	clk := resolveClock(rx.opts.Clock)
+	st := &rxSession{
+		stream:         newWireStream(r, w, clk, rx.opts.EscapeCtrlChars),
+		w:              w,
+		clk:            clk,
+		zrinit:         rx.buildZRInit(),
+		handshakeStart: clk.Now(),
+	}
+	if err := st.stream.writeHeader(ctx, st.zrinit); err != nil {
+		return nil, err
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = SendCancel(w)
+			return st.results, err
+		}
+		hdr, ok, err := rx.readSessionHeader(ctx, st)
+		if err != nil {
+			return st.results, err
+		}
+		if !ok {
+			continue
+		}
+		done, err := rx.dispatchSessionHeader(ctx, st, hdr)
+		if err != nil || done {
+			return st.results, err
+		}
+	}
+}
+
+func (rx *Receiver) readSessionHeader(ctx context.Context, st *rxSession) (Header, bool, error) {
+	timeout := rx.opts.IdleTimeout
+	if !st.gotFirstFrame {
+		rem := rx.opts.HandshakeTimeout - st.clk.Since(st.handshakeStart)
+		if rem <= 0 {
+			return Header{}, false, ErrTimeout
+		}
+		timeout = min(rx.opts.RetryInterval, rem)
+	}
+	hdr, err := st.stream.readHeader(ctx, timeout)
+	if err == nil {
+		st.gotFirstFrame = true
+		return hdr, true, nil
+	}
+	if errors.Is(err, ErrTimeout) && !st.gotFirstFrame {
+		if st.clk.Since(st.handshakeStart) >= rx.opts.HandshakeTimeout {
+			return Header{}, false, ErrTimeout
+		}
+		return Header{}, false, st.stream.writeHeader(ctx, st.zrinit)
+	}
+	if errors.Is(err, ErrChecksum) {
+		st.retries++
+		if st.retries > rx.opts.MaxRetries {
+			_ = SendCancel(st.w)
+			return Header{}, false, err
+		}
+		return Header{}, false, st.stream.writeHeader(ctx, st.zrinit)
+	}
+	return Header{}, false, err
+}
+
+func (rx *Receiver) dispatchSessionHeader(ctx context.Context, st *rxSession, hdr Header) (bool, error) {
+	switch hdr.Type {
+	case ZRQINIT, ZEOF:
+		if err := rx.recordCtrlFrame(st, hdr.Type); err != nil {
+			return false, err
+		}
+		return false, st.stream.writeHeader(ctx, st.zrinit)
+	case ZSINIT:
+		if err := rx.recordCtrlFrame(st, hdr.Type); err != nil {
+			return false, err
+		}
+		return false, rx.handleZSInit(ctx, st, hdr)
+	case ZFREECNT:
+		if err := rx.recordCtrlFrame(st, hdr.Type); err != nil {
+			return false, err
+		}
+		return false, st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZACK, 0))
+	case ZFILE:
+		return false, rx.processZFileFrame(ctx, st, hdr)
+	case ZFIN:
+		if err := st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZFIN, 0)); err != nil {
+			return false, err
+		}
+		rx.absorbTrailingOO(ctx, st.stream)
+		return true, nil
+	case ZABORT, ZCAN:
+		return false, ErrAborted
+	case ZNAK:
+		return false, rx.retrySessionHeader(ctx, st, fmt.Errorf("%w: exceeded max ZNAK retries", ErrProtocol))
+	default:
+		st.retries++
+		if st.retries > rx.opts.MaxRetries {
+			_ = SendCancel(st.w)
+			return false, fmt.Errorf("%w: unexpected frame %s", ErrProtocol, hdr.Type)
+		}
+		return false, nil
+	}
+}
+
+func (rx *Receiver) recordCtrlFrame(st *rxSession, typ FrameType) error {
+	st.ctrlFrames++
+	if st.ctrlFrames > rx.opts.MaxRetries*2+4 {
+		_ = SendCancel(st.w)
+		return fmt.Errorf("%w: exceeded max control frames (%s)", ErrProtocol, typ)
+	}
+	return nil
+}
+
+func (rx *Receiver) retrySessionHeader(ctx context.Context, st *rxSession, cause error) error {
+	st.retries++
+	if st.retries > rx.opts.MaxRetries {
+		_ = SendCancel(st.w)
+		return cause
+	}
+	return st.stream.writeHeader(ctx, st.zrinit)
+}
+
+func (rx *Receiver) handleZSInit(ctx context.Context, st *rxSession, hdr Header) error {
+	useCRC32 := hdr.Encoding == ZBIN32
+	if _, _, err := st.stream.readSubpacket(ctx, useCRC32, MaxZSInitPayloadBytes, rx.opts.IdleTimeout); err != nil {
+		if errors.Is(err, ErrChecksum) {
+			st.retries++
+			if st.retries > rx.opts.MaxRetries {
+				_ = SendCancel(st.w)
+				return err
+			}
+			return st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZNAK, 0))
+		}
+		return err
+	}
+	if hdr.ZF0()&TESCCTL != 0 {
+		st.stream.escapeCtrl = true
+	}
+	return st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZACK, 0))
+}
+
+func (rx *Receiver) processZFileFrame(ctx context.Context, st *rxSession, hdr Header) error {
+	res, handled, err := rx.handleZFile(ctx, st, hdr, int(st.filesCount))
+	if err != nil || !handled {
+		return err
+	}
+	st.retries = 0
+	st.ctrlFrames = 0
+	st.results = append(st.results, res)
+	if res.Skipped {
+		// Per ZMODEM spec & GNU lrzsz 0.12.20, ZSKIP solicits the next ZFILE/ZFIN
+		// directly and must not be followed by a spurious ZRINIT.
+		return nil
+	}
+	return st.stream.writeHeader(ctx, st.zrinit)
+}
+
+func (rx *Receiver) handleZFile(
+	ctx context.Context,
+	st *rxSession,
+	hdr Header,
+	fileIdx int,
+) (FileResult, bool, error) {
+	meta, retryZFile, err := rx.readZFileMeta(ctx, st, hdr)
+	if err != nil || retryZFile {
+		return FileResult{}, false, err
+	}
+
+	dec, err := rx.opts.OnFileOffer(ctx, meta)
+	if err != nil {
+		_ = SendCancel(st.w)
+		return FileResult{}, false, err
+	}
+
+	sink, startOffset, skipped, err := rx.resolveFileDecision(ctx, st.stream, st.w, dec)
+	if err != nil {
+		return FileResult{}, false, err
+	}
+	if skipped {
+		return FileResult{Meta: meta, Skipped: true}, true, nil
+	}
+
+	res, err := rx.receiveFileData(ctx, st.stream, st.w, fileIdx, meta, sink, startOffset)
+	if err != nil {
+		return FileResult{}, false, err
+	}
+	if rx.opts.OnFileComplete != nil {
+		if err := rx.opts.OnFileComplete(ctx, res); err != nil {
+			_ = SendCancel(st.w)
+			return FileResult{}, false, err
+		}
+	}
+	return res, true, nil
+}
+
+func (rx *Receiver) readZFileMeta(
+	ctx context.Context,
+	st *rxSession,
+	hdr Header,
+) (FileMeta, bool, error) {
+	payload, _, err := st.stream.readSubpacket(ctx, hdr.Encoding == ZBIN32, MaxZFilePayloadBytes, rx.opts.IdleTimeout)
+	if err != nil {
+		if errors.Is(err, ErrChecksum) {
+			st.retries++
+			if st.retries > rx.opts.MaxRetries {
+				_ = SendCancel(st.w)
+				return FileMeta{}, false, err
+			}
+			return FileMeta{}, true, st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZNAK, 0))
+		}
+		if !errors.Is(err, ErrAborted) {
+			_ = SendCancel(st.w)
+		}
+		return FileMeta{}, false, err
+	}
+	if st.filesCount >= rx.opts.MaxFiles {
+		_ = SendCancel(st.w)
+		return FileMeta{}, false, fmt.Errorf("%w: file count exceeds max %d", ErrLimitExceeded, rx.opts.MaxFiles)
+	}
+	st.filesCount++
+
+	meta, err := ParseZFilePayload(payload)
+	if err != nil {
+		_ = SendCancel(st.w)
+		return FileMeta{}, false, err
+	}
+	if rx.opts.MaxFileSize > 0 && meta.HasSize && uint64(meta.Size) > rx.opts.MaxFileSize {
+		_ = SendCancel(st.w)
+		return FileMeta{}, false, fmt.Errorf("%w: declared file size %d exceeds max %d", ErrLimitExceeded, meta.Size, rx.opts.MaxFileSize)
+	}
+	return meta, false, nil
+}
+
+func (rx *Receiver) resolveFileDecision(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	dec FileDecision,
+) (ReceiveSink, int64, bool, error) {
+	switch dec.Action {
+	case DecisionSkip:
+		return nil, 0, true, stream.writeHeader(ctx, PositionHeader(ZHEX, ZSKIP, 0))
+	case DecisionAbort:
+		_ = SendCancel(w)
+		return nil, 0, false, ErrAborted
+	case DecisionAccept:
+		if dec.Sink == nil {
+			_ = SendCancel(w)
+			return nil, 0, false, fmt.Errorf("%w: nil sink for DecisionAccept", ErrInvalidConfig)
+		}
+		return dec.Sink, 0, false, nil
+	case DecisionResume:
+		return rx.resolveResumeDecision(ctx, stream, w, dec)
+	default:
+		_ = SendCancel(w)
+		return nil, 0, false, fmt.Errorf("%w: invalid FileDecision action %d", ErrInvalidConfig, dec.Action)
+	}
+}
+
+func (rx *Receiver) resolveResumeDecision(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	dec FileDecision,
+) (ReceiveSink, int64, bool, error) {
+	if dec.Sink == nil {
+		_ = SendCancel(w)
+		return nil, 0, false, fmt.Errorf("%w: nil sink for DecisionResume", ErrInvalidConfig)
+	}
+	pos32, err := ValidateOffset32(dec.ResumeOffset)
+	if err != nil {
+		_ = SendCancel(w)
+		return nil, 0, false, err
+	}
+	if pos32 == 0 || !dec.VerifyResumeCRC {
+		return dec.Sink, dec.ResumeOffset, false, nil
+	}
+	matched, err := rx.verifyResumeCRC(ctx, stream, pos32, dec.LocalPrefixCRC)
+	if err != nil {
+		if !errors.Is(err, ErrAborted) {
+			_ = SendCancel(w)
+		}
+		return nil, 0, false, err
+	}
+	if matched {
+		return dec.Sink, dec.ResumeOffset, false, nil
+	}
+	return rx.handleResumeCRCMismatch(ctx, stream, w, dec)
+}
+
+func (rx *Receiver) handleResumeCRCMismatch(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	dec FileDecision,
+) (ReceiveSink, int64, bool, error) {
+	switch dec.OnCRCMismatch {
+	case DecisionAccept:
+		sink := dec.Sink
+		if dec.FallbackSink != nil {
+			sink = dec.FallbackSink
+		}
+		return sink, 0, false, nil
+	case DecisionSkip:
+		return nil, 0, true, stream.writeHeader(ctx, PositionHeader(ZHEX, ZSKIP, 0))
+	default:
+		_ = SendCancel(w)
+		return nil, 0, false, fmt.Errorf("%w: resume prefix CRC-32 mismatch", ErrChecksum)
+	}
+}
+
+func (rx *Receiver) verifyResumeCRC(ctx context.Context, stream *wireStream, prefixLen, localCRC uint32) (bool, error) {
+	req := PositionHeader(ZHEX, ZCRC, prefixLen)
+	if err := stream.writeHeader(ctx, req); err != nil {
+		return false, err
+	}
+	for range rx.opts.MaxRetries + 1 {
+		hdr, err := stream.readHeader(ctx, rx.opts.IdleTimeout)
+		if err != nil {
+			if errors.Is(err, ErrChecksum) {
+				if wErr := stream.writeHeader(ctx, req); wErr != nil {
+					return false, wErr
+				}
+				continue
+			}
+			return false, err
+		}
+		switch hdr.Type {
+		case ZCRC:
+			return hdr.Position() == localCRC, nil
+		case ZNAK:
+			if wErr := stream.writeHeader(ctx, req); wErr != nil {
+				return false, wErr
+			}
+		case ZABORT, ZCAN, ZFERR:
+			return false, ErrAborted
+		}
+	}
+	return false, fmt.Errorf("%w: ZCRC verification retries exceeded", ErrProtocol)
+}
+
+type rxFileState struct {
+	fileIdx     int
+	meta        FileMeta
+	sink        ReceiveSink
+	offset      int64
+	resumedFrom int64
+	retries     int
+	recovering  bool
+}
+
+func (rx *Receiver) receiveFileData(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	fileIdx int,
+	meta FileMeta,
+	sink ReceiveSink,
+	startOffset int64,
+) (FileResult, error) {
+	st := &rxFileState{
+		fileIdx:     fileIdx,
+		meta:        meta,
+		sink:        sink,
+		offset:      startOffset,
+		resumedFrom: startOffset,
+	}
+	if err := sendZRPosChecked(ctx, stream, w, st.offset); err != nil {
+		return FileResult{}, err
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = SendCancel(w)
+			return FileResult{}, err
+		}
+		maxGarbage := MaxHeaderGarbageBytes
+		if st.recovering {
+			maxGarbage = MaxRecoveryHeaderGarbageBytes
+		}
+		hdr, err := stream.readHeaderWithLimit(ctx, rx.opts.IdleTimeout, maxGarbage)
+		if err != nil {
+			if err := rx.handleFileHeaderReadErr(ctx, stream, w, st, err); err != nil {
+				return FileResult{}, err
+			}
+			continue
+		}
+		res, done, err := rx.dispatchFileHeader(ctx, stream, w, st, hdr)
+		if err != nil || done {
+			return res, err
+		}
+	}
+}
+
+func sendZRPosChecked(ctx context.Context, stream *wireStream, w io.Writer, offset int64) error {
+	pos32, err := ValidateOffset32(offset)
+	if err != nil {
+		_ = SendCancel(w)
+		return err
+	}
+	return stream.writeHeader(ctx, PositionHeader(ZHEX, ZRPOS, pos32))
+}
+
+func (rx *Receiver) handleFileHeaderReadErr(ctx context.Context, stream *wireStream, w io.Writer, st *rxFileState, err error) error {
+	if !errors.Is(err, ErrChecksum) {
+		return err
+	}
+	return rx.retryZRPos(ctx, stream, w, st, err)
+}
+
+func (rx *Receiver) retryZRPos(ctx context.Context, stream *wireStream, w io.Writer, st *rxFileState, cause error) error {
+	st.retries++
+	st.recovering = true
+	if st.retries > rx.opts.MaxRetries {
+		_ = SendCancel(w)
+		return cause
+	}
+	return sendZRPosChecked(ctx, stream, w, st.offset)
+}
+
+func (rx *Receiver) dispatchFileHeader(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	st *rxFileState,
+	hdr Header,
+) (FileResult, bool, error) {
+	switch hdr.Type {
+	case ZDATA:
+		return FileResult{}, false, rx.handleZDataHeader(ctx, stream, w, st, hdr)
+	case ZEOF:
+		return rx.handleZEOFHeader(ctx, stream, w, st, hdr)
+	case ZFILE, ZNAK:
+		cause := fmt.Errorf("%w: unexpected %s retries exceeded during data", ErrProtocol, hdr.Type)
+		return FileResult{}, false, rx.retryZRPos(ctx, stream, w, st, cause)
+	case ZABORT, ZCAN, ZFERR:
+		return FileResult{}, false, ErrAborted
+	default:
+		st.retries++
+		if st.retries > rx.opts.MaxRetries {
+			_ = SendCancel(w)
+			return FileResult{}, false, fmt.Errorf("%w: unexpected frame %s during file transfer", ErrProtocol, hdr.Type)
+		}
+		return FileResult{}, false, nil
+	}
+}
+
+func (rx *Receiver) handleZDataHeader(ctx context.Context, stream *wireStream, w io.Writer, st *rxFileState, hdr Header) error {
+	if st.offset > math.MaxUint32 || int64(hdr.Position()) != st.offset {
+		cause := fmt.Errorf("%w: ZDATA offset mismatch (got %d, want %d)", ErrProtocol, hdr.Position(), st.offset)
+		return rx.retryZRPos(ctx, stream, w, st, cause)
+	}
+	prevOffset := st.offset
+	needReposition, err := rx.readZDataSubpackets(ctx, stream, w, st, hdr.Encoding == ZBIN32)
+	if err != nil {
+		return err
+	}
+	if st.offset > prevOffset {
+		st.retries = 0
+		st.recovering = false
+	}
+	if needReposition {
+		cause := fmt.Errorf("%w: exceeded max subpacket recovery retries (%d)", ErrChecksum, rx.opts.MaxRetries)
+		return rx.retryZRPos(ctx, stream, w, st, cause)
+	}
+	return nil
+}
+
+func (rx *Receiver) handleZEOFHeader(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	st *rxFileState,
+	hdr Header,
+) (FileResult, bool, error) {
+	eofErr := VerifyEOFOffset(st.offset, st.meta, hdr.Position())
+	if eofErr == nil {
+		return FileResult{
+			Meta:        st.meta,
+			Bytes:       st.offset - st.resumedFrom,
+			TotalOffset: st.offset,
+			ResumedFrom: st.resumedFrom,
+		}, true, nil
+	}
+	if errors.Is(eofErr, ErrResumeOffsetOverflow) {
+		_ = SendCancel(w)
+		return FileResult{}, false, eofErr
+	}
+	return FileResult{}, false, rx.retryZRPos(ctx, stream, w, st, eofErr)
+}
+
+func (rx *Receiver) readZDataSubpackets(
+	ctx context.Context,
+	stream *wireStream,
+	w io.Writer,
+	st *rxFileState,
+	useCRC32 bool,
+) (bool, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			_ = SendCancel(w)
+			return false, err
+		}
+		data, frameEnd, err := stream.readSubpacket(ctx, useCRC32, rx.opts.MaxSubpacketSize, rx.opts.IdleTimeout)
+		if err != nil {
+			return handleSubpacketReadErr(w, err)
+		}
+		if err := rx.writeSubpacketData(w, st, data); err != nil {
+			return false, err
+		}
+		cont, err := handleSubpacketFrameEnd(ctx, stream, frameEnd, st.offset)
+		if err != nil || !cont {
+			return false, err
+		}
+	}
+}
+
+func handleSubpacketReadErr(w io.Writer, err error) (bool, error) {
+	if errors.Is(err, ErrAborted) {
+		return false, ErrAborted
+	}
+	if errors.Is(err, ErrChecksum) || errors.Is(err, ErrProtocol) {
+		return true, nil
+	}
+	_ = SendCancel(w)
+	return false, err
+}
+
+func (rx *Receiver) writeSubpacketData(w io.Writer, st *rxFileState, data []byte) error {
+	if len(data) == 0 {
+		return nil
+	}
+	if int64(len(data)) > math.MaxInt64-st.offset {
+		_ = SendCancel(w)
+		return fmt.Errorf("%w: file offset int64 overflow", ErrLimitExceeded)
+	}
+	nextOffset := st.offset + int64(len(data))
+	if rx.opts.MaxFileSize > 0 && uint64(nextOffset) > rx.opts.MaxFileSize {
+		_ = SendCancel(w)
+		return fmt.Errorf("%w: received bytes %d exceed max %d", ErrLimitExceeded, nextOffset, rx.opts.MaxFileSize)
+	}
+	n, wErr := st.sink.WriteAt(data, st.offset)
+	if wErr != nil {
+		_ = SendCancel(w)
+		return wErr
+	}
+	if n != len(data) {
+		_ = SendCancel(w)
+		return io.ErrShortWrite
+	}
+	st.offset = nextOffset
+	rx.emitProgress(st.fileIdx, st.meta, st.offset, st.resumedFrom)
+	return nil
+}
+
+func handleSubpacketFrameEnd(ctx context.Context, stream *wireStream, frameEnd byte, offset int64) (bool, error) {
+	switch frameEnd {
+	case ZCRCG:
+		return true, nil
+	case ZCRCE:
+		return false, nil
+	case ZCRCQ:
+		return true, stream.writeHeader(ctx, PositionHeader(ZHEX, ZACK, uint32(offset)))
+	case ZCRCW:
+		return false, stream.writeHeader(ctx, PositionHeader(ZHEX, ZACK, uint32(offset)))
+	default:
+		return false, fmt.Errorf("%w: unknown subpacket end 0x%02x", ErrProtocol, frameEnd)
+	}
+}
+
+func (rx *Receiver) absorbTrailingOO(ctx context.Context, stream *wireStream) {
+	deadline := stream.clk.Now().Add(rx.opts.OOAbsorbTimeout)
+	for range 4 {
+		b, err := stream.readByteDeadline(ctx, true, deadline)
+		if err != nil {
+			return
+		}
+		if b == CR || b == CR8 || b == LF || b == LF8 || b == XON {
+			continue
+		}
+		stream.unreadByte(b)
+		break
+	}
+	for range 2 {
+		b, err := stream.readByteDeadline(ctx, true, deadline)
+		if err != nil {
+			return
+		}
+		if b != 'O' {
+			stream.unreadByte(b)
+			return
+		}
+	}
+}
+
+func (rx *Receiver) emitProgress(idx int, meta FileMeta, offset, resumedFrom int64) {
+	if rx.opts.OnProgress == nil {
+		return
+	}
+	total := int64(-1)
+	if meta.HasSize {
+		total = meta.Size
+	}
+	rx.opts.OnProgress(ProgressEvent{
+		FileIndex:   idx,
+		FileName:    meta.Name,
+		Bytes:       offset,
+		TotalBytes:  total,
+		ResumedFrom: resumedFrom,
+	})
+}
