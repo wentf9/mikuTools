@@ -154,7 +154,7 @@ func assertAuditReconcileAndNilHooks(t *testing.T) {
 	if code := hNil.app.Run(context.Background(), []string{"audit", "reconcile", "--json"}); code != 0 || !strings.Contains(hNil.stdout.String(), `"scanned_locks":2`) {
 		t.Fatalf("audit reconcile --json 失败: code=%d out=%q err=%q", code, hNil.stdout.String(), hNil.stderr.String())
 	}
-	for _, nilArgs := range [][]string{{"audit", "list"}, {"tui"}, {"mcp", "serve"}, {"upgrade"}} {
+	for _, nilArgs := range [][]string{{"audit", "list"}, {"tui"}, {"mcp", "serve"}, {"upgrade"}, {"rz"}, {"sz", "/tmp/a.txt"}} {
 		if code := hNil.app.Run(context.Background(), nilArgs); code != 1 {
 			t.Fatalf("未注入钩子时 %v 应失败关闭返回 1，实际=%d", nilArgs, code)
 		}
@@ -250,7 +250,7 @@ func TestApp_GlobalFlagsVersionJSONAndAllHelpTopics(t *testing.T) {
 	}
 
 	topics := []string{
-		"ssh", "exec", "tunnel", "forward", "mux", "scp", "sftp",
+		"ssh", "exec", "tunnel", "forward", "mux", "scp", "sftp", "zmodem", "rz", "sz",
 		"hosts", "host", "inventory", "creds", "cred", "vault",
 		"config", "playbook", "play", "doctor", "audit", "mcp", "tui", "version", "upgrade", "self-update",
 	}

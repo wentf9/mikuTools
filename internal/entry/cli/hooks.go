@@ -29,6 +29,9 @@ type (
 	SFTPShellStartRequest = clikit.SFTPShellStartRequest
 	SFTPShellRunner       = clikit.SFTPShellRunner
 
+	LocalZModemRequest = clikit.LocalZModemRequest
+	LocalZModemRunner  = clikit.LocalZModemRunner
+
 	MCPStartRequest = clikit.MCPStartRequest
 	MCPRunner       = clikit.MCPRunner
 

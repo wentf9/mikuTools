@@ -9,6 +9,7 @@ import (
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domdns "github.com/wentf9/xops-cli/core/domain/dns"
+	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/core/osfs"
@@ -167,6 +168,7 @@ func applyResolvedPolicy(mode runtimeMode, policyCfg resolvedPolicyConfig, cfg *
 	cfg.Security.Guardrail = policyCfg.Guardrail
 	cfg.Storage.AdHocRules = policyCfg.AdHocRules
 	cfg.Storage.DefaultExecution = policyCfg.DefaultExecution
+	cfg.Storage.ZModem = algebraic.Some(policyCfg.ZModemConfig)
 	cfg.Network.GlobalOptions = policyCfg.GlobalOptions
 	extras.auditRoot = policyCfg.AuditRootDir
 	if mode == runtimeModeCLI {
@@ -273,6 +275,7 @@ func initModeSpecificAdapters(
 		cfg.Security.DisallowForwardAgent = true
 		cfg.Security.DisallowForwardX11 = true
 		cfg.Storage.RememberPrompted = engine.RememberNever
+		cfg.Runtime.FilePicker = nil
 		return nil
 	}
 	if mode != runtimeModeCLI {
@@ -305,7 +308,29 @@ func initModeSpecificAdapters(
 		cfg.Runtime.Interaction = extras.interaction
 		cfg.Security.Approver = extras.interaction
 	}
+	cfg.Runtime.FilePicker = buildCompositeFilePicker(stdin, stdout, loc, cfg)
 	return nil
+}
+
+func buildCompositeFilePicker(stdin io.Reader, stdout io.Writer, loc *i18n.Localizer, cfg *engine.Config) ports.FilePickerPort {
+	var cat *i18n.Catalog
+	var locale domi18n.Locale
+	if loc != nil && loc.IsValid() {
+		cat = loc.Catalog()
+		locale = loc.Locale()
+	}
+	return newCompositeFilePicker(compositeFilePickerSpec{
+		Env:         cfg.Runtime.Env,
+		Process:     cfg.Runtime.Process,
+		Entropy:     cfg.Runtime.Entropy,
+		ScopedFS:    cfg.Runtime.ScopedFS,
+		Terminal:    cfg.Runtime.Terminal,
+		Interaction: cfg.Runtime.Interaction,
+		Stdin:       stdin,
+		Stdout:      stdout,
+		Catalog:     cat,
+		Locale:      locale,
+	})
 }
 
 func initUnifiedDNSAdapter(opts cli.EngineInitOptions, mode runtimeMode, dnsCfg domdns.Config, cfg *engine.Config, closeDNS *func() error) error {

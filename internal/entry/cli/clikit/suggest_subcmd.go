@@ -113,6 +113,14 @@ func subcommandSynonymTarget(cmd, sub string) (string, bool) {
 	if cmd == "hosts" {
 		return hostsSubcommandSynonym(sub)
 	}
+	if cmd == "zmodem" {
+		switch sub {
+		case "put", "push":
+			return "xops zmodem send", true
+		case "get", "pull", "receive":
+			return "xops zmodem recv", true
+		}
+	}
 	if cmd == "playbook" && (sub == "new" || sub == "template" || sub == "create") {
 		return "xops playbook init", true
 	}

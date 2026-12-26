@@ -34,6 +34,12 @@ func lookupHelpTopic(loc *i18n.Localizer, topic string) (string, bool) {
 		return cmdtransfer.SCPHelpText(eff), true
 	case "sftp":
 		return cmdtransfer.SFTPHelpText(eff), true
+	case "zmodem":
+		return cmdtransfer.ZModemHelpText(eff), true
+	case "rz":
+		return cmdtransfer.RZHelpText(eff), true
+	case "sz":
+		return cmdtransfer.SZHelpText(eff), true
 	case "hosts", "host", "inventory":
 		return cmdasset.HostsHelpText(eff), true
 	case "creds", "cred", "vault":

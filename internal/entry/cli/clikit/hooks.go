@@ -28,6 +28,7 @@ type EngineHandle struct {
 	Inventory                 any
 	Vault                     any
 	Transfer                  any
+	ZModem                    any
 	Automation                any
 	Streams                   OperationStreamClient
 	Reconciler                any
@@ -54,6 +55,7 @@ func NewEngineHandle(eng *engine.Engine) EngineHandle {
 		Inventory:  nonNilPtr(eng.Inventory()),
 		Vault:      nonNilPtr(eng.Vault()),
 		Transfer:   nonNilPtr(eng.Transfer()),
+		ZModem:     nonNilPtr(eng.ZModem()),
 		Automation: nonNilPtr(eng.Automation()),
 		Streams:    eng,
 		Reconciler: eng,
@@ -68,7 +70,7 @@ func BindAll(dst *EngineHandle, src any) {
 	var c EngineClients
 	BindClients(&c, src)
 	dst.Session, dst.Inventory, dst.Vault, dst.Transfer = c.Session, c.Inventory, c.Vault, c.Transfer
-	dst.Automation, dst.Streams, dst.Reconciler = c.Automation, c.Streams, c.Reconciler
+	dst.ZModem, dst.Automation, dst.Streams, dst.Reconciler = c.ZModem, c.Automation, c.Streams, c.Reconciler
 }
 
 func (h EngineHandle) Clients() EngineClients {
@@ -77,6 +79,7 @@ func (h EngineHandle) Clients() EngineClients {
 		Inventory:  h.Inventory,
 		Vault:      h.Vault,
 		Transfer:   h.Transfer,
+		ZModem:     h.ZModem,
 		Automation: h.Automation,
 		Streams:    h.Streams,
 		Reconciler: h.Reconciler,

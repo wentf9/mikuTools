@@ -83,6 +83,8 @@ func rootCommandSynonymTarget(cmd string) (string, bool) {
 		return "xops exec <target> <command>", true
 	case "cp", "copy", "upload", "download", "push", "pull", "sync":
 		return "xops scp", true
+	case "lrzsz", "zsend", "zrecv", "zm":
+		return "xops zmodem", true
 	case "port-forward", "portforward", "proxy", "socks":
 		return "xops tunnel", true
 	case "secrets", "secret", "keys", "key", "passwords", "password", "credentials", "auth":

@@ -1,5 +1,5 @@
 # XOps v2 简体中文国际化词库（cli_help）
-# 全部 18 个 v2 CLI 命令的完整简体中文帮助文档（含 --lang <zh|en> 与 --color <auto|always|never>）。
+# 全部 21 个 v2 CLI 命令的完整简体中文帮助文档（含 --lang <zh|en> 与 --color <auto|always|never>）。
 
 cli.help.root: |
   XOps — 跨平台 SSH 运维、文件传输与安全自动化命令行工具
@@ -12,6 +12,9 @@ cli.help.root: |
     exec          在单台或多台节点上并发执行命令或脚本
     scp           并行断点续传文件与目录（支持批量上传与双远端直转）
     sftp          启动交互式 SFTP Shell 或执行单步远端文件读写/修补
+    zmodem        经 SSH 执行 ZMODEM 文件收发（send/recv）或本机标准 I/O 传输（rz/sz）
+    rz            通过本机 stdin/stdout 运行 ZMODEM 文件接收器（免 config.yaml 初始化）
+    sz            通过本机 stdin/stdout 运行 ZMODEM 文件发送器（免 config.yaml 初始化）
     tui           启动交互式实时终端工作台
 
   隧道与复用：
@@ -1406,3 +1409,187 @@ cli.help.vault.maint: |
     xops creds inspect
     xops creds rewrap --mode key_file --key-file ~/.xops/vault.key
     xops creds clone --dest /tmp/vault-backup
+
+cli.help.zmodem: |
+  用法：
+    xops zmodem <子命令> [选项] [参数...]
+
+  使用内置纯 Go ZMODEM 协议引擎经 SSH 传输文件（适用于无 sftp-server 的跳板机、
+  容器或嵌入式主机），或直接通过本机标准输入输出执行 rz/sz。
+
+  子命令：
+    send       通过远端 rz 上传本地文件到远端主机（别名：upload）
+    recv       通过远端 sz 从远端主机下载文件（别名：download）
+    rz         运行独立本机 stdio ZMODEM 接收器（快捷方式：'xops rz'）
+    sz         运行独立本机 stdio ZMODEM 发送器（快捷方式：'xops sz'）
+    help       查看 zmodem 或指定子命令的详细帮助
+
+  示例：
+    xops zmodem send web-01 ./app.tar.gz --remote-dir /tmp
+    xops zmodem recv web-01 /var/log/app.log -d ./downloads --resume
+    xops zmodem send --pty --escape-ctrl bastion ./patch.bin
+    xops rz -d ./incoming
+    xops sz ./report.pdf
+
+  运行 'xops help zmodem <子命令>' 查看完整选项与示例。
+
+cli.help.zmodem.send: |
+  用法：
+    xops zmodem send [选项] <target> <本地文件...>
+    xops zmodem upload [选项] <target> <本地文件...>
+
+  通过 SSH 调用远端 rz（或自定义 --remote-cmd）上传一个或多个本地文件。
+
+  ZMODEM 与传输选项：
+    --remote-dir <路径>          执行 rz 前切换到的远端目录
+    --remote-cmd <命令>          自定义远端接收命令（默认：rz [-e] [-y]）
+    --pty                        为远端命令分配 PTY（自动启用控制字符转义）
+    --term <名称>                --pty 使用的终端类型（默认：$TERM 或 xterm-256color）
+    -e, --escape-ctrl            转义所有控制字符（ZMODEM ESCCTL）
+    -y, -f, --force, --overwrite 向远端 rz 传入 -y 以允许覆盖远端已有文件
+    -w, --window <字节>          滑动窗口大小（0 表示流式发送，或 1024..1048576）
+    --block-size <字节>          固定子包块大小（0 表示自适应，或 64..8192）
+    --symlink-policy <策略>      本地软链策略：reject | contained_relative | follow_operator_source
+    --timeout <时长>             整体传输超时时间（如 2m、30s）
+    --no-progress                关闭标准错误流上的传输进度条
+
+  SSH、提权与通用选项：
+    -p, -P, --port <端口>        远端 SSH 端口
+    -l, --user <用户名>          远端 SSH 登录用户名
+    -i, --identity <路径>        私钥文件路径
+    -J, --jump <跳板规格>        ProxyJump 跳板链路
+    -o <Key=Value>               OpenSSH 兼容连接选项
+    -c <算法>                    首选加密算法
+    -4 / -6                      强制使用 IPv4 / IPv6
+    --priv / --sudo / --su / --doas / --privilege <方式>
+                                 提权执行远端 rz
+    --remember / --no-remember / --alias <节点ID>
+                                 控制是否将临时目标记入资产配置
+    -v, --verbose / -q, --quiet  输出诊断日志或静默抑制进度输出
+    --json[=bool]                以确定性 JSON 输出传输结果摘要
+    --policy <策略档>            安全策略配置档
+    --lang <zh|en>               指定界面显示语言
+    --color <auto|always|never>  ANSI 彩色输出模式
+    -h, --help                   显示此帮助信息
+
+  示例：
+    xops zmodem send web-01 ./release.tgz --remote-dir /opt/releases
+    xops zmodem send --sudo --pty -e jump-box ./diag.bin --json
+
+cli.help.zmodem.recv: |
+  用法：
+    xops zmodem recv [选项] <target> <远端文件...>
+    xops zmodem download [选项] <target> <远端文件...>
+
+  通过 SSH 调用远端 sz（或自定义 --remote-cmd）下载一个或多个远端文件。
+  所有远端文件名均会严格净化为单段文件名并限定在本地下载目录内写入。
+
+  ZMODEM 与传输选项：
+    -d, --dir <本地目录>         本地下载目录（默认：config.yaml 的 download_dir 或当前目录 '.'）
+    --remote-dir <路径>          执行 sz 前切换到的远端目录
+    --remote-cmd <命令>          自定义远端发送命令（默认：sz [-e] -- <文件...>）
+    --pty                        为远端命令分配 PTY（自动启用控制字符转义）
+    --term <名称>                --pty 使用的终端类型（默认：$TERM 或 xterm-256color）
+    -e, --escape-ctrl            转义所有控制字符（ZMODEM ESCCTL）
+    -w, --window <字节>          滑动窗口大小（0 表示流式发送，或 1024..1048576）
+    --block-size <字节>          固定子包块大小（0 表示自适应，或 64..8192）
+    -y, -f, --force, --overwrite 覆盖已存在的本地文件
+    -n, --no-clobber             跳过本地已存在的同名文件
+    --rename                     遇同名文件自动重命名（如 file (1).ext）
+    --resume                     校验本地前缀 ZCRC 后断点续传
+    --no-confirm[=bool]          跳过逐文件下载确认（显式 recv 默认 true）
+    --confirm                    写入前要求逐文件交互确认
+    --max-bytes <字节>           单文件最大允许字节数（默认：10GiB）
+    --max-files <数量>           单次会话最多接收文件数（默认：1024）
+    --timeout <时长>             整体传输超时时间（如 5m、60s）
+    --no-progress                关闭标准错误流上的传输进度条
+
+  SSH、提权与通用选项：
+    -p, -P, --port <端口>        远端 SSH 端口
+    -l, --user <用户名>          远端 SSH 登录用户名
+    -i, --identity <路径>        私钥文件路径
+    -J, --jump <跳板规格>        ProxyJump 跳板链路
+    -o <Key=Value>               OpenSSH 兼容连接选项
+    -c <算法>                    首选加密算法
+    -4 / -6                      强制使用 IPv4 / IPv6
+    --priv / --sudo / --su / --doas / --privilege <方式>
+                                 提权执行远端 sz
+    --remember / --no-remember / --alias <节点ID>
+                                 控制是否将临时目标记入资产配置
+    -v, --verbose / -q, --quiet  输出诊断日志或静默抑制进度输出
+    --json[=bool]                以确定性 JSON 输出传输结果摘要
+    --policy <策略档>            安全策略配置档
+    --lang <zh|en>               指定界面显示语言
+    --color <auto|always|never>  ANSI 彩色输出模式
+    -h, --help                   显示此帮助信息
+
+  示例：
+    xops zmodem recv web-01 /var/log/app.log -d ./logs --resume
+    xops zmodem recv --sudo web-01 /var/backups/db.dump --rename --json
+
+cli.help.rz: |
+  用法：
+    xops rz [选项]
+    xops zmodem rz [选项]
+
+  使用内置 ZMODEM 接收器通过本机 stdin/stdout 接收文件。
+  无需预先运行 'xops init' 或存在 config.yaml。检测到交互式终端时会自动进入
+  raw TTY 模式并在退出时可靠恢复终端状态；进度与摘要仅输出至 stderr，保持 stdout
+  为纯净的二进制 ZMODEM 协议流。
+
+  选项：
+    -d, --dir <本地目录>         本地接收目录（默认：当前工作目录）
+    -y, -f, --overwrite, --force 覆盖已存在的本地文件
+    -n, --no-clobber             跳过本地已存在的文件（默认安全策略）
+    --rename                     遇同名文件自动重命名（如 file (1).ext）
+    --resume                     校验本地前缀 ZCRC 后断点续传
+    -b, --binary                 二进制模式（兼容 lrzsz 选项；ZMODEM 默认即为 8 位二进制）
+    -e, --escape-ctrl            转义所有控制字符（ZMODEM ESCCTL）
+    -w, --window <字节>          滑动窗口大小（0 表示流式发送，或 1024..1048576）
+    --block-size <字节>          固定子包块大小（0 表示自适应，或 64..8192）
+    --max-bytes <字节>           单文件最大允许字节数（默认：10GiB）
+    --max-files <数量>           单次会话最多接收文件数（默认：1024）
+    --timeout <时长>             整体传输超时时间（如 5m、30s）
+    --no-raw-tty                 禁用交互式 stdin/stdout 自动切换 raw TTY 模式
+    --no-progress                关闭 stderr 传输进度显示
+    -q, --quiet                  静默抑制 stderr 进度与结果摘要
+    --lang <zh|en>               指定界面显示语言
+    --color <auto|always|never>  stderr 彩色输出模式
+    -h, --help                   显示此帮助信息
+
+  说明：由于 stdout 直接承载二进制 ZMODEM 协议流，此命令拒绝 --json。
+
+  示例：
+    xops rz
+    xops rz -d ./incoming --resume
+    xops rz -y -e -d /tmp/drop
+
+cli.help.sz: |
+  用法：
+    xops sz [选项] <本地文件...>
+    xops zmodem sz [选项] <本地文件...>
+
+  使用内置 ZMODEM 发送器通过本机 stdin/stdout 发送一个或多个本地文件。
+  无需预先运行 'xops init' 或存在 config.yaml。检测到交互式终端时会自动进入
+  raw TTY 模式并在退出时可靠恢复终端状态；进度与摘要仅输出至 stderr，保持 stdout
+  为纯净的二进制 ZMODEM 协议流。
+
+  选项：
+    -b, --binary                 二进制模式（兼容 lrzsz 选项；ZMODEM 默认即为 8 位二进制）
+    -e, --escape-ctrl            转义所有控制字符（ZMODEM ESCCTL）
+    -w, --window <字节>          滑动窗口大小（0 表示流式发送，或 1024..1048576）
+    --block-size <字节>          固定子包块大小（0 表示自适应，或 64..8192）
+    --symlink-policy <策略>      本地软链策略：reject | contained_relative | follow_operator_source
+    --timeout <时长>             整体传输超时时间（如 5m、30s）
+    --no-raw-tty                 禁用交互式 stdin/stdout 自动切换 raw TTY 模式
+    --no-progress                关闭 stderr 传输进度显示
+    -q, --quiet                  静默抑制 stderr 进度与结果摘要
+    --lang <zh|en>               指定界面显示语言
+    --color <auto|always|never>  stderr 彩色输出模式
+    -h, --help                   显示此帮助信息
+
+  说明：由于 stdout 直接承载二进制 ZMODEM 协议流，此命令拒绝 --json。
+
+  示例：
+    xops sz ./report.pdf
+    xops sz -e -w 65536 ./a.bin ./b.bin

@@ -95,3 +95,121 @@ func SFTP() cliflag.CommandSpec {
 		},
 	}
 }
+
+func ZModem() cliflag.CommandSpec {
+	return parentCmd("zmodem", nil,
+		leafCmd("send", []string{"upload"}, zmodemSendFlagDefs()...),
+		leafCmd("recv", []string{"download"}, zmodemRecvFlagDefs()...),
+		RZ(),
+		SZ(),
+		cliflag.CommandSpec{
+			Name:             "help",
+			StopPolicy:       cliflag.StopAtDash,
+			CommonFlags:      cliflag.CommonFlagsHelpOnly,
+			DisableHelpShort: true,
+		},
+	)
+}
+
+func RZ() cliflag.CommandSpec {
+	return cliflag.CommandSpec{
+		Name:        "rz",
+		StopPolicy:  cliflag.StopAtDash,
+		CommonFlags: cliflag.CommonFlagsHelpOnly,
+		Flags:       rzFlagDefs(),
+	}
+}
+
+func SZ() cliflag.CommandSpec {
+	return cliflag.CommandSpec{
+		Name:        "sz",
+		StopPolicy:  cliflag.StopAtDash,
+		CommonFlags: cliflag.CommonFlagsHelpOnly,
+		Flags:       szFlagDefs(),
+	}
+}
+
+func zmodemSendFlagDefs() []cliflag.FlagDef {
+	return cliflag.ConcatFlags(
+		cliflag.CommonSSHFlagDefs('P', 'p'),
+		cliflag.DiagFlagDefs(),
+		cliflag.PrivilegeFlagDefs(false),
+		cliflag.RememberFlagDefs(),
+		[]cliflag.FlagDef{
+			valFlag("remote-dir"),
+			valFlag("remote-cmd"),
+			boolFlag("pty"),
+			valFlag("term"),
+			{ID: "escape-ctrl", Long: "escape-ctrl", Shorts: []byte{'e'}, Kind: cliflag.FlagBool},
+			{ID: "force", Long: "force", Aliases: []string{"overwrite"}, Shorts: []byte{'f', 'y'}, Kind: cliflag.FlagBool},
+			{ID: "window", Long: "window", Shorts: []byte{'w'}, Kind: cliflag.FlagValue},
+			valFlag("block-size"),
+			valFlag("symlink-policy"),
+			valFlag("timeout"),
+			boolFlag("no-progress"),
+		},
+	)
+}
+
+func zmodemRecvFlagDefs() []cliflag.FlagDef {
+	return cliflag.ConcatFlags(
+		cliflag.CommonSSHFlagDefs('P', 'p'),
+		cliflag.DiagFlagDefs(),
+		cliflag.PrivilegeFlagDefs(false),
+		cliflag.RememberFlagDefs(),
+		[]cliflag.FlagDef{
+			{ID: "dir", Long: "dir", Shorts: []byte{'d'}, Kind: cliflag.FlagValue},
+			valFlag("remote-dir"),
+			valFlag("remote-cmd"),
+			boolFlag("pty"),
+			valFlag("term"),
+			{ID: "escape-ctrl", Long: "escape-ctrl", Shorts: []byte{'e'}, Kind: cliflag.FlagBool},
+			{ID: "window", Long: "window", Shorts: []byte{'w'}, Kind: cliflag.FlagValue},
+			valFlag("block-size"),
+			{ID: "force", Long: "force", Aliases: []string{"overwrite"}, Shorts: []byte{'f', 'y'}, Kind: cliflag.FlagBool},
+			{ID: "no-clobber", Long: "no-clobber", Shorts: []byte{'n'}, Kind: cliflag.FlagBool},
+			boolFlag("rename"),
+			boolFlag("resume"),
+			boolFlag("no-confirm"),
+			boolFlag("confirm"),
+			valFlag("max-bytes"),
+			valFlag("max-files"),
+			valFlag("timeout"),
+			boolFlag("no-progress"),
+		},
+	)
+}
+
+func rzFlagDefs() []cliflag.FlagDef {
+	return []cliflag.FlagDef{
+		{ID: "dir", Long: "dir", Shorts: []byte{'d'}, Kind: cliflag.FlagValue},
+		{ID: "overwrite", Long: "overwrite", Aliases: []string{"force"}, Shorts: []byte{'y', 'f'}, Kind: cliflag.FlagBool},
+		{ID: "no-clobber", Long: "no-clobber", Shorts: []byte{'n'}, Kind: cliflag.FlagBool},
+		boolFlag("rename"),
+		boolFlag("resume"),
+		{ID: "binary", Long: "binary", Shorts: []byte{'b'}, Kind: cliflag.FlagBool},
+		{ID: "escape-ctrl", Long: "escape-ctrl", Shorts: []byte{'e'}, Kind: cliflag.FlagBool},
+		{ID: "window", Long: "window", Shorts: []byte{'w'}, Kind: cliflag.FlagValue},
+		valFlag("block-size"),
+		valFlag("max-bytes"),
+		valFlag("max-files"),
+		valFlag("timeout"),
+		boolFlag("no-raw-tty"),
+		boolFlag("no-progress"),
+		{ID: "quiet", Long: "quiet", Shorts: []byte{'q'}, Kind: cliflag.FlagBool},
+	}
+}
+
+func szFlagDefs() []cliflag.FlagDef {
+	return []cliflag.FlagDef{
+		{ID: "binary", Long: "binary", Shorts: []byte{'b'}, Kind: cliflag.FlagBool},
+		{ID: "escape-ctrl", Long: "escape-ctrl", Shorts: []byte{'e'}, Kind: cliflag.FlagBool},
+		{ID: "window", Long: "window", Shorts: []byte{'w'}, Kind: cliflag.FlagValue},
+		valFlag("block-size"),
+		valFlag("symlink-policy"),
+		valFlag("timeout"),
+		boolFlag("no-raw-tty"),
+		boolFlag("no-progress"),
+		{ID: "quiet", Long: "quiet", Shorts: []byte{'q'}, Kind: cliflag.FlagBool},
+	}
+}

@@ -408,3 +408,56 @@ func assertSFTPOperations(t *testing.T) {
 		t.Fatalf("sftp write --file 未通过 ReadOperatorFile 读取载荷: got=%q", string(h.eng.lastWriteReq.Content))
 	}
 }
+
+func TestApp_ZModemRZAndSZDispatchAndOverrides(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	ctx := context.Background()
+
+	h := newFullAppHarness(t, func(cfg *cli.AppConfig) {
+		cfg.ResolveWorkDir = func() (pathalg.LocalDir, error) {
+			return pathalg.ParseLocalDir("/tmp/zwork")
+		}
+	}, nil)
+	if code := h.app.Run(ctx, []string{"zmodem", "send", "--json", "--remote-dir", "/tmp", "web-1", "a.bin"}); code != 0 || !h.eng.hasCall("ZModemSendRemote") {
+		t.Fatalf("zmodem send failed: code=%d stderr=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), `"direction":"send"`) {
+		t.Fatalf("zmodem send JSON missing direction: %q", h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	h.stderr.Reset()
+	if code := h.app.Run(ctx, []string{"zmodem", "recv", "--json", "-d", "dl", "--resume", "web-1", "/etc/hosts"}); code != 0 || !h.eng.hasCall("ZModemRecvRemote") {
+		t.Fatalf("zmodem recv failed: code=%d stderr=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), `"direction":"receive"`) {
+		t.Fatalf("zmodem recv JSON missing direction: %q", h.stdout.String())
+	}
+
+	var gotLocal cli.LocalZModemRequest
+	hLocal := newFullAppHarness(t, func(cfg *cli.AppConfig) {
+		cfg.ResolveWorkDir = func() (pathalg.LocalDir, error) {
+			return pathalg.ParseLocalDir("/tmp/zwork")
+		}
+		cfg.RunLocalZModem = func(_ context.Context, req cli.LocalZModemRequest) (engine.ZModemTransferSummary, error) {
+			gotLocal = req
+			return engine.ZModemTransferSummary{Direction: req.Direction, FilesSucceeded: 1, BytesTransferred: 32}, nil
+		}
+	}, nil)
+	if code := hLocal.app.Run(ctx, []string{"--json", "rz", "--json=false", "-d", "in"}); code != 0 || hLocal.factoryCalls != 0 {
+		t.Fatalf("--json rz --json=false should override global --json and stay init-free: code=%d calls=%d stderr=%q",
+			code, hLocal.factoryCalls, hLocal.stderr.String())
+	}
+	if hLocal.stdout.Len() != 0 || gotLocal.DownloadDir.OrElse(algebraic.Zero[pathalg.LocalDir]()).String() != "/tmp/zwork/in" {
+		t.Fatalf("rz dispatch mismatch: stdout=%q req=%+v", hLocal.stdout.String(), gotLocal)
+	}
+
+	hLocal.stdout.Reset()
+	hLocal.stderr.Reset()
+	if code := hLocal.app.Run(ctx, []string{"--json", "rz"}); code != clikit.ExitUsage || hLocal.factoryCalls != 0 {
+		t.Fatalf("--json rz must reject --json with ExitUsage: code=%d calls=%d", code, hLocal.factoryCalls)
+	}
+	if code := hLocal.app.Run(ctx, []string{"zmodem", "sz", "-q", "file.bin"}); code != 0 || hLocal.factoryCalls != 0 {
+		t.Fatalf("zmodem sz -q failed: code=%d calls=%d stderr=%q", code, hLocal.factoryCalls, hLocal.stderr.String())
+	}
+}

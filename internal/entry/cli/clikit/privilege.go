@@ -363,3 +363,20 @@ func ToSessionPrivilegeFields(f PrivilegeFlags) SessionPrivilegeFields {
 		Timeout:        f.Timeout,
 	}
 }
+
+func ToZModemPrivilegeOptions(f PrivilegeFlags) engine.ZModemPrivilegeOptions {
+	if !f.IsActive() {
+		if pol, ok := f.Policy.Get(); ok && pol.Method() == inventory.PrivilegePolicyNone {
+			return engine.ZModemPrivilegeOptions{Policy: f.Policy}
+		}
+		return engine.ZModemPrivilegeOptions{}
+	}
+	return engine.ZModemPrivilegeOptions{
+		Policy:         f.Policy,
+		UseNodeDefault: f.UseNodeDefault,
+		TargetUser:     f.TargetUser,
+		PasswordRef:    f.PasswordRef,
+		PromptMode:     f.PromptMode(),
+		Timeout:        f.Timeout,
+	}
+}

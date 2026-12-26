@@ -1,5 +1,5 @@
 # XOps v2 Canonical English Message Catalog (cli_help)
-# Full help documentation for all 18 v2 CLI commands, including --lang <zh|en> and --color <auto|always|never>.
+# Full help documentation for all 21 v2 CLI commands, including --lang <zh|en> and --color <auto|always|never>.
 
 cli.help.root: |
   XOps — Cross-platform SSH operations, file transfer, and safe automation CLI
@@ -12,6 +12,9 @@ cli.help.root: |
     exec          Run a command or script across one or more target nodes in parallel
     scp           Parallel resumable file and directory transfer (batch upload & dual-remote relay)
     sftp          Launch interactive SFTP shell or run single-step remote file read/write/patch
+    zmodem        Transfer files over SSH via ZMODEM (send/recv) or run local stdio rz/sz
+    rz            Receive files over local stdin/stdout via ZMODEM (no config.yaml required)
+    sz            Send local files over stdin/stdout via ZMODEM (no config.yaml required)
     tui           Launch interactive real-time terminal workbench
 
   Tunnels & Multiplexing:
@@ -1410,3 +1413,187 @@ cli.help.vault.maint: |
     xops creds inspect
     xops creds rewrap --mode key_file --key-file ~/.xops/vault.key
     xops creds clone --dest /tmp/vault-backup
+
+cli.help.zmodem: |
+  Usage:
+    xops zmodem <subcommand> [flags] [args...]
+
+  Transfer files using the built-in pure-Go ZMODEM protocol engine over SSH (for hosts
+  without sftp-server) or directly over local stdin/stdout.
+
+  Subcommands:
+    send       Upload local files to a remote host via remote rz (alias: upload)
+    recv       Download remote files from a remote host via remote sz (alias: download)
+    rz         Run standalone local stdio ZMODEM receiver (shortcut: 'xops rz')
+    sz         Run standalone local stdio ZMODEM sender (shortcut: 'xops sz')
+    help       Show help for zmodem or a subcommand
+
+  Examples:
+    xops zmodem send web-01 ./app.tar.gz --remote-dir /tmp
+    xops zmodem recv web-01 /var/log/app.log -d ./downloads --resume
+    xops zmodem send --pty --escape-ctrl bastion ./patch.bin
+    xops rz -d ./incoming
+    xops sz ./report.pdf
+
+  Run 'xops help zmodem <subcommand>' for detailed flags and examples.
+
+cli.help.zmodem.send: |
+  Usage:
+    xops zmodem send [flags] <target> <local-file...>
+    xops zmodem upload [flags] <target> <local-file...>
+
+  Upload one or more local files to a remote host by invoking rz (or --remote-cmd) over SSH.
+
+  ZMODEM & Transfer Flags:
+    --remote-dir <path>          Change to remote directory before invoking rz
+    --remote-cmd <cmd>           Override remote receiver command (default: rz [-e] [-y])
+    --pty                        Allocate a remote PTY (auto-enables control-char escaping)
+    --term <name>                Terminal type for --pty (default: $TERM or xterm-256color)
+    -e, --escape-ctrl            Escape all control characters (ZMODEM ESCCTL)
+    -y, -f, --force, --overwrite Pass -y to remote rz to overwrite existing remote files
+    -w, --window <bytes>         Sliding window size in bytes (0=streaming, or 1024..1048576)
+    --block-size <bytes>         Fixed subpacket block size (0=adaptive, or 64..8192)
+    --symlink-policy <policy>    Local symlink policy: reject | contained_relative | follow_operator_source
+    --timeout <duration>         Overall transfer timeout (e.g. 2m, 30s)
+    --no-progress                Disable stderr transfer progress bar
+
+  SSH, Privilege & Common Flags:
+    -p, -P, --port <port>        Remote SSH port
+    -l, --user <user>            Remote SSH login user
+    -i, --identity <path>        Private key path
+    -J, --jump <spec>            ProxyJump specification
+    -o <Key=Value>               OpenSSH-compatible connection option
+    -c <cipher>                  Preferred cipher
+    -4 / -6                      Force IPv4 / IPv6
+    --priv / --sudo / --su / --doas / --privilege <method>
+                                 Execute remote rz with privilege escalation
+    --remember / --no-remember / --alias <id>
+                                 Control saving ad-hoc targets to inventory
+    -v, --verbose / -q, --quiet  Increase diagnostics or suppress progress output
+    --json[=bool]                Emit deterministic JSON transfer summary
+    --policy <profile>           Security policy profile
+    --lang <zh|en>               Display language
+    --color <auto|always|never>  ANSI color mode
+    -h, --help                   Show this help message
+
+  Examples:
+    xops zmodem send web-01 ./release.tgz --remote-dir /opt/releases
+    xops zmodem send --sudo --pty -e jump-box ./diag.bin --json
+
+cli.help.zmodem.recv: |
+  Usage:
+    xops zmodem recv [flags] <target> <remote-file...>
+    xops zmodem download [flags] <target> <remote-file...>
+
+  Download one or more files from a remote host by invoking sz (or --remote-cmd) over SSH.
+  All offered filenames are sanitized to single-segment names confined inside the download directory.
+
+  ZMODEM & Transfer Flags:
+    -d, --dir <local-dir>        Local download directory (default: config.yaml download_dir or '.')
+    --remote-dir <path>          Change to remote directory before invoking sz
+    --remote-cmd <cmd>           Override remote sender command (default: sz [-e] -- <files...>)
+    --pty                        Allocate a remote PTY (auto-enables control-char escaping)
+    --term <name>                Terminal type for --pty (default: $TERM or xterm-256color)
+    -e, --escape-ctrl            Escape all control characters (ZMODEM ESCCTL)
+    -w, --window <bytes>         Sliding window size in bytes (0=streaming, or 1024..1048576)
+    --block-size <bytes>         Fixed subpacket block size (0=adaptive, or 64..8192)
+    -y, -f, --force, --overwrite Overwrite existing local files
+    -n, --no-clobber             Skip files that already exist locally
+    --rename                     Auto-rename colliding files (e.g. file (1).ext)
+    --resume                     Resume partial files after verifying ZCRC prefix checksum
+    --no-confirm[=bool]          Skip per-file download confirmation (default: true for explicit recv)
+    --confirm                    Require interactive per-file confirmation before writing
+    --max-bytes <bytes>          Maximum allowed single file size (default: 10GiB)
+    --max-files <count>          Maximum allowed number of received files (default: 1024)
+    --timeout <duration>         Overall transfer timeout (e.g. 5m, 60s)
+    --no-progress                Disable stderr transfer progress bar
+
+  SSH, Privilege & Common Flags:
+    -p, -P, --port <port>        Remote SSH port
+    -l, --user <user>            Remote SSH login user
+    -i, --identity <path>        Private key path
+    -J, --jump <spec>            ProxyJump specification
+    -o <Key=Value>               OpenSSH-compatible connection option
+    -c <cipher>                  Preferred cipher
+    -4 / -6                      Force IPv4 / IPv6
+    --priv / --sudo / --su / --doas / --privilege <method>
+                                 Execute remote sz with privilege escalation
+    --remember / --no-remember / --alias <id>
+                                 Control saving ad-hoc targets to inventory
+    -v, --verbose / -q, --quiet  Increase diagnostics or suppress progress output
+    --json[=bool]                Emit deterministic JSON transfer summary
+    --policy <profile>           Security policy profile
+    --lang <zh|en>               Display language
+    --color <auto|always|never>  ANSI color mode
+    -h, --help                   Show this help message
+
+  Examples:
+    xops zmodem recv web-01 /var/log/app.log -d ./logs --resume
+    xops zmodem recv --sudo web-01 /var/backups/db.dump --rename --json
+
+cli.help.rz: |
+  Usage:
+    xops rz [flags]
+    xops zmodem rz [flags]
+
+  Receive files over local stdin/stdout using the built-in ZMODEM protocol receiver.
+  Does not require config.yaml or 'xops init'. Automatically enters raw TTY mode when
+  attached to an interactive terminal and restores terminal settings on exit.
+  Status and progress output are written only to stderr so stdout remains a clean ZMODEM wire stream.
+
+  Flags:
+    -d, --dir <local-dir>        Local destination directory (default: current working directory)
+    -y, -f, --overwrite, --force Overwrite existing local files
+    -n, --no-clobber             Skip existing files (default safe mode)
+    --rename                     Auto-rename colliding files (e.g. file (1).ext)
+    --resume                     Resume partial files after verifying ZCRC prefix checksum
+    -b, --binary                 Binary mode (accepted for lrzsz compatibility; ZMODEM is always 8-bit binary)
+    -e, --escape-ctrl            Escape all control characters (ZMODEM ESCCTL)
+    -w, --window <bytes>         Sliding window size in bytes (0=streaming, or 1024..1048576)
+    --block-size <bytes>         Fixed subpacket block size (0=adaptive, or 64..8192)
+    --max-bytes <bytes>          Maximum allowed single file size (default: 10GiB)
+    --max-files <count>          Maximum allowed number of received files (default: 1024)
+    --timeout <duration>         Overall transfer timeout (e.g. 5m, 30s)
+    --no-raw-tty                 Do not switch interactive stdin/stdout into raw TTY mode
+    --no-progress                Disable stderr transfer progress display
+    -q, --quiet                  Suppress stderr progress and completion summary
+    --lang <zh|en>               Display language
+    --color <auto|always|never>  ANSI color mode for stderr output
+    -h, --help                   Show this help message
+
+  Note: --json is rejected because stdout carries the binary ZMODEM protocol stream.
+
+  Examples:
+    xops rz
+    xops rz -d ./incoming --resume
+    xops rz -y -e -d /tmp/drop
+
+cli.help.sz: |
+  Usage:
+    xops sz [flags] <local-file...>
+    xops zmodem sz [flags] <local-file...>
+
+  Send one or more local files over stdin/stdout using the built-in ZMODEM protocol sender.
+  Does not require config.yaml or 'xops init'. Automatically enters raw TTY mode when
+  attached to an interactive terminal and restores terminal settings on exit.
+  Status and progress output are written only to stderr so stdout remains a clean ZMODEM wire stream.
+
+  Flags:
+    -b, --binary                 Binary mode (accepted for lrzsz compatibility; ZMODEM is always 8-bit binary)
+    -e, --escape-ctrl            Escape all control characters (ZMODEM ESCCTL)
+    -w, --window <bytes>         Sliding window size in bytes (0=streaming, or 1024..1048576)
+    --block-size <bytes>         Fixed subpacket block size (0=adaptive, or 64..8192)
+    --symlink-policy <policy>    Local symlink policy: reject | contained_relative | follow_operator_source
+    --timeout <duration>         Overall transfer timeout (e.g. 5m, 30s)
+    --no-raw-tty                 Do not switch interactive stdin/stdout into raw TTY mode
+    --no-progress                Disable stderr transfer progress display
+    -q, --quiet                  Suppress stderr progress and completion summary
+    --lang <zh|en>               Display language
+    --color <auto|always|never>  ANSI color mode for stderr output
+    -h, --help                   Show this help message
+
+  Note: --json is rejected because stdout carries the binary ZMODEM protocol stream.
+
+  Examples:
+    xops sz ./report.pdf
+    xops sz -e -w 65536 ./a.bin ./b.bin

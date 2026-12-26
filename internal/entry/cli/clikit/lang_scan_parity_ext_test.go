@@ -202,6 +202,28 @@ func TestPreScanAndParserConsistencyTable(t *testing.T) {
 			wantJSON: false,
 		},
 		{
+			name:     "zmodem_send_remote_cmd_consumes_json_token",
+			args:     []string{"zmodem", "send", "--remote-cmd", "--json", "web", "a.bin"},
+			wantJSON: false,
+		},
+		{
+			name:       "zmodem_recv_dir_and_window_with_json_and_lang",
+			args:       []string{"zmodem", "recv", "-d", "/tmp/drop", "-w", "65536", "--resume", "--json", "--lang=zh", "web", "/etc/hostname"},
+			wantJSON:   true,
+			wantLocale: domi18n.LocaleZh,
+		},
+		{
+			name:     "rz_dir_consumes_json_token",
+			args:     []string{"rz", "-d", "--json"},
+			wantJSON: false,
+		},
+		{
+			name:       "sz_window_consumes_json_and_preserves_lang",
+			args:       []string{"sz", "-w", "--json", "--lang=zh", "a.bin"},
+			wantJSON:   false,
+			wantLocale: domi18n.LocaleZh,
+		},
+		{
 			name:     "hosts_probe_concurrency_and_exclude_consume_json",
 			args:     []string{"hosts", "probe", "--concurrency", "--json", "--exclude-nodes", "--json", "--nodes", "web1"},
 			wantJSON: false,

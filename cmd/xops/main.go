@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/entry/cli"
 	"github.com/wentf9/xops-cli/internal/host/sys"
 	sysvaultagent "github.com/wentf9/xops-cli/internal/host/sys/vaultagent"
@@ -82,6 +83,9 @@ func runProcessWithSignals(ctx context.Context, sigRouter *sigIntRouter, args []
 		},
 		RunSFTPShell: func(callCtx context.Context, req cli.SFTPShellStartRequest) error {
 			return runSFTPShellSubEntryWithColor(callCtx, sigRouter, req, catalog, defaultLocale, hostColor)
+		},
+		RunLocalZModem: func(callCtx context.Context, req cli.LocalZModemRequest) (engine.ZModemTransferSummary, error) {
+			return runLocalZModemSubEntry(callCtx, req, hostColor)
 		},
 		RunMCP: func(callCtx context.Context, req cli.MCPStartRequest) error {
 			return runMCPSubEntry(callCtx, req, buildInfo, catalog, defaultLocale)

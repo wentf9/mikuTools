@@ -35,6 +35,7 @@ type AppConfig struct {
 
 	RunTUI            TUIRunner
 	RunSFTPShell      SFTPShellRunner
+	RunLocalZModem    LocalZModemRunner
 	RunMCP            MCPRunner
 	RunMuxDaemon      MuxDaemonRunner
 	SpawnDetachedMux  DetachedMuxSpawner
@@ -105,6 +106,7 @@ func NewApp(cfg AppConfig) (*App, error) {
 		hooks: clikit.SubEntryHooks{
 			RunTUI:            cfg.RunTUI,
 			RunSFTPShell:      cfg.RunSFTPShell,
+			RunLocalZModem:    cfg.RunLocalZModem,
 			RunMCP:            cfg.RunMCP,
 			RunMuxDaemon:      cfg.RunMuxDaemon,
 			SpawnDetachedMux:  cfg.SpawnDetachedMux,
@@ -299,6 +301,12 @@ func (a *App) dispatchCommand(ctx context.Context, rt *clikit.Runtime, cmd strin
 		return cmdtransfer.RunSCP(ctx, rt, subArgs)
 	case "sftp":
 		return cmdtransfer.RunSFTP(ctx, rt, subArgs)
+	case "zmodem":
+		return cmdtransfer.RunZModem(ctx, rt, subArgs)
+	case "rz":
+		return cmdtransfer.RunRZ(ctx, rt, subArgs)
+	case "sz":
+		return cmdtransfer.RunSZ(ctx, rt, subArgs)
 	case "hosts":
 		return cmdasset.RunHosts(ctx, rt, subArgs)
 	case "creds":

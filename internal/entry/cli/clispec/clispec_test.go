@@ -22,6 +22,9 @@ func TestAllSpecsPassValidateSpecAndInvariants(t *testing.T) {
 		clispec.Mux(),
 		clispec.SCP(),
 		clispec.SFTP(),
+		clispec.ZModem(),
+		clispec.RZ(),
+		clispec.SZ(),
 		clispec.Hosts(),
 		clispec.HostsNode(),
 		clispec.HostsHost(),
@@ -70,8 +73,8 @@ func assertTreeInvariants(t *testing.T, spec cliflag.CommandSpec, isOptionalChil
 
 func TestTopLevelAndSubcommandClosure(t *testing.T) {
 	root := clispec.Root()
-	if len(root.Subcommands) != 18 {
-		t.Fatalf("顶层规范命令数期望 18，实际=%d", len(root.Subcommands))
+	if len(root.Subcommands) != 21 {
+		t.Fatalf("顶层规范命令数期望 21，实际=%d", len(root.Subcommands))
 	}
 	assertWordMap(t, root, map[string]string{
 		"help": "help", "version": "version",
@@ -80,6 +83,7 @@ func TestTopLevelAndSubcommandClosure(t *testing.T) {
 		"ssh":  "ssh", "exec": "exec",
 		"tunnel": "tunnel", "forward": "tunnel", "mux": "mux",
 		"scp": "scp", "sftp": "sftp",
+		"zmodem": "zmodem", "rz": "rz", "sz": "sz",
 		"hosts": "hosts", "host": "hosts", "inventory": "hosts",
 		"creds": "creds", "cred": "creds", "vault": "creds",
 		"config": "config", "playbook": "playbook", "play": "playbook",
@@ -106,6 +110,11 @@ func assertSubtreeClosures(t *testing.T) {
 		"mv": "mv", "rename": "mv", "rm": "rm", "rmdir": "rmdir",
 		"chmod": "chmod", "realpath": "realpath", "readlink": "readlink",
 		"recover": "recover", "get": "get", "put": "put", "help": "help",
+	})
+	assertWordMap(t, clispec.ZModem(), map[string]string{
+		"send": "send", "upload": "send",
+		"recv": "recv", "download": "recv",
+		"rz": "rz", "sz": "sz", "help": "help",
 	})
 	assertHostsAndVaultClosures(t)
 	assertWordMap(t, clispec.Config(), map[string]string{"init": "init", "formats": "formats", "schema": "schema", "import": "import"})
@@ -339,7 +348,7 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 	if !slices.Equal(noFX11Def.Shorts, []byte{'x'}) {
 		t.Fatalf("ssh no-forward-x11 必须绑定短标 'x': %+v", noFX11Def)
 	}
-	for _, other := range []cliflag.CommandSpec{clispec.Exec(), clispec.Tunnel(), clispec.Mux(), clispec.SCP(), clispec.SFTP()} {
+	for _, other := range []cliflag.CommandSpec{clispec.Exec(), clispec.Tunnel(), clispec.Mux(), clispec.SCP(), clispec.SFTP(), clispec.ZModem(), clispec.RZ(), clispec.SZ()} {
 		for _, f := range cliflag.EffectiveFlags(other) {
 			if f.ID == "forward-x11" || f.ID == "forward-x11-trusted" || f.ID == "no-forward-x11" ||
 				slices.Contains(f.Shorts, 'X') || slices.Contains(f.Shorts, 'Y') || slices.Contains(f.Shorts, 'x') {
@@ -402,6 +411,58 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 			t.Fatalf("sftp 严禁引入冗余 --task/--thread 别名: %+v", f)
 		}
 	}
+	assertZModemTransferFlags(t)
+}
+
+func assertZModemTransferFlags(t *testing.T) {
+	t.Helper()
+	zmSend, ok := clispec.Lookup("zmodem", "send")
+	if !ok {
+		t.Fatal("Lookup(zmodem, send) failed")
+	}
+	assertFlagContract(t, zmSend, "remote-dir", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "remote-cmd", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "pty", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "escape-ctrl", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "window", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "block-size", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "symlink-policy", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmSend, "timeout", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	for _, f := range cliflag.EffectiveFlags(zmSend) {
+		if f.ID == "sftp-server" {
+			t.Fatalf("zmodem send must not register sftp-server: %+v", f)
+		}
+	}
+
+	zmRecv, ok := clispec.Lookup("zmodem", "download")
+	if !ok || zmRecv.Name != "recv" {
+		t.Fatalf("Lookup(zmodem, download) mismatch: (%q,%v)", zmRecv.Name, ok)
+	}
+	assertFlagContract(t, zmRecv, "dir", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "force", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "no-clobber", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "rename", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "resume", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "no-confirm", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "max-bytes", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, zmRecv, "max-files", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+
+	rzSpec := clispec.RZ()
+	if rzSpec.CommonFlags != cliflag.CommonFlagsHelpOnly {
+		t.Fatalf("rz must use CommonFlagsHelpOnly, got=%v", rzSpec.CommonFlags)
+	}
+	assertFlagContract(t, rzSpec, "dir", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, rzSpec, "overwrite", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, rzSpec, "no-raw-tty", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, rzSpec, "binary", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+
+	szSpec := clispec.SZ()
+	if szSpec.CommonFlags != cliflag.CommonFlagsHelpOnly {
+		t.Fatalf("sz must use CommonFlagsHelpOnly, got=%v", szSpec.CommonFlags)
+	}
+	assertFlagContract(t, szSpec, "binary", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, szSpec, "symlink-policy", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, szSpec, "no-raw-tty", cliflag.FlagBool, false, cliflag.FlagRoleNone)
 }
 
 func assertHostsPlaybookDoctorFlags(t *testing.T) {

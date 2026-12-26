@@ -50,3 +50,31 @@ func SFTPSubcommandHelpText(loc *i18n.Localizer, sub string) string {
 		return eff.T(i18n.KeyCLIHelpSFTP)
 	}
 }
+
+func ZModemHelpText(loc *i18n.Localizer) string {
+	return clikit.EnsureLocalizer(loc).T(i18n.KeyCLIHelpZModem)
+}
+
+func ZModemSubcommandHelpText(loc *i18n.Localizer, sub string) string {
+	eff := clikit.EnsureLocalizer(loc)
+	switch sub {
+	case "send", "upload":
+		return eff.T(i18n.KeyCLIHelpZModemSend)
+	case "recv", "download":
+		return eff.T(i18n.KeyCLIHelpZModemRecv)
+	case "rz":
+		return eff.T(i18n.KeyCLIHelpRZ)
+	case "sz":
+		return eff.T(i18n.KeyCLIHelpSZ)
+	default:
+		return eff.T(i18n.KeyCLIHelpZModem)
+	}
+}
+
+func RZHelpText(loc *i18n.Localizer) string {
+	return clikit.EnsureLocalizer(loc).T(i18n.KeyCLIHelpRZ)
+}
+
+func SZHelpText(loc *i18n.Localizer) string {
+	return clikit.EnsureLocalizer(loc).T(i18n.KeyCLIHelpSZ)
+}

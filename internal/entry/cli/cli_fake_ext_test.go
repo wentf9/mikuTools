@@ -16,6 +16,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/plan"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/internal/entry/cli"
@@ -33,6 +34,9 @@ type fakeFullEngine struct {
 	runPlaybookFn func(context.Context, engine.PlaybookRequest) (engine.PlaybookRunResult, error)
 	scpUploadFn   func(context.Context, engine.SCPUploadRequest) (engine.SCPUploadResult, error)
 	scpDownloadFn func(context.Context, engine.SCPDownloadRequest) (engine.SCPDownloadResult, error)
+	zmodemCfg     domzmodem.Config
+	zmodemSendFn  func(context.Context, engine.ZModemSendRemoteRequest) (engine.ZModemTransferSummary, error)
+	zmodemRecvFn  func(context.Context, engine.ZModemRecvRemoteRequest) (engine.ZModemTransferSummary, error)
 	invDoctorFn   func(context.Context, engine.InventoryDoctorRequest) (engine.InventoryDoctorRep, error)
 	vaultDoctorFn func(context.Context, engine.VaultDoctorRequest) (engine.CredentialDoctorRep, error)
 	probeMuxFn    func(context.Context, engine.MuxControlRequest) (engine.MuxControlResponse, error)
@@ -57,6 +61,8 @@ type fakeFullEngine struct {
 	muxChannelsFn      func(context.Context, engine.MuxControlRequest) (engine.ActiveChannelSnapshot, error)
 	lastUploadReq      engine.SCPUploadRequest
 	lastDownloadReq    engine.SCPDownloadRequest
+	lastZModemSendReq  engine.ZModemSendRemoteRequest
+	lastZModemRecvReq  engine.ZModemRecvRemoteRequest
 	lastImportReq      engine.ImportRequest
 	lastHostMut        engine.HostMutationRequest
 	lastIdentMut       engine.IdentityMutationRequest
@@ -301,6 +307,56 @@ func (f *fakeFullEngine) SCPDownload(ctx context.Context, req engine.SCPDownload
 		return f.scpDownloadFn(ctx, req)
 	}
 	return engine.SCPDownloadResult{LocalDest: req.LocalDest, FilesDownloaded: 1, BytesTransferred: 64, ChunksTransferred: 1}, nil
+}
+
+func (f *fakeFullEngine) EffectiveZModemConfig(ov algebraic.Option[domzmodem.SessionOverride]) (domzmodem.Config, error) {
+	f.record("EffectiveZModemConfig")
+	cfg := f.zmodemCfg
+	if !cfg.IsValid() {
+		cfg = domzmodem.DefaultConfig()
+	}
+	if o, ok := ov.Get(); ok {
+		return cfg.ApplyOverride(o)
+	}
+	return cfg, nil
+}
+
+func (f *fakeFullEngine) SendRemote(ctx context.Context, req engine.ZModemSendRemoteRequest) (engine.ZModemTransferSummary, error) {
+	f.record("ZModemSendRemote")
+	f.lastZModemSendReq = req
+	if f.zmodemSendFn != nil {
+		return f.zmodemSendFn(ctx, req)
+	}
+	return engine.ZModemTransferSummary{
+		Direction:        domzmodem.DirectionSend,
+		FilesSucceeded:   len(req.LocalFiles),
+		BytesTransferred: 128,
+		Files: []engine.ZModemFileTransferResult{{
+			FileName:         "uploaded.bin",
+			BytesTransferred: 128,
+			TotalSize:        128,
+			Status:           engine.ZModemFileStatusCompleted,
+		}},
+	}, nil
+}
+
+func (f *fakeFullEngine) RecvRemote(ctx context.Context, req engine.ZModemRecvRemoteRequest) (engine.ZModemTransferSummary, error) {
+	f.record("ZModemRecvRemote")
+	f.lastZModemRecvReq = req
+	if f.zmodemRecvFn != nil {
+		return f.zmodemRecvFn(ctx, req)
+	}
+	return engine.ZModemTransferSummary{
+		Direction:        domzmodem.DirectionReceive,
+		FilesSucceeded:   max(len(req.RemoteFiles), 1),
+		BytesTransferred: 64,
+		Files: []engine.ZModemFileTransferResult{{
+			FileName:         "downloaded.bin",
+			BytesTransferred: 64,
+			TotalSize:        64,
+			Status:           engine.ZModemFileStatusCompleted,
+		}},
+	}, nil
 }
 
 func (f *fakeFullEngine) ReadRemoteFile(_ context.Context, _ engine.RemoteFileReadRequest) (engine.ReadFileResult, error) {

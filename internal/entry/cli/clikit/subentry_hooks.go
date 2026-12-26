@@ -10,6 +10,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/entry/internal/xferpolicy"
 	"github.com/wentf9/xops-cli/internal/entry/mcpcmd"
@@ -250,9 +251,30 @@ type UpgradeResult struct {
 
 type UpgradeRunner func(ctx context.Context, req UpgradeRequest) (UpgradeResult, error)
 
+type LocalZModemRequest struct {
+	Direction     domzmodem.Direction
+	DownloadDir   algebraic.Option[pathalg.LocalDir]
+	LocalFiles    []pathalg.LocalSourcePath
+	SymlinkPolicy pathalg.SymlinkPolicy
+	Config        domzmodem.Config
+	DisableRawTTY bool
+	NoProgress    bool
+	Quiet         bool
+	SendRZPrefix  bool
+	Locale        domi18n.Locale
+	ColorMode     termstyle.Mode
+	Stdin         io.Reader
+	Stdout        io.Writer
+	Stderr        io.Writer
+	OnProgress    engine.ZModemProgressFunc
+}
+
+type LocalZModemRunner func(ctx context.Context, req LocalZModemRequest) (engine.ZModemTransferSummary, error)
+
 type SubEntryHooks struct {
 	RunTUI            TUIRunner
 	RunSFTPShell      SFTPShellRunner
+	RunLocalZModem    LocalZModemRunner
 	RunMCP            MCPRunner
 	RunMuxDaemon      MuxDaemonRunner
 	SpawnDetachedMux  DetachedMuxSpawner

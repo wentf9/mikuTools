@@ -7,6 +7,7 @@ type EngineClients struct {
 	Inventory  any
 	Vault      any
 	Transfer   any
+	ZModem     any
 	Automation any
 	Streams    OperationStreamClient
 	Reconciler any
@@ -17,7 +18,7 @@ func BindClients(dst *EngineClients, src any) {
 		return
 	}
 	dst.Session, dst.Inventory, dst.Vault, dst.Transfer = src, src, src, src
-	dst.Automation, dst.Reconciler = src, src
+	dst.ZModem, dst.Automation, dst.Reconciler = src, src, src
 	if s, ok := src.(OperationStreamClient); ok {
 		dst.Streams = s
 	}
@@ -25,7 +26,7 @@ func BindClients(dst *EngineClients, src any) {
 
 func (c EngineClients) HasAny() bool {
 	return c.Session != nil || c.Inventory != nil || c.Vault != nil ||
-		c.Transfer != nil || c.Automation != nil || c.Streams != nil || c.Reconciler != nil
+		c.Transfer != nil || c.ZModem != nil || c.Automation != nil || c.Streams != nil || c.Reconciler != nil
 }
 
 func (c EngineClients) SSHLaunchTarget() any {
