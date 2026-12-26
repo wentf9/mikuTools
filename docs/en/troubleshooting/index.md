@@ -16,13 +16,14 @@ This guide covers common operational issues in XOps across configuration, vaults
 | Stale ControlMaster socket / `mux daemon` exit / `unsupported` | [8. ControlMaster Socket Issues or Daemon Exit](#_8-controlmaster-socket-issues-or-daemon-exit) |
 | `-32002 elicitation_unsupported` / `400 invalid_header` / `403 session_mismatch` / sandbox exclusion | [9. MCP Elicitation, HTTP Auth, Stream, or Sandbox Errors](#_9-mcp-elicitation-unsupported-http-auth-conflicts-transfer-stream-errors-or-sandbox-exclusion) |
 | Persisted `privilege` not applied / missing `doas`/`sudo` (`not_found`) | [10. Privilege Escalation Not Applied or Missing Binary](#_10-privilege-escalation-not-auto-applied-or-missing-doas-sudo-not-found) |
+| `zmodem_unsupported_direct_tty` / `zmodem_resume_offset_overflow` / `zmodem_checksum` / stuck `rz`/`sz` | [11. ZMODEM and Inline `rz`/`sz` Transfer Issues](#_11-zmodem-and-inline-rz-sz-transfer-issues) |
 
 ## 1. Missing Config (`not_configured`), Configuration Rejected, or `legacy_config_detected`
 
 - **Symptom**: Commands exit `1` with `error_code: "not_configured"` (missing `~/.xops/config.yaml`), or report unsupported schema version, unknown YAML fields, trailing documents, unsafe permissions, or `legacy_config_detected` in `xops doctor`.
 - **Fix**:
   1. **Missing `~/.xops/config.yaml` (`not_configured`)**:
-     - XOps no longer auto-bootstraps `config.yaml` on first write; only `init`, `config init`/`formats`/`schema`, `help`, `version`, `upgrade`, and `--help` run without `config.yaml`.
+     - XOps no longer auto-bootstraps `config.yaml` on first write; only `init`, `config init`/`formats`/`schema`, standalone local `rz`/`sz` (`zmodem rz`/`sz`), `help`, `version`, `upgrade`, and `--help` run without `config.yaml`.
      - For a fresh setup, run **`xops init`** (or `xops init --store offline --unlock key_file` in non-interactive/CI environments) to create `config.yaml` and initialize the default vault.
      - If a legacy `xops_config.yaml` is also detected, run **`xops-migrate plan`** and **`xops-migrate apply`** instead for a lossless upgrade.
   2. **Legacy config or `legacy_config_detected`**:
@@ -129,5 +130,12 @@ This guide covers common operational issues in XOps across configuration, vaults
 
 ## 10. Privilege Escalation Not Auto-Applied or Missing `doas`/`sudo` (`not_found`)
 
-- **Persisted `privilege` not applied automatically**: All XOps CLI commands (`ssh`, `exec`, `scp`, `sftp`, `playbook run`) enforce **strict opt-in escalation** and never inherit node `privilege` implicitly. Pass **`--priv`** to apply the node or profile's configured privilege (falling back to `auto` if unset or `none`), or pass `--sudo`/`--su`/`--doas`/`--privilege <method>` explicitly.
+- **Persisted `privilege` not applied automatically**: All XOps CLI commands (`ssh`, `exec`, `scp`, `sftp`, `zmodem send`/`recv`, `playbook run`) enforce **strict opt-in escalation** and never inherit node `privilege` implicitly. Pass **`--priv`** to apply the node or profile's configured privilege (falling back to `auto` if unset or `none`), or pass `--sudo`/`--su`/`--doas`/`--privilege <method>` explicitly.
 - **Missing remote binary returns `not_found`**: When `doas`/`sudo`/`su` is not installed on the target host (exit `127`), XOps reports `not_found` (`not_started`) with sanitized diagnostics rather than misreporting `auth_failed`. Install the binary or switch to `--priv` / `--privilege auto`.
+
+## 11. ZMODEM and Inline `rz`/`sz` Transfer Issues
+
+- **`zmodem_unsupported_direct_tty`**: Direct native `/usr/bin/ssh -M` ControlMaster TTY sessions cannot intercept or host ZMODEM streams. Bypass with **`-S none`** or **`-o ControlMaster=no`**, or switch to XOps's built-in **`xops mux start`**.
+- **7-bit garbling / `zmodem_checksum` or slow-link `zmodem_timeout`**: Enable control-character escaping with **`-e` / `--escape-ctrl`** (or `zmodem.escape_ctrl_chars: true`; `zmodem send`/`recv --pty` enables it automatically); for slow/high-latency links, enable sliding-window pacing (`-w 65536`) and raise `--timeout` / `zmodem.idle_timeout`.
+- **Stuck remote `rz`/`sz` or missing `lrzsz`**: Press **`Ctrl+C`** during an active transfer to emit `8×CAN + 10×BS + NUL` and recover the prompt cleanly; when GNU `lrzsz` is unavailable remotely, deploy the single `xops` binary and run init-free `xops rz` / `xops sz` (or pass `--remote-cmd "xops rz"` / `"xops sz"`).
+- **`zmodem_resume_offset_overflow`**: ZMODEM headers use 32-bit offsets (`4 GiB - 1` max). Partial files beyond that ceiling cannot `--resume`; re-transfer with `-f` or use `xops scp --resume` when `sftp-server` is available. See [ZMODEM and `rz`/`sz` File Transfers](../guide/zmodem).

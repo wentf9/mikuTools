@@ -1,6 +1,6 @@
 # CLI Command Reference
 
-Summary of all 18 XOps top-level commands, aliases, core flags, exit codes, canonical `--json` error envelopes, and environment variables. Run `xops <command> --help` or `xops help <command>` for the exact flags of your installed binary.
+Summary of all 21 XOps top-level commands, aliases, core flags, exit codes, canonical `--json` error envelopes, and environment variables. Run `xops <command> --help` or `xops help <command>` for the exact flags of your installed binary.
 
 ## Global Flags
 
@@ -10,16 +10,16 @@ Accepted before or inside subcommand arguments:
 | --- | --- |
 | `--lang <en\|zh>` | Override display language for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`); scanning stops at `--` and the first remote command token of `ssh`/`exec` so remote arguments pass through untouched; invalid/missing values exit `2` |
 | `--color <auto\|always\|never>` | Control ANSI color output for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`; integrates with `XOPS_COLOR` and standard color env vars); scanning stops at `--` and the first remote command token of `ssh`/`exec` so remote `--color` arguments pass through untouched; invalid/missing values exit `2` |
-| `--json[=true\|1\|yes\|false\|0\|no]` | Emit deterministic JSON on `stdout`; blocks `/dev/tty` prompts (failing closed with `approval_required` when approval is needed); `exec`/`scp`/`sftp`/`playbook run` include audit-aligned `operation_id`/`trace_id`; rejected by interactive `tui`, interactive `ssh`, `exec -t`, and interactive `sftp <target>` |
-| `--policy <profile>` | Policy profile: `direct_operator` (CLI default) \| `strict_operator` (alias `strict`) \| `strict_agent` (MCP default; under CLI never opens `/dev/tty` when `--json` or non-TTY `stdin`); not accepted after `help`, `version`, or `upgrade`; see `xops help policy` |
-| `--dns-server <spec,...>` | Override custom DNS servers (UDP/TCP/`tls://`/`https://`; overrides `XOPS_DNS_SERVERS` and `config.yaml` `dns:`); not accepted after `help`, `version`, or `upgrade` |
+| `--json[=true\|1\|yes\|false\|0\|no]` | Emit deterministic JSON on `stdout`; blocks `/dev/tty` prompts (failing closed with `approval_required` when approval is needed); `exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` include audit-aligned `operation_id`/`trace_id`; rejected by interactive `tui`, interactive `ssh`, `exec -t`, interactive `sftp <target>`, and binary wire-stream `rz`/`sz` |
+| `--policy <profile>` | Policy profile: `direct_operator` (CLI default) \| `strict_operator` (alias `strict`) \| `strict_agent` (MCP default; under CLI never opens `/dev/tty` when `--json` or non-TTY `stdin`); not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`; see `xops help policy` |
+| `--dns-server <spec,...>` | Override custom DNS servers (UDP/TCP/`tls://`/`https://`; overrides `XOPS_DNS_SERVERS` and `config.yaml` `dns:`); not accepted on `help`, `version`, `upgrade`, `rz`, or `sz` |
 | `-h` / `--help` | Show root or subcommand help (no engine init or disk touch); standalone `-h` cannot be combined in short clusters (e.g. `-vh`/`-hl` exit `2`), and `--help` rejects `=value` |
 | `-V` / `--version` | Print build version metadata (**standalone root flag only**, optionally paired with `--lang`/`--color`/`--json`; cannot precede another subcommand; disabled after root `--`) |
 
 ### Uniform Parsing Rules
 
 - **Post-target local flags (`ssh` / `exec`)**: Known local flags work before or after `<target>` (e.g. `xops ssh node1 -vvv`, `xops ssh node1 --port 2222 uname -a`, `xops exec node1 --shell ./check.sh -- arg1`); everything starting at the remote command or after `--` passes through untouched.
-- **Readable OpenSSH long aliases**: Remote commands uniformly accept `--port` (`-p`; `-P` on `scp`, `-P`/`-p` on `sftp`), `--user` (`-l`), `--identity`/`--identity-file` (`-i`), `--jump`/`--proxy-jump` (`-J`), `--option` (`-o`), `--cipher` (`-c`), `--ipv4` (`-4`), and `--ipv6` (`-6`); `ssh`/`exec`/`scp`/`sftp`/`tunnel`/`mux` add `--verbose` (`-v`) and `--quiet` (`-q`, also silencing progress bars on `scp`/`sftp`); `ssh`/`exec`/`mux` add `--control-path`/`--socket` (`-S`).
+- **Readable OpenSSH long aliases**: Remote commands uniformly accept `--port` (`-p`; `-P` on `scp`, `-P`/`-p` on `sftp` and `zmodem send/recv`), `--user` (`-l`), `--identity`/`--identity-file` (`-i`), `--jump`/`--proxy-jump` (`-J`), `--option` (`-o`), `--cipher` (`-c`), `--ipv4` (`-4`), and `--ipv6` (`-6`); `ssh`/`exec`/`scp`/`sftp`/`zmodem send\|recv`/`tunnel`/`mux` add `--verbose` (`-v`) and `--quiet` (`-q`, also silencing progress bars on `scp`/`sftp`/`zmodem`/`rz`/`sz`); `ssh`/`exec`/`mux` add `--control-path`/`--socket` (`-S`).
 - **Standalone `-h`, `--`, and strict booleans**: `-h` cannot be clustered; `--` terminates option parsing for the current level; long booleans accept only `true`/`1`/`yes` or `false`/`0`/`no`; `--help`/`--ipv4`/`--ipv6` reject `=value`.
 - **Pre-subcommand flags (`tunnel` / `sftp` / `mcp`)**: SSH and common flags may precede optional subcommands (e.g. `xops sftp --port 2222 ls web-01 /etc`); `--` disables subcommand matching (`xops sftp -- ls` connects to host `ls`).
 
@@ -31,6 +31,9 @@ Accepted before or inside subcommand arguments:
 | [`exec`](#exec) | — | Single-target or batch concurrent commands, explicit opt-in privilege, and `--shell <file\|->` / piped stdin scripts |
 | [`scp`](#scp-and-sftp) | — | Parallel resumable file/directory transfers (single upload/download, batch multi-target upload, remote-to-remote relay) |
 | [`sftp`](#scp-and-sftp) | — | Persistent interactive SFTP shell (Zsh-style history search, Tab completion, multi-level globs) or 15 single-shot atomic remote file subcommands |
+| [`zmodem`](#zmodem-rz-sz) | — | Pure-Go ZMODEM remote transfers (`send`/`upload`, `recv`/`download`) and local stdio shortcuts (`rz`/`sz`) for hosts without `sftp-server` |
+| [`rz`](#zmodem-rz-sz) | — | Standalone local stdin/stdout ZMODEM receiver (**no `xops init` or `config.yaml` required**, auto raw TTY, rejects `--json`) |
+| [`sz`](#zmodem-rz-sz) | — | Standalone local stdin/stdout ZMODEM sender (**no `xops init` or `config.yaml` required**, auto raw TTY, rejects `--json`) |
 | [`init`](#init-hosts-creds-config) | — | Initialize `~/.xops/config.yaml` and the default credential store (shortcut for `config init`; runs without existing config) |
 | [`hosts`](#init-hosts-creds-config) | `host`, `inventory` | Inventory management: daily shortcuts plus partial-update CRUD for `node`, `host`, `identity`, and `profile` |
 | [`creds`](#init-hosts-creds-config) | `cred`, `vault` | Vault lifecycle (`status`/`init`/`unlock`/`lock`), offline maintenance (`inspect`/`rewrap`/`reencrypt`/`clone`/`restore`/`prune`), interactive enrollment, rotation, cross-store `migrate`, and safe GC |
@@ -61,6 +64,8 @@ xops ssh [flags] [user@]host [local-flags] [--] [command [args...]]
   --priv | --sudo | --su | --doas | --privilege none|sudo|su|doas|auto
   --privilege-user <user>  --privilege-non-interactive  --privilege-prompt-pattern <regex>
   --privilege-timeout <dur>  --password-ref <s/i>  --prompt-password
+  --zmodem | --no-zmodem  --zmodem-dir <dir>  --zmodem-picker auto|native|tui|prompt
+  --zmodem-overwrite ask|no-clobber|rename|force|overwrite|resume  --zmodem-no-confirm
   --remember [--alias <name>] | --no-remember  --policy <p>  --dns-server <spec,...>  --lang <zh|en>  --color <auto|always|never>  --json
 
 xops tunnel [ssh-flags] [start] [ssh-flags] (-L|-R|-D|-w <spec>)... <target>
@@ -127,6 +132,36 @@ xops sftp [ssh-flags] [--dir <remote_dir>] [-f|--force | -n|--no-clobber] [-r|--
 xops sftp [ssh-flags] ls|stat|read|cat|get|put|write|patch|mkdir|mv|rename|rm|rmdir|chmod|realpath|readlink|recover [flags] ...
   # Port accepts -P/-p/--port (preserve uses --preserve); interactive shell rejects --json; --su unsupported, --doas requires --privilege-non-interactive
   # Single-shot subcommands also accept -f|--force / -n|--no-clobber / --follow-symlinks / --max-bytes / --file / --symlink-policy / --perm / --create-parents / --old / --new / --all / --local-root / --max-files / --expected-digest / --prune
+```
+
+### `zmodem`, `rz`, `sz`
+
+```text
+xops zmodem send|upload [flags] <target> <local-file...>
+  --remote-dir <path>  --remote-cmd <cmd>  --pty  --term <name>  -e|--escape-ctrl
+  -y|-f|--force|--overwrite  -w|--window <bytes>  --block-size <bytes>
+  --symlink-policy reject|contained_relative|follow_operator_source  --timeout <dur>  --no-progress
+  -p|-P|--port  -l|--user  -i|--identity|--identity-file  -J|--jump|--proxy-jump  -o|--option  -c|--cipher  -4|--ipv4 / -6|--ipv6
+  --priv | --sudo | --su | --doas | --privilege none|sudo|su|doas|auto  --privilege-user  --privilege-non-interactive
+  --privilege-prompt-pattern <regex>  --privilege-timeout <dur>  --password-ref <s/i>  --prompt-password
+  --remember [--alias <name>] | --no-remember  -v|--verbose / -q|--quiet  --policy <p>  --dns-server <spec,...>  --lang <zh|en>  --color <mode>  --json
+
+xops zmodem recv|download [flags] <target> [<remote-file...>]
+  -d|--dir <local-dir>  --remote-dir <path>  --remote-cmd <cmd>  --pty  --term <name>  -e|--escape-ctrl
+  -w|--window <bytes>  --block-size <bytes>  -y|-f|--force|--overwrite | -n|--no-clobber | --rename | --resume (mutually exclusive)
+  --no-confirm[=bool] | --confirm (mutually exclusive; explicit recv skips confirmation by default)  --max-bytes <bytes>  --max-files <count>  --timeout <dur>  --no-progress
+  # Accepts all OpenSSH, explicit privilege, --remember, diagnostic, and global flags as send; <remote-file...> optional when --remote-cmd is set
+  # Non-interactive runs (--json / BatchMode=yes / non-TTY) automatically degrade overwrite: ask to no_clobber
+
+xops rz [flags]            # Alias: xops zmodem rz (no xops init / config.yaml required; rejects --json)
+  -d|--dir <local-dir>  -y|-f|--overwrite|--force | -n|--no-clobber | --rename | --resume (mutually exclusive; default no_clobber)
+  -b|--binary (lrzsz compat no-op)  -e|--escape-ctrl  -w|--window <bytes>  --block-size <bytes>
+  --max-bytes <bytes>  --max-files <count>  --timeout <dur>  --no-raw-tty  --no-progress  -q|--quiet  --lang <zh|en>  --color <mode>
+
+xops sz [flags] <local-file...>   # Alias: xops zmodem sz (no xops init / config.yaml required; rejects --json)
+  -b|--binary (lrzsz compat no-op)  -e|--escape-ctrl  -w|--window <bytes>  --block-size <bytes>
+  --symlink-policy reject|contained_relative|follow_operator_source  --timeout <dur>  --no-raw-tty  --no-progress  -q|--quiet  --lang <zh|en>  --color <mode>
+  # --window / --block-size / --max-bytes accept raw integer bytes or unit suffixes (e.g. 64KiB, 1MiB, 10GiB); rz/sz write progress/summaries to stderr only
 ```
 
 ### `init`, `hosts`, `creds`, `config`
@@ -249,7 +284,10 @@ xops mcp [serve] [--transport stdio|http] [--listen <addr>] [--public-url <url>]
                  [--prune-superseded-journals] [--fail-on-corrupt-journal]
   # --tools defaults to core (6 headless core tools, gui off); accepts core|all|comma-separated tool names
 
-xops tui [--node <id>] [--refresh <duration>] [--no-alt-screen] [--policy <profile>] [--dns-server <spec,...>] [--lang <en|zh>] [--color <auto|always|never>]
+xops tui [--node <id>] [--refresh <duration>] [--no-alt-screen]
+         [--zmodem | --no-zmodem] [--zmodem-dir <dir>] [--zmodem-picker auto|native|tui|prompt]
+         [--zmodem-overwrite ask|no-clobber|rename|force|overwrite|resume] [--zmodem-no-confirm]
+         [--policy <profile>] [--dns-server <spec,...>] [--lang <en|zh>] [--color <auto|always|never>]
 ```
 
 ### `upgrade`
@@ -324,7 +362,7 @@ When `--json` is enabled and a command fails, `stdout` always receives a determi
 
 > `operation_id` and `trace_id` are unprefixed 32-character lowercase hex strings emitted whenever a call enters the gated audit chain (usable directly with `xops audit inspect <operation_id>`); pre-gate usage errors omit them. Policy approval blocks (`error_code: "approval_required"`) include `approval_context`. Never blindly retry results containing `"outcome_kind": "unknown"` and `"do_not_retry": true` (see `xops help policy`).
 
-Standard `error_code` values: `usage_error`, `not_configured`, `engine_halted`, `approval_required`, `approval_canceled`, `approval_expired`, `approval_rejected`, `authorization_denied`, `scope_escalated`, `not_found`, `already_exists`, `revision_conflict`, `still_referenced` (with optional `reference_conflict`), `import_conflict`, `uncertain_durability`, `outcome_unknown`, `vault_unavailable`, `vault_locked`, `secret_not_found`, `auth_failed`, `host_key_unknown`, `host_key_mismatch`, `host_key_revoked`, `dial_failed`, `remote_anchor_mismatch`, `patch_conflict`, `digest_mismatch`, `symlink_rejected`, `limit_exceeded`, `unsupported`, `canceled`, `timeout`.
+Standard `error_code` values: `usage_error`, `invalid_config`, `not_configured`, `engine_halted`, `approval_required`, `approval_canceled`, `approval_expired`, `approval_rejected`, `authorization_denied`, `scope_escalated`, `not_found`, `already_exists`, `revision_conflict`, `still_referenced` (with optional `reference_conflict`), `import_conflict`, `uncertain_durability`, `outcome_unknown`, `vault_unavailable`, `vault_locked`, `secret_not_found`, `auth_failed`, `host_key_unknown`, `host_key_mismatch`, `host_key_revoked`, `dial_failed`, `remote_anchor_mismatch`, `patch_conflict`, `digest_mismatch`, `symlink_rejected`, `limit_exceeded`, `zmodem_disabled`, `zmodem_aborted`, `zmodem_protocol`, `zmodem_checksum`, `zmodem_timeout`, `zmodem_rejected`, `zmodem_no_files_selected`, `zmodem_unsupported_direct_tty`, `zmodem_resume_offset_overflow`, `zmodem_invalid_filename`, `unsupported`, `canceled`, `timeout`.
 
 > **Localization & Machine Contract Boundary**: Regardless of `--lang` or `XOPS_LANG`, all `--json` field names, `error_code` constants, enum values, `xops doctor --json` (`inventory.findings[].message`, `vault.findings[].message`, `vault_note`), `xops creds doctor --json` (`findings[].message`), and `xops config import --json` (`report.warnings[].message`) stay canonical English. Only human-facing `error` and `diagnostic` messages localize.
 
@@ -344,7 +382,7 @@ Standard `error_code` values: `usage_error`, `not_configured`, `engine_halted`, 
 | `COLORTERM` / `WT_SESSION` / `TERM_PROGRAM` | Terminal TrueColor capability hints (e.g. `COLORTERM=truecolor`\|`24bit`, Windows Terminal `WT_SESSION`, or `iTerm.app`/`WezTerm`/`ghostty`/`vscode`), used for auto-detection and TUI downsampling |
 | `HOME` / `USERPROFILE` | User home directory (determines default `~/.xops` and `~/` expansion) |
 | `SSH_AUTH_SOCK` | Unix `ssh-agent` socket path (Windows automatically uses ACL-verified `\\.\pipe\openssh-ssh-agent`) |
-| `DISPLAY` / `XAUTHORITY` | Local X11 display address (Unix / Linux abstract / macOS XQuartz launchd / TCP) and optional `.Xauthority` path used by `xops ssh -X/-Y` X11 forwarding |
+| `DISPLAY` / `WAYLAND_DISPLAY` / `XAUTHORITY` | Local X11 display address (Unix / Linux abstract / macOS XQuartz launchd / TCP) and optional `.Xauthority` path used by `xops ssh -X/-Y` X11 forwarding; on Linux/FreeBSD `WAYLAND_DISPLAY`/`DISPLAY` also enable ZMODEM Tier 1 native desktop file dialogs (automatically suppressed whenever `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` is set) |
 | `DBUS_SESSION_BUS_ADDRESS` | D-Bus session bus address for Linux `os_keychain` (Secret Service) |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Optional GitHub API token for `xops upgrade` and installer scripts (higher rate limits or private release repos; stripped on cross-host redirects) |
 

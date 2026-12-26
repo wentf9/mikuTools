@@ -7,6 +7,7 @@ XOps offers three complementary file-transfer interfaces with strict local sandb
 | Upload/download files or directories, batch fleet distribution, or remote-to-remote relay | `xops scp` | Parallel chunks, resume, pre-write overwrite prompts, IEC units & progress bar |
 | Scriptable single-shot atomic remote file operations | `xops sftp <subcmd>` | 15 atomic operations (including anchored `patch` and `--json`), no remote shell needed |
 | Interactive browsing, multi-file transfers, and exploration | `xops sftp <target>` | Persistent-session pure-Go shell with Tab completion, Zsh-style history search & multi-level globs |
+| Hosts without `sftp-server` (jump boxes, containers, minimal embedded devices) | `xops zmodem send`/`recv`, inline `rz`/`sz`, standalone `xops rz`/`sz` | Pure-Go zero-dependency ZMODEM transfers with `ZCRC` resume; see [ZMODEM and `rz`/`sz` File Transfers](./zmodem) |
 
 ## 1. Parallel Resumable Transfers (`xops scp`)
 
@@ -193,6 +194,7 @@ Navigation, listing, transfer, and batch commands support multi-level globs (cap
 
 ## Related Documentation
 
+- [ZMODEM and `rz`/`sz` File Transfers](./zmodem)
 - [SSH, Tunnels, and Multiplexing](./ssh)
 - [Command Execution and Batch Runs](./exec)
 - [MCP Server and HTTP Streaming](./mcp-http)

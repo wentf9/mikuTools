@@ -12,9 +12,10 @@ xops tui
 xops tui --node web-01 --refresh 2s
 xops tui --no-alt-screen
 
-# Set policy profile, initial language, or monochrome theme
+# Set policy profile, initial language, monochrome theme, or inline ZMODEM defaults for Enter SSH takeover sessions
 xops tui --policy strict_operator --lang en
 xops tui --color never
+xops tui --zmodem-dir ~/Downloads --zmodem-picker tui --zmodem-overwrite resume
 ```
 
 | Flag | Description |
@@ -26,6 +27,11 @@ xops tui --color never
 | `--dns-server <spec,...>` | Override custom DNS servers |
 | `--lang <en\|zh>` | Initial display language (auto-detected if omitted; toggle live with uppercase `L`) |
 | `--color <auto\|always\|never>` | Controls the terminal color profile (also honors `XOPS_COLOR`, `NO_COLOR`, `FORCE_COLOR`, and terminal capability detection), driving Bubble Tea v2 downsampling (TrueColor / 256 / 16-color). When resolved to colorless (e.g. `--color never` or `NO_COLOR=1`), switches to the accessible monochrome theme (preserving bold, reverse, and border contrast) and skips the `OSC 11` background light/dark probe |
+| `--zmodem` / `--no-zmodem` | Force-enable or disable inline ZMODEM `rz`/`sz` interception for `Enter` SSH takeover sessions (explicit `--zmodem` fails closed on a direct native OpenSSH ControlMaster TTY with a hint to use `-S none` or `xops mux start`) |
+| `--zmodem-dir <dir>` | Override local ZMODEM download directory for SSH takeover sessions (supports `~/`) |
+| `--zmodem-picker <mode>` | Override local file picker for remote `rz`: `auto` \| `native` \| `tui` \| `prompt` |
+| `--zmodem-overwrite <mode>` | Override download conflict policy: `ask` \| `no-clobber` \| `rename` \| `force` \| `overwrite` \| `resume` |
+| `--zmodem-no-confirm` | Skip interactive per-file confirmation for inline ZMODEM downloads in SSH takeover sessions |
 
 > `xops tui` is strictly interactive and rejects `--json`.
 
@@ -69,7 +75,7 @@ The header displays all 5 view tabs alongside live event counters (`events`, `dr
 | `L` (uppercase) | Global | **Live language toggle** (English / Simplified Chinese): immediately re-renders all views/modals and syncs subsequent `Enter` SSH takeover prompts |
 | `n` / `e` / `d` / `Ctrl+T` | Hosts | Create node / edit node (or bind standalone `Host` as Node) / delete node or standalone `Host` (deletes all checked nodes atomically when selected) / probe host shell (probes all checked nodes concurrently when selected) |
 | `Space` / `a` / `v` / `g` / `P` / `Esc` | Hosts | Toggle selection / select or deselect all visible / invert selection / open batch tag modal / open batch attach or detach profile modal (uppercase `P`) / clear selection |
-| `Enter` | Hosts | **Interactive SSH takeover**: suspends TUI, hands terminal to SSH, and restores TUI automatically on exit |
+| `Enter` | Hosts | **Interactive SSH takeover**: suspends TUI, hands terminal to SSH (inheriting `zmodem:` config and any `--zmodem*` launch flags for inline `rz`/`sz`), and restores TUI automatically on exit |
 | `p` / `Space` / `o` | Metrics | Pause or resume sampling / toggle ascending or descending order (`s` is global) |
 | `c` / `f` / `h` / `n` / `N` | Logs | Open Docker container picker / filter matching lines only / toggle keyword highlight / next or previous match |
 | `q` / `Ctrl+C` | Global | Quit cleanly and restore terminal state |
@@ -101,6 +107,7 @@ Two status banners appear above the active view when high-priority safety events
 
 ## Related Documentation
 
+- [ZMODEM and `rz`/`sz` File Transfers](./zmodem)
 - [Hosts, Profiles, and Offline Sync](./hosts)
 - [Credential Routing and Vault](./credentials)
 - [SSH, Tunnels, and Multiplexing](./ssh)

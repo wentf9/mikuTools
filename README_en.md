@@ -26,7 +26,7 @@
 **XOps** is a pure-Go, single-binary SSH/SFTP tool for Linux, macOS, Windows, and FreeBSD. Nothing needs to be installed on remote hosts.
 
 - Compatible with common OpenSSH flags (`-p`, `-i`, `-J`, `-X`/`-Y`, `-o`, and all 56 OpenSSH options) and ControlMaster multiplexing; imports and syncs existing `~/.ssh/config`, CSV, or XLSX inventories offline.
-- Covers interactive SSH, concurrent batch execution (including Windows PowerShell), parallel resumable SCP, an interactive SFTP shell, port/SOCKS5/TUN tunnels, declarative Playbooks, and a terminal workbench (`xops tui`).
+- Covers interactive SSH, concurrent batch execution (including Windows PowerShell), parallel resumable SCP, an interactive SFTP shell, built-in pure-Go ZMODEM transfers (inline SSH/TUI and init-free standalone `rz`/`sz`), port/SOCKS5/TUN tunnels, declarative Playbooks, and a terminal workbench (`xops tui`).
 - Disallows plaintext passwords in config files and CLI flags; uses your OS keychain on desktops (macOS Keychain, Windows Credential Manager, Linux Secret Service), falls back to a built-in offline AEAD vault on headless hosts, and supports external credential helpers.
 - Includes a sandboxed MCP server (`stdio` and Streamable HTTP) with directory confinement, read-only vault access, human approval for risky actions (fail-closed when unsupported), and local audit logging.
 
@@ -151,9 +151,14 @@ xops mux check -S /tmp/xops-mux-web01.sock web-01
 xops scp -r --resume --concurrency 4 ./dist web-01:/srv/app/
 xops sftp patch --old "debug=true" --new "debug=false" web-01 /srv/app/app.ini
 xops sftp web-01
+
+# Pure-Go ZMODEM transfers (for hosts without sftp-server; inline rz/sz also works inside SSH & TUI)
+xops zmodem send web-01 ./release.tgz --remote-dir /tmp
+xops zmodem recv web-01 /var/log/app.log -d ./downloads --resume
+xops rz -d ./incoming          # Works without xops init / config.yaml as a standalone lrzsz replacement
 ```
 
-See [SSH, Tunnels & Multiplexing](docs/en/guide/ssh.md) · [Command Execution](docs/en/guide/exec.md) · [SFTP & SCP Transfers](docs/en/guide/sftp.md).
+See [SSH, Tunnels & Multiplexing](docs/en/guide/ssh.md) · [Command Execution](docs/en/guide/exec.md) · [SFTP & SCP Transfers](docs/en/guide/sftp.md) · [ZMODEM & rz/sz Transfers](docs/en/guide/zmodem.md).
 
 ### Inventory & Credentials
 
@@ -299,7 +304,7 @@ Under `--policy strict_agent --json`, read-only queries return canonical English
 | Install & setup | [Installation & Quick Start](docs/en/guide/getting-started.md) · [Minimal Config](config.minimal.yaml) · [Full Config Example](config.example.yaml) |
 | Inventory & sync | [Hosts, Profiles & Offline Sync](docs/en/guide/hosts.md) · [Config Reference](docs/en/reference/config.md) |
 | Credentials & keys | [Credential Routing & Vault](docs/en/guide/credentials.md) · [Offline Encrypted Vault (AEAD)](docs/en/guide/offline-store.md) |
-| SSH, exec & transfers | [SSH, Tunnels & Multiplexing](docs/en/guide/ssh.md) · [Command Execution](docs/en/guide/exec.md) · [SFTP & SCP Transfers](docs/en/guide/sftp.md) |
+| SSH, exec & transfers | [SSH, Tunnels & Multiplexing](docs/en/guide/ssh.md) · [Command Execution](docs/en/guide/exec.md) · [SFTP & SCP Transfers](docs/en/guide/sftp.md) · [ZMODEM & rz/sz Transfers](docs/en/guide/zmodem.md) |
 | Terminal workbench | [Terminal Workbench (TUI)](docs/en/guide/tui.md) |
 | Playbooks & audit | [Playbooks, Guardrails & Audit](docs/en/guide/automation.md) · [Example Playbook](examples/playbooks/deploy-web.yaml) |
 | MCP & AI integration | [MCP Server & HTTP Streaming](docs/en/guide/mcp-http.md) · [MCP Tunnel Tools](docs/en/guide/mcp-tunnels.md) · [MCP Protocol Reference](docs/en/reference/mcp.md) · [AI Integration Overview](docs/en/guide/agent-skill.md) |

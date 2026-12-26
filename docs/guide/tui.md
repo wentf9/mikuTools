@@ -12,9 +12,10 @@ xops tui
 xops tui --node web-01 --refresh 2s
 xops tui --no-alt-screen
 
-# 指定策略档、初始界面语言或单色主题
+# 指定策略档、初始界面语言、单色主题或为 Enter 接管的 SSH 会话预设内联 ZMODEM
 xops tui --policy strict_operator --lang zh
 xops tui --color never
+xops tui --zmodem-dir ~/Downloads --zmodem-picker tui --zmodem-overwrite resume
 ```
 
 | 标志 | 说明 |
@@ -26,6 +27,11 @@ xops tui --color never
 | `--dns-server <spec,...>` | 临时覆写自定义 DNS 服务器 |
 | `--lang <en\|zh>` | 初始界面语言（未指定时自动探测；进入后可按大写 `L` 随时切换） |
 | `--color <auto\|always\|never>` | 控制终端色彩档位（同时遵循 `XOPS_COLOR`、`NO_COLOR`、`FORCE_COLOR` 与终端能力探测），驱动 Bubble Tea v2 自动降采样（TrueColor / 256 / 16 色）。解析为无色（如 `--color never` 或 `NO_COLOR=1`）时自动切换为无障碍单色主题（保留加粗、反色与边框对比）并跳过 `OSC 11` 背景明暗探测 |
+| `--zmodem` / `--no-zmodem` | 为 `Enter` 接管的交互式 SSH 会话强制启用或禁用内联 ZMODEM `rz`/`sz` 拦截（显式 `--zmodem` 在原生 OpenSSH ControlMaster 直连 TTY 上失败关闭并提示改用 `-S none` 或 `xops mux start`） |
+| `--zmodem-dir <dir>` | 覆写 `Enter` 接管 SSH 会话的本地 ZMODEM 下载目录（支持 `~/`） |
+| `--zmodem-picker <mode>` | 覆写远端 `rz` 触发时的本地文件选择器：`auto` \| `native` \| `tui` \| `prompt` |
+| `--zmodem-overwrite <mode>` | 覆写下载同名冲突策略：`ask` \| `no-clobber` \| `rename` \| `force` \| `overwrite` \| `resume` |
+| `--zmodem-no-confirm` | 跳过 `Enter` 接管 SSH 会话中内联 ZMODEM 下载的逐文件确认提示 |
 
 > `xops tui` 为纯交互终端界面，拒绝 `--json`。
 
@@ -69,7 +75,7 @@ xops tui --color never
 | `L`（大写） | 全局 | **实时切换中英文界面**：立即重绘全部视图与弹窗，并同步更新后续 `Enter` 接管 SSH 时的交互提示语种 |
 | `n` / `e` / `d` / `Ctrl+T` | 主机 | 新建节点 / 编辑节点（或将独立主机补绑为节点）/ 删除节点或独立主机（已多选时批量删除全部已选节点）/ 探测主机环境（已多选时并发批量探测） |
 | `Space` / `a` / `v` / `g` / `P` / `Esc` | 主机 | 勾选当前节点 / 全选或取消当前可见节点 / 反选 / 打开批量标签弹窗 / 打开批量挂载或解绑模板弹窗（大写 `P`）/ 清空多选 |
-| `Enter` | 主机 | **接管终端进入交互式 SSH**：挂起工作台界面、将终端交给 SSH 会话，退出后自动恢复工作台 |
+| `Enter` | 主机 | **接管终端进入交互式 SSH**：挂起工作台界面、将终端交给 SSH 会话（自动继承 `zmodem:` 配置与启动时传入的 `--zmodem*` 覆写，支持会话内直接 `rz`/`sz`），退出后自动恢复工作台 |
 | `p` / `Space` / `o` | 指标 | 暂停或恢复指标采样 / 切换升序或降序（`s` 见全局） |
 | `c` / `f` / `h` / `n` / `N` | 日志 | 打开 Docker 容器日志选择器 / 仅显示匹配行 / 开关关键词高亮 / 跳至下一个或上一个匹配 |
 | `q` / `Ctrl+C` | 全局 | 安全退出工作台并恢复终端状态 |
@@ -101,6 +107,7 @@ xops tui --color never
 
 ## 相关文档
 
+- [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem)
 - [主机资产、复用模板与配置同步](./hosts)
 - [凭据路由与密钥管理](./credentials)
 - [SSH、隧道与多路复用](./ssh)

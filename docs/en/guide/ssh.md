@@ -69,6 +69,7 @@ Known local flags (short flags and long aliases) can appear before or after `<ta
 | `-v` / `--verbose` (`-vv`/`-vvv`), `-q` / `--quiet` | Verbose sanitized diagnostics to `stderr` / quiet mode (never pollutes `stdout` or `--json`) |
 | `--tun-mode <mode>` | `-w` tunnel mode: L3 `point_to_point` (default); L2 `ethernet` returns `unsupported` |
 | `--priv` / `--sudo` / `--su` / `--doas` / `--privilege <method>` | Explicit opt-in privilege escalation (also accepts `--privilege-user`, `--privilege-non-interactive`, `--privilege-prompt-pattern`, `--privilege-timeout`, `--password-ref`, `--prompt-password`) |
+| `--zmodem` / `--no-zmodem`, `--zmodem-dir <dir>`, `--zmodem-picker <mode>`, `--zmodem-overwrite <mode>`, `--zmodem-no-confirm` | Per-session overrides for inline ZMODEM `rz`/`sz` interception (`--zmodem-dir` supports `~/`; picker `auto\|native\|tui\|prompt`; overwrite `ask\|no-clobber\|rename\|force\|overwrite\|resume`; explicit `--zmodem` fails closed on direct native OpenSSH ControlMaster TTY) |
 | `--remember [--alias <name>]` / `--no-remember` | Override `vault.remember_prompted` per call (cannot combine with `-G`, `-O`, `-f`, `-N`, `-W`, or `ForkAfterAuthentication=yes`) |
 | `--policy <profile>`, `--dns-server <spec,...>`, `--lang <en\|zh>`, `--json` | Security policy profile, custom DNS, display language, and JSON output (interactive sessions reject `--json`) |
 
@@ -116,6 +117,23 @@ xops ssh --no-remember deploy@192.0.2.50
   - Accepts `always`, `ask` (interactive CLI default), or `never`. Forced to `never` in MCP, `--policy strict_agent`, and `BatchMode=yes`. Plain non-TTY CLI sessions disable implicit saving while still honoring explicit `--remember`.
   - Saves ad-hoc nodes, login passwords, encrypted key passphrases (bound by key fingerprint), single-round static keyboard-interactive passwords, and privilege settings only after verified authentication or escalation. Failed credentials and OTP/TOTP values are never saved.
   - Declining to save or encountering a Vault error emits a non-fatal warning and leaves the live SSH session intact.
+
+### Inline ZMODEM (`rz`/`sz`) Transfers
+
+Interactive PTY sessions—including plain `xops ssh`, explicit privileged shells (`xops ssh --sudo` / `--priv`), and XOps `xops mux` sessions—enable zero-latency inline ZMODEM detection by default (configured via top-level `zmodem:` in `config.yaml`; physically disabled under MCP, `--policy strict_agent`, non-TTY, `-s` subsystems, and `BatchMode=yes`):
+
+```bash
+# Override local download dir, force the Bubble Tea TUI picker, or skip download confirmation
+xops ssh --zmodem-dir ~/Downloads --zmodem-picker tui web-01
+xops ssh --zmodem-no-confirm --zmodem-overwrite rename web-01
+
+# Force-enable explicitly (bypassing native OpenSSH ControlMaster) or disable for one session
+xops ssh --zmodem -S none web-01
+xops ssh --no-zmodem web-01
+```
+
+- Running `rz` remotely opens the three-tier local file picker (`auto` → native OS dialog → Bubble Tea terminal browser → path prompt); running `sz <file>` prompts per file by default, confines writes via `ScopedRootFS`, supports `Ctrl+C` cancellation, and records `audit.jsonl` sub-audits.
+- Native `/usr/bin/ssh -M` ControlMaster direct TTY sessions cannot host inline ZMODEM: default-enabled sessions log a diagnostic and continue normally, whereas explicit `--zmodem` fails closed with `zmodem_unsupported_direct_tty` (use `-S none` / `-o ControlMaster=no` or `xops mux start`). See [ZMODEM and `rz`/`sz` File Transfers](./zmodem).
 
 ### Key Runtime Boundaries
 
@@ -215,6 +233,8 @@ xops mux exit -S /tmp/xops-mux-web01.sock web-01
 
 ## Related Documentation
 
+- [ZMODEM and `rz`/`sz` File Transfers](./zmodem)
+- [SFTP and SCP File Transfers](./sftp)
 - [Hosts, Profiles, and Offline Sync](./hosts)
 - [Command Execution and Batch Runs](./exec)
 - [Credential Routing and Vault](./credentials)

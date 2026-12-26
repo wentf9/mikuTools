@@ -69,6 +69,7 @@ xops ssh web-01 --json uname -a
 | `-v` / `--verbose`（`-vv`/`-vvv`）、`-q` / `--quiet` | 向 `stderr` 输出分级脱敏诊断日志 / 静默模式（不污染 `stdout` 或 `--json`） |
 | `--tun-mode <mode>` | `-w` 隧道模式：L3 `point_to_point`（默认）；L2 `ethernet` 当前返回 `unsupported` |
 | `--priv` / `--sudo` / `--su` / `--doas` / `--privilege <method>` | 显式启用提权（见下文；另支持 `--privilege-user`、`--privilege-non-interactive`、`--privilege-prompt-pattern`、`--privilege-timeout`、`--password-ref`、`--prompt-password`） |
+| `--zmodem` / `--no-zmodem`、`--zmodem-dir <dir>`、`--zmodem-picker <mode>`、`--zmodem-overwrite <mode>`、`--zmodem-no-confirm` | 按会话覆写交互式内联 ZMODEM `rz`/`sz` 拦截（下载目录支持 `~/`；选择器 `auto\|native\|tui\|prompt`；冲突策略 `ask\|no-clobber\|rename\|force\|overwrite\|resume`；显式 `--zmodem` 在原生 OpenSSH ControlMaster 直连 TTY 上严格失败关闭） |
 | `--remember [--alias <name>]` / `--no-remember` | 单次覆盖 `vault.remember_prompted` 自动记忆策略（不可与 `-G`/`-O`/`-f`/`-N`/`-W` 或 `ForkAfterAuthentication=yes` 同用） |
 | `--policy <profile>`、`--dns-server <spec,...>`、`--lang <en\|zh>`、`--json` | 全局策略档、自定义 DNS、显示语言与结构化输出（纯交互会话拒绝 `--json`） |
 
@@ -116,6 +117,23 @@ xops ssh --no-remember deploy@192.0.2.50
   - 支持 `always`、`ask`（交互 CLI 默认）和 `never`。MCP、`--policy strict_agent` 与 `BatchMode=yes` 下强制为 `never`；普通非 TTY CLI 默认不隐式保存，但显式传入 `--remember` 时仍允许保存。
   - 仅在认证或提权成功后保存临时节点、登录密码、加密私钥口令（含指纹绑定）、单轮静态键盘交互密码与提权配置，不保存失败凭据或 OTP/TOTP。
   - 拒绝保存或 Vault 报错仅输出非致命警告，不会中断已建立的 SSH 会话。
+
+### 内联 ZMODEM（`rz`/`sz`）传输
+
+在交互式 PTY 会话中（含普通 `xops ssh`、显式提权 `xops ssh --sudo` / `--priv` 与 XOps 自带的 `xops mux` 会话），XOps 默认开启零延迟内联 ZMODEM 检测（由 `config.yaml` 的 `zmodem:` 段控制，MCP、`--policy strict_agent`、非 TTY、`-s` 子系统与 `BatchMode=yes` 下物理禁用）：
+
+```bash
+# 在交互式会话内覆盖下载目录、强制终端 TUI 选择器或跳过下载确认
+xops ssh --zmodem-dir ~/Downloads --zmodem-picker tui web-01
+xops ssh --zmodem-no-confirm --zmodem-overwrite rename web-01
+
+# 显式强制开启（绕过原生 OpenSSH ControlMaster 直连 TTY）或本次会话完全关闭
+xops ssh --zmodem -S none web-01
+xops ssh --no-zmodem web-01
+```
+
+- 远端运行 `rz` 时本机按三级选择器（`auto` → 系统原生弹窗 → Bubble Tea 终端浏览器 → 路径提示）选文件上传；远端运行 `sz <file>` 时默认逐文件确认并经 `ScopedRootFS` 禁锢写入本地下载目录，支持 `Ctrl+C` 干净中止与 `audit.jsonl` 子审计。
+- 复用系统原生 `/usr/bin/ssh -M` ControlMaster 直连 TTY 时无法拦截内联字节流：仅默认配置开启时输出诊断并继续会话；显式传 `--zmodem` 时严格报 `zmodem_unsupported_direct_tty`（请用 `-S none` / `-o ControlMaster=no` 或改用 `xops mux start`）。详见 [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem)。
 
 ### 关键运行时边界
 
@@ -215,6 +233,8 @@ xops mux exit -S /tmp/xops-mux-web01.sock web-01
 
 ## 相关文档
 
+- [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem)
+- [SFTP 与 SCP 文件传输](./sftp)
 - [主机资产、复用模板与配置同步](./hosts)
 - [命令执行与批量并发](./exec)
 - [凭据路由与密钥管理](./credentials)

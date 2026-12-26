@@ -1,6 +1,6 @@
 # 配置参考（~/.xops/config.yaml）
 
-XOps（自 `v0.17.0` 起）采用严格校验的 **`version: 2`** YAML 配置文件，默认路径为 `~/.xops/config.yaml`（可通过环境变量 `XOPS_HOME` 覆写根目录）。首次使用前运行 `xops init` 生成配置与默认凭据库；缺失时除初始化与离线元命令外一律报 `not_configured` 拦截。
+XOps（自 `v0.17.0` 起）采用严格校验的 **`version: 2`** YAML 配置文件，默认路径为 `~/.xops/config.yaml`（可通过环境变量 `XOPS_HOME` 覆写根目录）。首次使用前运行 `xops init` 生成配置与默认凭据库；缺失时除初始化、独立本机 `rz`/`sz` 与离线元命令外一律报 `not_configured` 拦截。
 
 - **仅接受 `version: 2`**：缺失版本、非 2 版本、多份 YAML 文档或任何未知字段都会在加载时直接报错拒绝（`version: 2` 为配置 Schema 版本号，而非 CLI 发行版本号）。从上一版配置（`v0.12.0` – `v0.16.0` 的 `xops_config.yaml`）或更早配置（`< v0.12.0`）升级请参阅 [从旧版升级迁移](../guide/migration)。
 - **零明文机密**：凭据与 MCP 令牌只能通过 `{ store, item }` 引用、受权限校验的私钥/令牌文件或环境变量提供，禁止明文密码或明文 `token` 字段。
@@ -8,7 +8,7 @@ XOps（自 `v0.17.0` 起）采用严格校验的 **`version: 2`** YAML 配置文
 
 ### 顶层配置段快速导航
 
-[`version` / `revision`](#version-与-revision) · [`vault`](#vault) · [`policy`](#policy) · [`execution`](#execution-顶层全局默认执行配置) · [`mcp`](#mcp-持久化-mcp-server-配置) · [`dns`](#dns-顶层统一自定义-dns-配置) · [`adhoc_rules`](#adhoc-rules-顶层只读临时主机自动路由规则) · [`options`](#options-全局-profile-节点-56-项-openssh-选项) · [`inventory`](#inventory-资产图关键字段)
+[`version` / `revision`](#version-与-revision) · [`vault`](#vault) · [`policy`](#policy) · [`execution`](#execution-顶层全局默认执行配置) · [`mcp`](#mcp-持久化-mcp-server-配置) · [`zmodem`](#zmodem-顶层-zmodem-配置) · [`dns`](#dns-顶层统一自定义-dns-配置) · [`adhoc_rules`](#adhoc-rules-顶层只读临时主机自动路由规则) · [`options`](#options-全局-profile-节点-56-项-openssh-选项) · [`inventory`](#inventory-资产图关键字段)
 
 ## 1. 极简配置（约 15 行）
 
@@ -125,6 +125,21 @@ mcp:
       item: mcp-bearer-token
     # token_file: ~/.xops/mcp.token
     # token_env: XOPS_MCP_TOKEN
+
+# 顶层内置纯 Go ZMODEM 传输与内联 rz/sz 配置（MCP / strict_agent / 非 TTY / BatchMode 下物理禁用）
+zmodem:
+  enabled: true                   # 默认 true；单次可用 --zmodem / --no-zmodem 覆写
+  download_dir: ~/Downloads       # 本地默认下载目录（省略时默认当前目录 '.'；支持 ~/）
+  confirm_download: true          # 内联 sz 下载前逐文件确认（默认 true）
+  overwrite: ask                  # ask | no_clobber | rename | force | resume
+  file_picker: auto               # auto | native | tui | prompt
+  escape_ctrl_chars: false        # 是否转义全部控制字符（ZMODEM ESCCTL）
+  max_file_size: 10737418240      # 单文件字节上限（默认 10 GiB，范围 1..10737418240）
+  max_files: 1024                 # 单次会话文件数上限（默认 1024，范围 1..65535）
+  window_size: 0                  # 滑动窗口字节数（0=流式发送，或 1024..1048576）
+  block_size: 0                   # 固定子包大小（0=自适应，或 64..8192）
+  handshake_timeout: 30s          # 握手超时（范围 [100ms, 10m]）
+  idle_timeout: 60s               # 传输空闲超时（范围 [100ms, 1h]）
 
 # 顶层统一 DNS 解析配置（优先级：--dns-server > XOPS_DNS_SERVERS > config.yaml dns > 系统 DNS）
 dns:
@@ -382,6 +397,26 @@ inventory:
 | `auth.token_ref` / `token_file` / `token_env` | `{ store, item }` / `string` / `string` | HTTP Bearer Token 严格**三选一互斥**（严禁明文 `token`；`token_file` 不可位于沙箱内） |
 
 生效优先级：`CLI flags > config.yaml mcp > 默认值`。
+
+### `zmodem`（顶层 ZMODEM 配置）
+
+| 字段 | 类型 / 允许值 | 默认值 / 约束 | 说明 |
+| --- | --- | --- | --- |
+| `enabled` | `bool` | `true` | 是否启用 ZMODEM（含交互式 SSH/TUI 内联 `rz`/`sz` 与 `xops zmodem send`/`recv`）；单次会话可用 `--zmodem` / `--no-zmodem` 覆写 |
+| `download_dir` | `string` | 省略（运行期为 `.`） | 本地默认下载目录及内联文件选择器初始目录；支持 `~/` 展开，禁止首尾空白与控制字符 |
+| `confirm_download` | `bool` | `true` | 内联 `sz` 下载前是否逐文件交互确认（防恶意终端流注入）；CLI 可用 `--zmodem-no-confirm` 覆写；显式 `xops zmodem recv` 默认不确认，传 `--confirm` 可开启 |
+| `overwrite` | `ask` \| `no_clobber` \| `rename` \| `force` \| `resume` | `ask`（YAML 亦接受 `no-clobber`/`noclobber`） | 本地同名文件冲突策略（`resume` 校验前缀 `ZCRC` 后续传，偏移上限 `4 GiB - 1`）；显式 `xops zmodem recv` 在非交互环境下将 `ask` 自动降级为 `no_clobber` |
+| `file_picker` | `auto` \| `native` \| `tui` \| `prompt` | `auto` | 远端 `rz` 触发上传时的本地文件选择器：`auto` 按 `native`（系统桌面弹窗，检测 `SSH_*`/无头自动抑制）→ `tui`（Bubble Tea 浏览器）→ `prompt` 级联回退 |
+| `escape_ctrl_chars` | `bool` | `false` | 是否开启 ZMODEM `ESCCTL` 全控制字符转义（弱链路或 7-bit 串口建议启用；`xops zmodem send/recv --pty` 会自动启用） |
+| `max_file_size` | `uint64`（字节） | `10737418240`（`10 GiB`），范围 `1..10737418240` | 单文件最大允许传输字节数（须为纯整数，YAML 不使用单位后缀） |
+| `max_files` | `uint32` | `1024`，范围 `1..65535` | 单次会话允许传输的最大文件数量 |
+| `window_size` | `uint32`（字节） | `0`（流式发送），或 `1024..1048576`（`1 KiB..1 MiB`） | `0` 表示流式模式（每 `32 KiB` 插入 `ZCRCQ` 检查点）；非零启用有界滑动窗口流控 |
+| `block_size` | `uint16`（字节） | `0`（自适应），或 `64..8192` | `0` 表示自适应子包大小（起始 `1024 B`，动态伸缩 `256..8192 B`）；非零固定子包字节数 |
+| `handshake_timeout` | `Duration` | `30s`，范围 `[100ms, 10m]` | ZMODEM 初始握手超时时间 |
+| `idle_timeout` | `Duration` | `60s`，范围 `[100ms, 1h]` | 传输数据帧空闲超时时间 |
+
+- **物理禁用边界**：在 MCP 模式（`xops mcp serve`）下，`zmodem:` 虽仍参与 Schema 严格校验（非法字段依然失败关闭），但运行期强制解析为 `DisabledConfig()`；`--policy strict_agent`、非 TTY、SSH 子系统（`-s`）与 `BatchMode=yes` 下同样物理禁用内联 ZMODEM。
+- **免配置命令**：独立本机 `xops rz` 与 `xops sz`（及 `xops zmodem rz`/`sz`）不读取 `config.yaml`，直接以安全默认值运行。详见 [ZMODEM 与 `rz`/`sz` 文件传输](../guide/zmodem)。
 
 ### `dns`（顶层统一自定义 DNS 配置）
 

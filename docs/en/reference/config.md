@@ -1,6 +1,6 @@
 # Config Reference (~/.xops/config.yaml)
 
-Starting with `v0.17.0`, XOps uses a strictly validated **`version: 2`** YAML configuration at `~/.xops/config.yaml` (override the root directory via `XOPS_HOME`). Run `xops init` before first use to create this file and initialize the default vault; operational commands fail closed with `not_configured` until `config.yaml` exists.
+Starting with `v0.17.0`, XOps uses a strictly validated **`version: 2`** YAML configuration at `~/.xops/config.yaml` (override the root directory via `XOPS_HOME`). Run `xops init` before first use to create this file and initialize the default vault; operational commands (other than init, standalone local `rz`/`sz`, and offline meta commands) fail closed with `not_configured` until `config.yaml` exists.
 
 - **Strict `version: 2` only**: Missing versions, non-2 versions, trailing YAML documents, or unknown keys fail closed on load (`version: 2` is the config schema version, not the CLI release version). To upgrade from the previous `v0.12.0` – `v0.16.0` `xops_config.yaml` format or earlier `< v0.12.0` configs, see [Upgrading from ≤ v0.16.0](../guide/migration).
 - **Zero plaintext secrets**: Credentials and MCP Bearer tokens are supplied only via `{ store, item }` vault references, verified private files, or environment variables—plaintext password or `token` keys are forbidden.
@@ -8,7 +8,7 @@ Starting with `v0.17.0`, XOps uses a strictly validated **`version: 2`** YAML co
 
 ### Quick Section Jump
 
-[`version` & `revision`](#version-and-revision) · [`vault`](#vault) · [`policy`](#policy) · [`execution`](#execution-top-level-global-default-execution-profile) · [`mcp`](#mcp-persistent-mcp-server-configuration) · [`dns`](#dns-top-level-unified-custom-dns-configuration) · [`adhoc_rules`](#adhoc-rules-top-level-read-only-ad-hoc-auto-routing-rules) · [`options`](#options-global-profile-node-—-56-openssh-options) · [`inventory`](#inventory-graph-entity-highlights)
+[`version` & `revision`](#version-and-revision) · [`vault`](#vault) · [`policy`](#policy) · [`execution`](#execution-top-level-global-default-execution-profile) · [`mcp`](#mcp-persistent-mcp-server-configuration) · [`zmodem`](#zmodem-top-level-zmodem-configuration) · [`dns`](#dns-top-level-unified-custom-dns-configuration) · [`adhoc_rules`](#adhoc-rules-top-level-read-only-ad-hoc-auto-routing-rules) · [`options`](#options-global-profile-node-—-56-openssh-options) · [`inventory`](#inventory-graph-entity-highlights)
 
 ## 1. Minimal Configuration (~15 lines)
 
@@ -125,6 +125,21 @@ mcp:
       item: mcp-bearer-token
     # token_file: ~/.xops/mcp.token
     # token_env: XOPS_MCP_TOKEN
+
+# Top-level built-in pure-Go ZMODEM & inline SSH/TUI rz/sz settings (disabled in MCP / strict_agent / non-TTY / BatchMode)
+zmodem:
+  enabled: true                   # Default true; override per session with --zmodem / --no-zmodem
+  download_dir: ~/Downloads       # Default local download dir (defaults to '.' when omitted; supports ~/)
+  confirm_download: true          # Per-file confirmation for inline sz downloads (default true)
+  overwrite: ask                  # ask | no_clobber | rename | force | resume
+  file_picker: auto               # auto | native | tui | prompt
+  escape_ctrl_chars: false        # Escape all control characters (ZMODEM ESCCTL)
+  max_file_size: 10737418240      # Max bytes per file (default 10 GiB, range 1..10737418240)
+  max_files: 1024                 # Max files per session (default 1024, range 1..65535)
+  window_size: 0                  # Sliding window bytes (0=streaming, or 1024..1048576)
+  block_size: 0                   # Fixed subpacket bytes (0=adaptive, or 64..8192)
+  handshake_timeout: 30s          # Handshake timeout in [100ms, 10m]
+  idle_timeout: 60s               # Transfer idle timeout in [100ms, 1h]
 
 # Top-level unified DNS configuration (precedence: --dns-server > XOPS_DNS_SERVERS > config.yaml dns > system DNS)
 dns:
@@ -382,6 +397,26 @@ inventory:
 | `auth.token_ref` / `token_file` / `token_env` | `{ store, item }` / `string` / `string` | HTTP Bearer Token, strictly **1-of-3 mutually exclusive** (plaintext `token` rejected; `token_file` forbidden inside sandboxes) |
 
 Effective precedence: `CLI flags > config.yaml mcp > defaults`.
+
+### `zmodem` (Top-Level ZMODEM Configuration)
+
+| Field | Type / Values | Default / Constraints | Description |
+| --- | --- | --- | --- |
+| `enabled` | `bool` | `true` | Enable built-in ZMODEM (inline SSH/TUI `rz`/`sz` and `xops zmodem send`/`recv`); override per session with `--zmodem` / `--no-zmodem` |
+| `download_dir` | `string` | Omitted (runtime `.`) | Default local download directory and initial directory for the file picker; supports `~/` expansion; forbids leading/trailing whitespace and control characters |
+| `confirm_download` | `bool` | `true` | Prompt per file before accepting inline `sz` downloads (defends against stream injection); override via `--zmodem-no-confirm`; explicit `xops zmodem recv` defaults to no-confirm unless `--confirm` is passed |
+| `overwrite` | `ask` \| `no_clobber` \| `rename` \| `force` \| `resume` | `ask` (`no-clobber`/`noclobber` also accepted in YAML) | Local file conflict policy (`resume` verifies prefix `ZCRC` up to the `4 GiB - 1` 32-bit wire offset ceiling); non-interactive `xops zmodem recv` automatically degrades `ask` to `no_clobber` |
+| `file_picker` | `auto` \| `native` \| `tui` \| `prompt` | `auto` | Local file picker for remote `rz` triggers: `auto` falls back `native` (OS desktop dialog, suppressed on `SSH_*`/headless) → `tui` (Bubble Tea browser) → `prompt` |
+| `escape_ctrl_chars` | `bool` | `false` | Escape all control characters (`ESCCTL`) for 7-bit or control-filtering links (`xops zmodem send/recv --pty` auto-enables this) |
+| `max_file_size` | `uint64` (bytes) | `10737418240` (`10 GiB`), range `1..10737418240` | Maximum allowed single file size (plain integer bytes in YAML) |
+| `max_files` | `uint32` | `1024`, range `1..65535` | Maximum number of files transferred per session |
+| `window_size` | `uint32` (bytes) | `0` (streaming), or `1024..1048576` (`1 KiB..1 MiB`) | `0` enables streaming with periodic `32 KiB` `ZCRCQ` checkpoints; non-zero sets a bounded sliding window |
+| `block_size` | `uint16` (bytes) | `0` (adaptive), or `64..8192` | `0` enables adaptive subpackets (starts at `1024 B`, scales `256..8192 B`); non-zero pins a fixed subpacket size |
+| `handshake_timeout` | `Duration` | `30s`, range `[100ms, 10m]` | Initial ZMODEM handshake timeout |
+| `idle_timeout` | `Duration` | `60s`, range `[100ms, 1h]` | Data-frame idle timeout |
+
+- **Physical disablement**: Under MCP (`xops mcp serve`), `zmodem:` is still strictly schema-validated (invalid values fail closed), then forced to `DisabledConfig()` at runtime. Inline ZMODEM is likewise physically disabled under `--policy strict_agent`, non-TTY sessions, SSH subsystems (`-s`), and `BatchMode=yes`.
+- **Init-free commands**: Standalone local `xops rz` and `xops sz` (and `xops zmodem rz`/`sz`) do not read `config.yaml` and run with safe defaults. See [ZMODEM and `rz`/`sz` File Transfers](../guide/zmodem).
 
 ### `dns` (Top-Level Unified Custom DNS Configuration)
 

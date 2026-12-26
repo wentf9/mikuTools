@@ -16,13 +16,14 @@
 | ControlMaster 死套接字 / `mux daemon` 退出 / `unsupported` | [8. ControlMaster 套接字异常或后台守护退出](#_8-controlmaster-套接字异常或后台守护退出) |
 | `-32002 elicitation_unsupported` / `400 invalid_header` / `403 session_mismatch` / 沙箱冲突 | [9. MCP 审批不可用、HTTP 鉴权或沙箱互斥报错](#_9-mcp-审批不可用、http-鉴权冲突、流端点校验或沙箱互斥报错) |
 | 已配 `privilege` 未提权 / 缺失 `doas`/`sudo`（`not_found`） | [10. 提权未自动触发或缺失提权工具](#_10-提权未自动触发或缺失-doas-sudo-not-found) |
+| `zmodem_unsupported_direct_tty` / `zmodem_resume_offset_overflow` / `zmodem_checksum` / `rz`/`sz` 卡死 | [11. ZMODEM 与内联 `rz`/`sz` 传输故障](#_11-zmodem-与内联-rz-sz-传输故障) |
 
 ## 1. 未初始化配置（`not_configured`）、配置被拒绝或检出 `legacy_config_detected`
 
 - **症状**：命令以退出码 `1` 报错 `not_configured`（提示缺失 `~/.xops/config.yaml`），或报错 `unsupported schema version`、未知 YAML 字段、禁止多文档、`config.yaml` 权限不安全，或 `xops doctor` 报 `legacy_config_detected`。
 - **处置**：
   1. **缺失 `~/.xops/config.yaml`（`not_configured`）**：
-     - 新版 XOps 不再在首次写盘时隐式补建配置，除 `init`、`config init`/`formats`/`schema`、`help`、`version`、`upgrade` 与 `--help` 外一律前置拦截。
+     - 新版 XOps 不再在首次写盘时隐式补建配置，除 `init`、`config init`/`formats`/`schema`、独立本机 `rz`/`sz`（`zmodem rz`/`sz`）、`help`、`version`、`upgrade` 与 `--help` 外一律前置拦截。
      - 全新环境请运行 **`xops init`**（非交互/CI 离线环境使用 `xops init --store offline --unlock key_file`）初始化配置与默认凭据库。
      - 若同时检测到旧版 `xops_config.yaml`，请运行独立工具 **`xops-migrate plan`** 与 **`xops-migrate apply`** 无损升级。
   2. **拒绝旧版格式或 `legacy_config_detected`**：
@@ -129,5 +130,12 @@
 
 ## 10. 提权未自动触发或缺失 `doas`/`sudo`（`not_found`）
 
-- **已配置 `privilege` 但未自动提权**：XOps 全部 CLI 命令（`ssh`、`exec`、`scp`、`sftp`、`playbook run`）均采用**显式 Opt-In 提权**，不隐式继承节点的 `privilege` 配置。如需启用节点或模板配置的提权策略（未配置或为 `none` 时回落 `auto` 探测），请显式传入 **`--priv`**（或 `--sudo`/`--su`/`--doas`/`--privilege <method>`）。
+- **已配置 `privilege` 但未自动提权**：XOps 全部 CLI 命令（`ssh`、`exec`、`scp`、`sftp`、`zmodem send`/`recv`、`playbook run`）均采用**显式 Opt-In 提权**，不隐式继承节点的 `privilege` 配置。如需启用节点或模板配置的提权策略（未配置或为 `none` 时回落 `auto` 探测），请显式传入 **`--priv`**（或 `--sudo`/`--su`/`--doas`/`--privilege <method>`）。
 - **缺失远端提权二进制报错 `not_found`**：若目标主机未安装 `doas`/`sudo`/`su`（退出码 `127`），XOps 会精确报 `not_found`（`not_started`）并附脱敏诊断，而不会误报密码认证失败（`auth_failed`）；请安装对应工具或改用 `--priv` / `--privilege auto`。
+
+## 11. ZMODEM 与内联 `rz`/`sz` 传输故障
+
+- **`zmodem_unsupported_direct_tty`**：复用系统原生 `/usr/bin/ssh -M` ControlMaster 直连 TTY 时无法拦截或承载 ZMODEM 流。请单次传 **`-S none`** 或 **`-o ControlMaster=no`**，或改用 XOps 自带的 **`xops mux start`**。
+- **7-bit 链路乱码或 `zmodem_checksum` / 慢链路 `zmodem_timeout`**：弱链路请加 **`-e` / `--escape-ctrl`**（或在 `config.yaml` 设 `zmodem.escape_ctrl_chars: true`；`zmodem send`/`recv --pty` 自动开启）；慢链路请设滑动窗口 **`-w 65536`** 并按需调大 `--timeout` / `zmodem.idle_timeout`。
+- **远端 `rz`/`sz` 卡死或未安装 `lrzsz`**：活跃传输中按 **`Ctrl+C`** 可自动发送 `8×CAN + 10×BS + NUL` 恢复终端；远端缺少 GNU `lrzsz` 时可直接部署单文件 `xops` 运行免配置的 `xops rz` / `xops sz`（配合 `--remote-cmd "xops rz"` / `"xops sz"`）。
+- **`zmodem_resume_offset_overflow`**：ZMODEM 协议头位置字段上限为 32 位 `4 GiB - 1`；超过该偏移的本地部分文件无法 `--resume`，请改用 `-f` 重传或使用 `xops scp --resume`。更多排障与安全边界见 [ZMODEM 与 `rz`/`sz` 文件传输](../guide/zmodem)。

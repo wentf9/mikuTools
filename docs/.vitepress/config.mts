@@ -20,6 +20,7 @@ function sidebar(en = false) {
         item('SSH、隧道与多路复用', 'SSH, tunnels, and multiplexing', 'guide/ssh'),
         item('命令执行与批量并发', 'Command execution and batch runs', 'guide/exec'),
         item('SFTP 与 SCP 文件传输', 'SFTP and SCP file transfers', 'guide/sftp'),
+        item('ZMODEM 与 rz/sz 文件传输', 'ZMODEM and rz/sz file transfers', 'guide/zmodem'),
         item('凭据路由与密钥管理', 'Credential routing and vault', 'guide/credentials'),
         item('离线加密凭据库 (AEAD)', 'Offline encrypted vault (AEAD)', 'guide/offline-store'),
         item('终端工作台 (TUI)', 'Terminal workbench (TUI)', 'guide/tui'),

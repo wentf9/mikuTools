@@ -1,6 +1,6 @@
 # CLI 命令参考
 
-本页汇总 XOps 全部 18 个顶层命令、别名、核心标志、退出码、`--json` 错误信封与环境变量。当前已安装二进制的精确参数请以 `xops <command> --help` 或 `xops help <command>` 为准。
+本页汇总 XOps 全部 21 个顶层命令、别名、核心标志、退出码、`--json` 错误信封与环境变量。当前已安装二进制的精确参数请以 `xops <command> --help` 或 `xops help <command>` 为准。
 
 ## 全局选项
 
@@ -10,16 +10,16 @@
 | --- | --- |
 | `--lang <en\|zh>` | 指定本次运行的界面语言（前置/后置均可，末次生效，不写入配置，`--help`/`version` 不触盘）；在 `--` 以及 `ssh`/`exec` 首个远端命令词处停止扫描，远端参数原样透传；非法或缺值返回退出码 `2` |
 | `--color <auto\|always\|never>` | 控制本次运行的 ANSI 色彩输出（前置/后置均可，末次生效，不写入配置，`--help`/`version` 不触盘，与 `XOPS_COLOR` 及标准色彩环境变量按优先级共同生效）；在 `--` 以及 `ssh`/`exec` 首个远端命令词处停止扫描，远端 `--color` 等参数原样透传；非法或缺值返回退出码 `2` |
-| `--json[=true\|1\|yes\|false\|0\|no]` | 在 `stdout` 输出规范确定性 JSON；自动禁用 `/dev/tty` 审批弹窗（需审批时立即返回 `approval_required`）；`exec`/`scp`/`sftp`/`playbook run` 自动附带对齐审计日志的 `operation_id`/`trace_id`；交互式 `tui`、交互式 `ssh`、`exec -t` 与交互式 `sftp <target>` 拒绝 `--json` |
-| `--policy <profile>` | 安全策略档：`direct_operator`（CLI 默认）\| `strict_operator`（别名 `strict`）\| `strict_agent`（MCP 默认；CLI 下遇 `--json` 或非 TTY `stdin` 绝不打开 `/dev/tty`）；`help`、`version` 与 `upgrade` 之后不接受该标志；详见 `xops help policy` |
-| `--dns-server <spec,...>` | 覆写自定义 DNS 服务器（支持 UDP/TCP/`tls://`/`https://`，优先于 `XOPS_DNS_SERVERS` 与 `config.yaml` `dns:`）；`help`、`version` 与 `upgrade` 之后不接受该标志 |
+| `--json[=true\|1\|yes\|false\|0\|no]` | 在 `stdout` 输出规范确定性 JSON；自动禁用 `/dev/tty` 审批弹窗（需审批时立即返回 `approval_required`）；`exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` 自动附带对齐审计日志的 `operation_id`/`trace_id`；交互式 `tui`、交互式 `ssh`、`exec -t`、交互式 `sftp <target>` 以及本机二进制流命令 `rz`/`sz` 拒绝 `--json` |
+| `--policy <profile>` | 安全策略档：`direct_operator`（CLI 默认）\| `strict_operator`（别名 `strict`）\| `strict_agent`（MCP 默认；CLI 下遇 `--json` 或非 TTY `stdin` 绝不打开 `/dev/tty`）；`help`、`version`、`upgrade`、`rz` 与 `sz` 不接受该标志；详见 `xops help policy` |
+| `--dns-server <spec,...>` | 覆写自定义 DNS 服务器（支持 UDP/TCP/`tls://`/`https://`，优先于 `XOPS_DNS_SERVERS` 与 `config.yaml` `dns:`）；`help`、`version`、`upgrade`、`rz` 与 `sz` 不接受该标志 |
 | `-h` / `--help` | 显示根帮助或子命令帮助（不初始化引擎、不触盘）；独立 `-h` 不可与其他短标志混写（如 `-vh`/`-hl` 报退出码 `2`），`--help` 不接受 `=value` |
 | `-V` / `--version` | 输出构建版本元信息（**仅作为独立根命令选项使用**，可搭配 `--lang`/`--color`/`--json`，不可写在其他子命令前，根级 `--` 之后不触发快捷路由） |
 
 ### 统一参数解析规则
 
 - **目标后本地标志（`ssh` / `exec`）**：已知本地标志可写在目标主机之前或之后（例如 `xops ssh node1 -vvv`、`xops ssh node1 --port 2222 uname -a`、`xops exec node1 --shell ./check.sh -- arg1`）；遇首个远端命令词或 `--` 后原样透传。
-- **OpenSSH 可读长别名**：远程命令统一支持 `--port`（`-p`；`scp` `-P`、`sftp` `-P`/`-p`）、`--user`（`-l`）、`--identity`/`--identity-file`（`-i`）、`--jump`/`--proxy-jump`（`-J`）、`--option`（`-o`）、`--cipher`（`-c`）、`--ipv4`（`-4`）、`--ipv6`（`-6`）；`ssh`/`exec`/`scp`/`sftp`/`tunnel`/`mux` 另支持 `--verbose`（`-v`）与 `--quiet`（`-q`，在 `scp`/`sftp` 同步静音进度条）；`ssh`/`exec`/`mux` 另支持 `--control-path`/`--socket`（`-S`）。
+- **OpenSSH 可读长别名**：远程命令统一支持 `--port`（`-p`；`scp` `-P`、`sftp` 与 `zmodem send/recv` `-P`/`-p`）、`--user`（`-l`）、`--identity`/`--identity-file`（`-i`）、`--jump`/`--proxy-jump`（`-J`）、`--option`（`-o`）、`--cipher`（`-c`）、`--ipv4`（`-4`）、`--ipv6`（`-6`）；`ssh`/`exec`/`scp`/`sftp`/`zmodem send\|recv`/`tunnel`/`mux` 另支持 `--verbose`（`-v`）与 `--quiet`（`-q`，在 `scp`/`sftp`/`zmodem`/`rz`/`sz` 同步静音进度条）；`ssh`/`exec`/`mux` 另支持 `--control-path`/`--socket`（`-S`）。
 - **独立 `-h`、`--` 与布尔值语法**：`-h` 不可混写于短标志簇；`--` 终止当前层级的选项解析；布尔长标志仅接受 `true`/`1`/`yes` 与 `false`/`0`/`no`；`--help`/`--ipv4`/`--ipv6` 拒绝 `=value`。
 - **可选子命令前置标志（`tunnel` / `sftp` / `mcp`）**：SSH 与通用标志可写在可选子命令前（如 `xops sftp --port 2222 ls web-01 /etc`），越过 `--` 后不再匹配子命令（`xops sftp -- ls` 连接名为 `ls` 的主机）。
 
@@ -31,6 +31,9 @@
 | [`exec`](#exec) | — | 单目标或批量并发命令、显式 Opt-In 提权与 `--shell <file\|->` / 管道 stdin 脚本执行 |
 | [`scp`](#scp-与-sftp) | — | 并行分片可续传传输（单目标上传/下载、批量多目标上传、双远端流式直转） |
 | [`sftp`](#scp-与-sftp) | — | 常驻交互式 SFTP Shell（含类 Zsh 历史搜索、Tab 补全与多级 Glob）或 15 项单步原子远端文件子命令 |
+| [`zmodem`](#zmodem、rz、sz) | — | 纯 Go ZMODEM 远端传输（`send`/`upload`、`recv`/`download`）及本机 stdio 快捷入口（`rz`/`sz`），适用于无 `sftp-server` 主机 |
+| [`rz`](#zmodem、rz、sz) | — | 独立本机 stdin/stdout ZMODEM 接收器（**无需 `xops init` 或 `config.yaml`**，自动切换 raw TTY，拒绝 `--json`） |
+| [`sz`](#zmodem、rz、sz) | — | 独立本机 stdin/stdout ZMODEM 发送器（**无需 `xops init` 或 `config.yaml`**，自动切换 raw TTY，拒绝 `--json`） |
 | [`init`](#init、hosts、creds、config) | — | 初始化 `~/.xops/config.yaml` 与默认凭据库（`config init` 快捷入口；无需已有配置） |
 | [`hosts`](#init、hosts、creds、config) | `host`, `inventory` | 资产图管理：快捷查询/建档/解析/探测，以及 `node`/`host`/`identity`/`profile` 完整局部更新 CRUD |
 | [`creds`](#init、hosts、creds、config) | `cred`, `vault` | 凭据库生命周期（`status`/`init`/`unlock`/`lock`）、离线库维护（`inspect`/`rewrap`/`reencrypt`/`clone`/`restore`/`prune`）、交互录入、轮换、跨存储迁移（`migrate`）与安全 GC |
@@ -61,6 +64,8 @@ xops ssh [flags] [user@]host [local-flags] [--] [command [args...]]
   --priv | --sudo | --su | --doas | --privilege none|sudo|su|doas|auto
   --privilege-user <user>  --privilege-non-interactive  --privilege-prompt-pattern <regex>
   --privilege-timeout <dur>  --password-ref <s/i>  --prompt-password
+  --zmodem | --no-zmodem  --zmodem-dir <dir>  --zmodem-picker auto|native|tui|prompt
+  --zmodem-overwrite ask|no-clobber|rename|force|overwrite|resume  --zmodem-no-confirm
   --remember [--alias <name>] | --no-remember  --policy <p>  --dns-server <spec,...>  --lang <zh|en>  --color <auto|always|never>  --json
 
 xops tunnel [ssh-flags] [start] [ssh-flags] (-L|-R|-D|-w <spec>)... <target>
@@ -127,6 +132,36 @@ xops sftp [ssh-flags] [--dir <remote_dir>] [-f|--force | -n|--no-clobber] [-r|--
 xops sftp [ssh-flags] ls|stat|read|cat|get|put|write|patch|mkdir|mv|rename|rm|rmdir|chmod|realpath|readlink|recover [flags] ...
   # 端口支持 -P/-p/--port（保留属性用 --preserve）；交互式 Shell 拒绝 --json；不支持 --su，--doas 须配 --privilege-non-interactive
   # 单步子命令另支持 -f|--force / -n|--no-clobber / --follow-symlinks / --max-bytes / --file / --symlink-policy / --perm / --create-parents / --old / --new / --all / --local-root / --max-files / --expected-digest / --prune
+```
+
+### `zmodem`、`rz`、`sz`
+
+```text
+xops zmodem send|upload [flags] <target> <local-file...>
+  --remote-dir <path>  --remote-cmd <cmd>  --pty  --term <name>  -e|--escape-ctrl
+  -y|-f|--force|--overwrite  -w|--window <bytes>  --block-size <bytes>
+  --symlink-policy reject|contained_relative|follow_operator_source  --timeout <dur>  --no-progress
+  -p|-P|--port  -l|--user  -i|--identity|--identity-file  -J|--jump|--proxy-jump  -o|--option  -c|--cipher  -4|--ipv4 / -6|--ipv6
+  --priv | --sudo | --su | --doas | --privilege none|sudo|su|doas|auto  --privilege-user  --privilege-non-interactive
+  --privilege-prompt-pattern <regex>  --privilege-timeout <dur>  --password-ref <s/i>  --prompt-password
+  --remember [--alias <name>] | --no-remember  -v|--verbose / -q|--quiet  --policy <p>  --dns-server <spec,...>  --lang <zh|en>  --color <mode>  --json
+
+xops zmodem recv|download [flags] <target> [<remote-file...>]
+  -d|--dir <local-dir>  --remote-dir <path>  --remote-cmd <cmd>  --pty  --term <name>  -e|--escape-ctrl
+  -w|--window <bytes>  --block-size <bytes>  -y|-f|--force|--overwrite | -n|--no-clobber | --rename | --resume（互斥）
+  --no-confirm[=bool] | --confirm（互斥；显式 recv 默认跳过确认）  --max-bytes <bytes>  --max-files <count>  --timeout <dur>  --no-progress
+  # 支持同 send 的全部 OpenSSH、显式提权、--remember、诊断与全局选项；指定 --remote-cmd 时可省略 <remote-file...>
+  # 非交互环境（--json / BatchMode=yes / 非 TTY）下 overwrite: ask 自动降级为 no_clobber
+
+xops rz [flags]            # 别名: xops zmodem rz（免 xops init / config.yaml；拒绝 --json）
+  -d|--dir <local-dir>  -y|-f|--overwrite|--force | -n|--no-clobber | --rename | --resume（互斥，默认 no_clobber）
+  -b|--binary（lrzsz 兼容无操作）  -e|--escape-ctrl  -w|--window <bytes>  --block-size <bytes>
+  --max-bytes <bytes>  --max-files <count>  --timeout <dur>  --no-raw-tty  --no-progress  -q|--quiet  --lang <zh|en>  --color <mode>
+
+xops sz [flags] <local-file...>   # 别名: xops zmodem sz（免 xops init / config.yaml；拒绝 --json）
+  -b|--binary（lrzsz 兼容无操作）  -e|--escape-ctrl  -w|--window <bytes>  --block-size <bytes>
+  --symlink-policy reject|contained_relative|follow_operator_source  --timeout <dur>  --no-raw-tty  --no-progress  -q|--quiet  --lang <zh|en>  --color <mode>
+  # --window / --block-size / --max-bytes 支持纯字节数或单位后缀（如 64KiB、1MiB、10GiB）；rz/sz 进度与摘要仅输出至 stderr
 ```
 
 ### `init`、`hosts`、`creds`、`config`
@@ -249,7 +284,10 @@ xops mcp [serve] [--transport stdio|http] [--listen <addr>] [--public-url <url>]
                  [--prune-superseded-journals] [--fail-on-corrupt-journal]
   # --tools 默认 core（6 个无头核心工具，gui 关闭）；支持 core|all|逗号分隔工具名
 
-xops tui [--node <id>] [--refresh <duration>] [--no-alt-screen] [--policy <profile>] [--dns-server <spec,...>] [--lang <en|zh>] [--color <auto|always|never>]
+xops tui [--node <id>] [--refresh <duration>] [--no-alt-screen]
+         [--zmodem | --no-zmodem] [--zmodem-dir <dir>] [--zmodem-picker auto|native|tui|prompt]
+         [--zmodem-overwrite ask|no-clobber|rename|force|overwrite|resume] [--zmodem-no-confirm]
+         [--policy <profile>] [--dns-server <spec,...>] [--lang <en|zh>] [--color <auto|always|never>]
 ```
 
 ### `upgrade`
@@ -324,7 +362,7 @@ xops self-update ...   # upgrade 别名；仅接受 --lang/--color/--json/-h/--h
 
 > `operation_id` 与 `trace_id` 为 32 位小写十六进制字符串（无前缀），当请求进入门控审计链时自动附带并可直接执行 `xops audit inspect <operation_id>`；前置参数错误自动省略。审批拒绝（`error_code: "approval_required"`）附带结构化 `approval_context`。若结果含 `"outcome_kind": "unknown"` 与 `"do_not_retry": true`，切勿盲目重试（详见 `xops help policy`）。
 
-常见 `error_code`：`usage_error`、`not_configured`、`engine_halted`、`approval_required`、`approval_canceled`、`approval_expired`、`approval_rejected`、`authorization_denied`、`scope_escalated`、`not_found`、`already_exists`、`revision_conflict`、`still_referenced`（附带可选 `reference_conflict`）、`import_conflict`、`uncertain_durability`、`outcome_unknown`、`vault_unavailable`、`vault_locked`、`secret_not_found`、`auth_failed`、`host_key_unknown`、`host_key_mismatch`、`host_key_revoked`、`dial_failed`、`remote_anchor_mismatch`、`patch_conflict`、`digest_mismatch`、`symlink_rejected`、`limit_exceeded`、`unsupported`、`canceled`、`timeout`。
+常见 `error_code`：`usage_error`、`invalid_config`、`not_configured`、`engine_halted`、`approval_required`、`approval_canceled`、`approval_expired`、`approval_rejected`、`authorization_denied`、`scope_escalated`、`not_found`、`already_exists`、`revision_conflict`、`still_referenced`（附带可选 `reference_conflict`）、`import_conflict`、`uncertain_durability`、`outcome_unknown`、`vault_unavailable`、`vault_locked`、`secret_not_found`、`auth_failed`、`host_key_unknown`、`host_key_mismatch`、`host_key_revoked`、`dial_failed`、`remote_anchor_mismatch`、`patch_conflict`、`digest_mismatch`、`symlink_rejected`、`limit_exceeded`、`zmodem_disabled`、`zmodem_aborted`、`zmodem_protocol`、`zmodem_checksum`、`zmodem_timeout`、`zmodem_rejected`、`zmodem_no_files_selected`、`zmodem_unsupported_direct_tty`、`zmodem_resume_offset_overflow`、`zmodem_invalid_filename`、`unsupported`、`canceled`、`timeout`。
 
 > **国际化与机器契约边界**：无论 `--lang` 或 `XOPS_LANG` 取值为何，所有 `--json` 结构字段名、`error_code`、枚举值、`xops doctor --json`（`inventory.findings[].message`、`vault.findings[].message`、`vault_note`）、`xops creds doctor --json`（`findings[].message`）与 `xops config import --json`（`report.warnings[].message`）始终保持规范英文。仅面向人工阅读的 `error` 与 `diagnostic` 文本随当前语种本地化。
 
@@ -344,7 +382,7 @@ xops self-update ...   # upgrade 别名；仅接受 --lang/--color/--json/-h/--h
 | `COLORTERM` / `WT_SESSION` / `TERM_PROGRAM` | 终端 TrueColor 能力提示（如 `COLORTERM=truecolor`\|`24bit`、Windows Terminal `WT_SESSION`，或 `iTerm.app`/`WezTerm`/`ghostty`/`vscode` 等），供自动探测与 TUI 降采样使用 |
 | `HOME` / `USERPROFILE` | 用户主目录（决定默认 `~/.xops` 位置与 `~/` 路径展开） |
 | `SSH_AUTH_SOCK` | Unix 下 `ssh-agent` 套接字路径（Windows 自动连接受验 `\\.\pipe\openssh-ssh-agent`） |
-| `DISPLAY` / `XAUTHORITY` | 本地 X11 显示地址（支持 Unix / Abstract / macOS XQuartz launchd / TCP）与自定义 `.Xauthority` 文件路径（供 `xops ssh -X/-Y` X11 转发使用） |
+| `DISPLAY` / `WAYLAND_DISPLAY` / `XAUTHORITY` | 本地 X11 显示地址（支持 Unix / Abstract / macOS XQuartz launchd / TCP）与自定义 `.Xauthority` 文件路径（供 `xops ssh -X/-Y` X11 转发使用）；Linux/FreeBSD 下 `WAYLAND_DISPLAY`/`DISPLAY` 亦用于探测 ZMODEM Tier 1 原生文件选择弹窗（存在 `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` 时自动抑制） |
 | `DBUS_SESSION_BUS_ADDRESS` | Linux `os_keychain`（Secret Service）连接 D-Bus 会话总线地址 |
 | `GITHUB_TOKEN` / `GH_TOKEN` | 可选 GitHub API 鉴权令牌，供 `xops upgrade` 与安装脚本提升限额或访问私有 Release（跨主机跳转时自动剥离） |
 

@@ -3,7 +3,7 @@ layout: home
 hero:
   name: XOps CLI
   text: Single-binary, agentless SSH operations CLI and sandboxed MCP server
-  tagline: OpenSSH-compatible CLI with concurrent execution, resumable SFTP/SCP, terminal workbench, zero-plaintext vault, declarative Playbooks, and a sandboxed MCP server.
+  tagline: OpenSSH-compatible CLI with concurrent execution, resumable SFTP/SCP, pure-Go ZMODEM (rz/sz), terminal workbench, zero-plaintext vault, declarative Playbooks, and a sandboxed MCP server.
   image:
     src: /logo.svg
     alt: XOps CLI

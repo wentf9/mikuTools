@@ -3,7 +3,7 @@ layout: home
 hero:
   name: XOps CLI
   text: 单二进制、零远端依赖的 SSH 运维工具与沙箱 MCP 服务端
-  tagline: 兼容 OpenSSH 参数与复用，内置批量执行、断点续传 SFTP/SCP、终端工作台、零明文凭据库、Playbook 与受控 MCP 服务端。
+  tagline: 兼容 OpenSSH 参数与复用，内置批量执行、断点续传 SFTP/SCP、纯 Go ZMODEM (rz/sz)、终端工作台、零明文凭据库、Playbook 与受控 MCP 服务端。
   image:
     src: /logo.svg
     alt: XOps CLI

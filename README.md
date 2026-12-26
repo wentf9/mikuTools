@@ -26,7 +26,7 @@
 **XOps** 是纯 Go 构建的单二进制 SSH/SFTP 运维工具，支持 Linux、macOS、Windows 和 FreeBSD，不需要在远端服务器安装任何 Agent。
 
 - 兼容常用 OpenSSH 参数（`-p`、`-i`、`-J`、`-X`/`-Y`、`-o` 等 56 项选项）和 ControlMaster 连接复用，支持从 `~/.ssh/config`、CSV 或 XLSX 离线同步主机列表。
-- 包含交互式 SSH、批量并发执行（支持 Linux / macOS / Windows PowerShell）、并行断点续传 SCP、交互式 SFTP Shell、端口/SOCKS5/TUN 隧道、Playbook 编排和终端工作台（`xops tui`）。
+- 包含交互式 SSH、批量并发执行（支持 Linux / macOS / Windows PowerShell）、并行断点续传 SCP、交互式 SFTP Shell、纯 Go ZMODEM 传输（交互式 SSH/TUI 内联与独立免配置 `rz`/`sz`）、端口/SOCKS5/TUN 隧道、Playbook 编排和终端工作台（`xops tui`）。
 - 配置文件与命令行禁止明文密码；桌面默认使用系统钥匙串（macOS Keychain / Windows Credential Manager / Linux Secret Service），无头环境回退内置离线 AEAD 加密库，并支持外部凭据助手。
 - 内置沙箱化 MCP 服务端（`stdio` / Streamable HTTP），默认在目录沙箱、只读凭据库、人工审批（无审批通道直接拒绝）和本地审计约束下运行。
 
@@ -151,9 +151,14 @@ xops mux check -S /tmp/xops-mux-web01.sock web-01
 xops scp -r --resume --concurrency 4 ./dist web-01:/srv/app/
 xops sftp patch --old "debug=true" --new "debug=false" web-01 /srv/app/app.ini
 xops sftp web-01
+
+# 纯 Go ZMODEM 传输（适用于无 sftp-server 的主机；交互式 SSH/TUI 内直接 rz/sz 亦可触发）
+xops zmodem send web-01 ./release.tgz --remote-dir /tmp
+xops zmodem recv web-01 /var/log/app.log -d ./downloads --resume
+xops rz -d ./incoming          # 无需 xops init / config.yaml，可直接在远端替代 lrzsz
 ```
 
-详见 [SSH、隧道与多路复用](docs/guide/ssh.md) · [命令执行与批量并发](docs/guide/exec.md) · [SFTP 与 SCP 文件传输](docs/guide/sftp.md)。
+详见 [SSH、隧道与多路复用](docs/guide/ssh.md) · [命令执行与批量并发](docs/guide/exec.md) · [SFTP 与 SCP 文件传输](docs/guide/sftp.md) · [ZMODEM 与 rz/sz 传输](docs/guide/zmodem.md)。
 
 ### 主机资产与凭据管理
 
@@ -299,7 +304,7 @@ xops sftp stat --policy strict_agent --json web-01 /etc/hostname
 | 安装与初始化 | [安装与快速开始](docs/guide/getting-started.md) · [极简配置示例](config.minimal.yaml) · [完整配置示例](config.example.yaml) |
 | 主机资产与导入 | [主机资产、复用模板与配置同步](docs/guide/hosts.md) · [配置参考](docs/reference/config.md) |
 | 凭据与密钥 | [凭据路由与密钥管理](docs/guide/credentials.md) · [离线加密凭据库 (AEAD)](docs/guide/offline-store.md) |
-| SSH、执行与传输 | [SSH、隧道与多路复用](docs/guide/ssh.md) · [命令执行与批量并发](docs/guide/exec.md) · [SFTP 与 SCP 传输](docs/guide/sftp.md) |
+| SSH、执行与传输 | [SSH、隧道与多路复用](docs/guide/ssh.md) · [命令执行与批量并发](docs/guide/exec.md) · [SFTP 与 SCP 传输](docs/guide/sftp.md) · [ZMODEM 与 rz/sz 传输](docs/guide/zmodem.md) |
 | 终端工作台 | [终端工作台 (TUI)](docs/guide/tui.md) |
 | 编排与审计 | [Playbook、护栏与审计](docs/guide/automation.md) · [示例 Playbook](examples/playbooks/deploy-web.yaml) |
 | MCP 与 AI 接入 | [MCP 服务与 HTTP 流式传输](docs/guide/mcp-http.md) · [MCP 隧道工具](docs/guide/mcp-tunnels.md) · [MCP 协议参考](docs/reference/mcp.md) · [AI 集成概览](docs/guide/agent-skill.md) |

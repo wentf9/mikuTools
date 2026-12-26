@@ -154,7 +154,7 @@ xops init --store offline --unlock key_file
 xops init --store offline --key-file ~/.xops/vault.key --json
 ```
 
-- **Missing-config check (`not_configured`)**: Before `~/.xops/config.yaml` exists, only initialization and offline meta commands (`init`, `config init`/`formats`/`schema`, `help`, `version`, `upgrade`, and `--help`) can run. Every operational command (`ssh`, `exec`, `scp`, `sftp`, `tunnel`, `mux`, `hosts`, `creds`, `playbook`, `doctor`, `audit`, `mcp`, `tui`, `config import`) fails closed with exit code `1` (JSON `error_code: "not_configured"`) and directs you to run `xops init`.
+- **Missing-config check (`not_configured`)**: Before `~/.xops/config.yaml` exists, only initialization, standalone local ZMODEM (`rz`/`sz` and `zmodem rz`/`sz`), and offline meta commands (`init`, `config init`/`formats`/`schema`, `help`, `version`, `upgrade`, and `--help`) can run. Every operational command (`ssh`, `exec`, `scp`, `sftp`, `zmodem send`/`recv`, `tunnel`, `mux`, `hosts`, `creds`, `playbook`, `doctor`, `audit`, `mcp`, `tui`, `config import`) fails closed with exit code `1` (JSON `error_code: "not_configured"`) and directs you to run `xops init`.
 - **Offline vault unlock modes**: When falling back to `offline` or passing `--store offline` on an interactive TTY, `xops init` compares the security trade-offs of both unlock modes, then initializes `vault.meta.json` and writes `config.yaml` atomically (no separate `xops creds init` step is required):
   - **`[1] passphrase`**: Derives the KEK with Argon2id so no secret key is stored on disk. Once initialized or unlocked, the DEK stays cached in the local same-UID unlock agent for `unlock_idle_ttl` (default `15m`) across CLI commands; persistent MCP supports startup-only unlock. **Risk**: losing the master passphrase permanently prevents recovering stored secrets.
   - **`[2] key_file`**: Generates a 32-byte owner-only (`0600` on Unix / current-user ACL on Windows) key file (default `~/.xops/vault.key`) for headless servers, cron jobs, and unattended MCP. **Risk**: the plaintext key stays on local disk, so protection relies on OS account isolation and full-disk encryption; compromising the local user account or leaking the key file exposes vault ciphertexts.
@@ -237,9 +237,9 @@ Common global flags work before or after the subcommand:
 
 - `--lang <en|zh>`: Override the display language for this invocation (`en` English or `zh` Simplified Chinese). Never persisted; last flag wins.
 - `--color <auto|always|never>`: Control ANSI color output for this invocation. `auto` detects `stdout`/`stderr` TTY capabilities independently and honors standard env vars such as `NO_COLOR`; `always`/`never` force or disable color, overriding env vars. Never persisted, last-wins, takes precedence over `XOPS_COLOR`, and `--json` always stays ANSI-free.
-- `--json[=true|1|yes|false|0|no]`: Emit deterministic structured JSON on `stdout`, including unified error envelopes on failure. Rejected by interactive `tui`, interactive `ssh`, interactive `sftp <target>`, and `exec -t`.
-- `--policy <profile>`: Select the security policy profile: `direct_operator` (CLI default), `strict_operator` (alias `strict`), or `strict_agent` (MCP default). Not accepted after `help`, `version`, or `upgrade`.
-- `--dns-server <spec,...>`: Override custom DNS servers (UDP/TCP/`tls://`/`https://`), taking precedence over `XOPS_DNS_SERVERS` and `config.yaml` `dns:`. Not accepted after `help`, `version`, or `upgrade`.
+- `--json[=true|1|yes|false|0|no]`: Emit deterministic structured JSON on `stdout`, including unified error envelopes on failure. Rejected by interactive `tui`, interactive `ssh`, interactive `sftp <target>`, `exec -t`, and binary wire-stream `rz`/`sz`.
+- `--policy <profile>`: Select the security policy profile: `direct_operator` (CLI default), `strict_operator` (alias `strict`), or `strict_agent` (MCP default). Not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`.
+- `--dns-server <spec,...>`: Override custom DNS servers (UDP/TCP/`tls://`/`https://`), taking precedence over `XOPS_DNS_SERVERS` and `config.yaml` `dns:`. Not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`.
 - `-h` / `--help`, `xops help <command> [subcommand...]`: Display help for any command or subcommand with no disk I/O. Standalone `-h` cannot be combined in short flag clusters.
 - `-V` / `--version`: Standalone root flag (optionally paired with `--lang`/`--color`/`--json`); cannot precede another subcommand.
 
@@ -272,6 +272,6 @@ xops --lang en doctor
 - [Hosts, Profiles, and Offline Sync](./hosts): Use the Host / Identity / Profile / Node inventory model, offline sync, and ad-hoc routing rules.
 - [Credential Routing and Vault](./credentials) / [Offline Encrypted Vault (AEAD)](./offline-store): Store passwords, encrypted key passphrases, TOTP secrets, and privilege credentials.
 - [SSH, Tunnels, and Multiplexing](./ssh): Configure jump hosts, port forwarding, SOCKS5, TUN, and ControlMaster multiplexing.
-- [Command Execution](./exec) / [SFTP and SCP Transfers](./sftp): Run cross-OS batch commands, scripts, and resumable parallel transfers.
+- [Command Execution](./exec) / [SFTP and SCP Transfers](./sftp) / [ZMODEM and `rz`/`sz` Transfers](./zmodem): Run cross-OS batch commands, scripts, resumable parallel transfers, and ZMODEM transfers on hosts without `sftp-server`.
 - [Playbooks, Guardrails, and Audit](./automation): Run declarative multi-node playbooks with policy guardrails and audit logs.
 - [MCP Server and HTTP Streaming](./mcp-http) / [AI Integration and Safety Overview](./agent-skill): Connect AI assistants and review security boundaries.

@@ -115,6 +115,25 @@ mcp:
     # token_env: XOPS_MCP_TOKEN       # 备选：从进程环境变量读取
 
 # =============================================================================
+# zmodem — 内置纯 Go ZMODEM 协议与交互式 SSH/TUI 内联 rz/sz 配置
+# 仅对交互式 CLI 生效；MCP、--policy strict_agent、非 TTY 与 BatchMode 下物理禁用。
+# 独立本机 `xops rz` / `xops sz` 无需本配置文件即可直接运行。
+# =============================================================================
+zmodem:
+  enabled: true                   # 默认 true；单次会话可用 --zmodem / --no-zmodem 覆写
+  download_dir: ~/Downloads       # 本地默认下载目录（省略时默认当前目录 '.'；支持 ~/）
+  confirm_download: true          # 内联 sz 下载前逐文件确认（默认 true；防恶意流注入）
+  overwrite: ask                  # ask（默认）| no_clobber | rename | force | resume
+  file_picker: auto               # auto（默认：native -> tui -> prompt）| native | tui | prompt
+  escape_ctrl_chars: false        # 是否转义全部控制字符（ZMODEM ESCCTL，默认 false）
+  max_file_size: 10737418240      # 单文件最大允许字节数（默认 10 GiB，范围 1..10737418240）
+  max_files: 1024                 # 单次会话最多接收文件数（默认 1024，范围 1..65535）
+  window_size: 0                  # 滑动窗口字节数（0=流式发送，或 1024..1048576）
+  block_size: 0                   # 固定子包大小（0=自适应 256..8192，或 64..8192）
+  handshake_timeout: 30s          # 握手超时（默认 30s，范围 [100ms, 10m]）
+  idle_timeout: 60s               # 传输空闲超时（默认 60s，范围 [100ms, 1h]）
+
+# =============================================================================
 # dns — 顶层统一 DNS 解析配置
 # 优先级: CLI --dns-server > XOPS_DNS_SERVERS > config.yaml dns > 系统 DNS
 # =============================================================================
