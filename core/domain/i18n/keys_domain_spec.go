@@ -155,4 +155,17 @@ const (
 	KeySecurityInvalidScope        MessageID = "security.invalid_scope_snapshot"
 	KeySecurityInvalidAuditCmdMode MessageID = "security.invalid_audit_command_mode"
 	KeySecurityEscalationReasons   MessageID = "security.escalation_reasons"
+
+	KeyZModemInvalidConfig        MessageID = "zmodem.invalid_config"
+	KeyZModemInvalidFilename      MessageID = "zmodem.invalid_filename"
+	KeyZModemDisabled             MessageID = "zmodem.disabled"
+	KeyZModemAborted              MessageID = "zmodem.aborted"
+	KeyZModemProtocol             MessageID = "zmodem.protocol"
+	KeyZModemChecksum             MessageID = "zmodem.checksum"
+	KeyZModemTimeout              MessageID = "zmodem.timeout"
+	KeyZModemRejected             MessageID = "zmodem.rejected"
+	KeyZModemNoFilesSelected      MessageID = "zmodem.no_files_selected"
+	KeyZModemUnsupportedDirectTTY MessageID = "zmodem.unsupported_direct_tty"
+	KeyZModemLimitExceeded        MessageID = "zmodem.limit_exceeded"
+	KeyZModemResumeOffsetOverflow MessageID = "zmodem.resume_offset_overflow"
 )

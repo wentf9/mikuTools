@@ -11,6 +11,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	"github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/host/store"
 )
@@ -302,5 +303,64 @@ func TestResolveDocumentConfig_ProtectedPathsExplicitEmptyClearsDefaults(t *test
 	}
 	if len(gotCleared.Guardrail.ProtectedPatterns) != 0 {
 		t.Fatalf("显式 protected_paths: [] 应清空默认受保护路径，实际=%v", gotCleared.Guardrail.ProtectedPatterns)
+	}
+}
+
+func TestResolveDocumentConfig_ZModemMatrix(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	stateDir, err := pathalg.ParseLocalDir(t.TempDir())
+	if err != nil {
+		t.Fatalf("ParseLocalDir(stateDir): %v", err)
+	}
+	homeDir, err := pathalg.ParseLocalDir(t.TempDir())
+	if err != nil {
+		t.Fatalf("ParseLocalDir(homeDir): %v", err)
+	}
+
+	gotDef, err := resolveDocumentConfig(store.ConfigDocument{}, engine.PolicyProfileInvalid, runtimeModeCLI, stateDir, homeDir)
+	if err != nil || !gotDef.ZModemConfig.Equal(zmodem.DefaultConfig()) {
+		t.Fatalf("CLI omitted zmodem must resolve to DefaultConfig: (%+v, %v)", gotDef.ZModemConfig, err)
+	}
+
+	confirmFalse := false
+	docCustom := store.ConfigDocument{
+		ZModem: &store.ZModemConfigDTO{
+			DownloadDir:     "~/Downloads",
+			ConfirmDownload: &confirmFalse,
+			Overwrite:       "rename",
+			FilePicker:      "tui",
+		},
+	}
+	gotCLI, err := resolveDocumentConfig(docCustom, engine.PolicyProfileInvalid, runtimeModeCLI, stateDir, homeDir)
+	if err != nil {
+		t.Fatalf("resolveDocumentConfig(CLI zmodem): %v", err)
+	}
+	wantDir, err := homeDir.JoinComponent("Downloads")
+	if err != nil {
+		t.Fatalf("homeDir.JoinComponent: %v", err)
+	}
+	if dir, ok := gotCLI.ZModemConfig.DownloadDir().Get(); !ok || !dir.Equal(wantDir) {
+		t.Fatalf("tilde DownloadDir expansion mismatch: got=(%v, %v) want=%v", dir, ok, wantDir)
+	}
+	if !gotCLI.ZModemConfig.Enabled() || gotCLI.ZModemConfig.ConfirmDownload() ||
+		gotCLI.ZModemConfig.Overwrite() != zmodem.OverwriteRename ||
+		gotCLI.ZModemConfig.FilePicker() != zmodem.FilePickerTUI {
+		t.Fatalf("CLI ZModemConfig mismatch: %+v", gotCLI.ZModemConfig)
+	}
+
+	gotMCP, err := resolveDocumentConfig(docCustom, engine.PolicyProfileInvalid, runtimeModeMCP, stateDir, homeDir)
+	if err != nil {
+		t.Fatalf("resolveDocumentConfig(MCP valid zmodem): %v", err)
+	}
+	if !gotMCP.ZModemConfig.IsValid() || gotMCP.ZModemConfig.Enabled() {
+		t.Fatalf("MCP mode must physically disable ZModemConfig: %+v", gotMCP.ZModemConfig)
+	}
+
+	badDoc := store.ConfigDocument{ZModem: &store.ZModemConfigDTO{Overwrite: "bogus"}}
+	if _, err := resolveDocumentConfig(badDoc, engine.PolicyProfileInvalid, runtimeModeCLI, stateDir, homeDir); err == nil {
+		t.Fatal("CLI invalid zmodem config must fail closed")
+	}
+	if _, err := resolveDocumentConfig(badDoc, engine.PolicyProfileInvalid, runtimeModeMCP, stateDir, homeDir); err == nil {
+		t.Fatal("MCP invalid zmodem config must still fail closed")
 	}
 }

@@ -167,3 +167,17 @@ dns.invalid_trace: "dns: invalid resolution trace"
 # --- win-exec ---
 execution.cmd_script_unsupported: "Windows cmd.exe does not support stdin script mode; use PowerShell dialect instead"
 execution.priv_dialect_unsupported: "privilege escalation (sudo/su/doas) is not supported on {dialect} targets"
+
+# ---- ZMODEM Domain Contracts (core/domain/zmodem) ----
+zmodem.invalid_config: "zmodem: invalid ZMODEM configuration"
+zmodem.invalid_filename: "zmodem: invalid remote filename"
+zmodem.disabled: "zmodem: ZMODEM transfer is disabled"
+zmodem.aborted: "zmodem: transfer aborted"
+zmodem.protocol: "zmodem: protocol error"
+zmodem.checksum: "zmodem: checksum verification failed"
+zmodem.timeout: "zmodem: transfer timed out"
+zmodem.rejected: "zmodem: transfer rejected"
+zmodem.no_files_selected: "zmodem: no files selected for upload"
+zmodem.unsupported_direct_tty: "zmodem: inline ZMODEM is unsupported on direct native OpenSSH ControlMaster TTY sessions; disable ControlMaster or use xops mux"
+zmodem.limit_exceeded: "zmodem: transfer exceeds configured safety limit"
+zmodem.resume_offset_overflow: "zmodem: resume offset exceeds 32-bit ZMODEM protocol limit (4 GiB - 1)"

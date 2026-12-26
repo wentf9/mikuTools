@@ -204,6 +204,7 @@ func (s *YAMLInventoryStore) commitLocked(root ports.RootHandle, expected ports.
 		Options:    st.doc.Options,
 		Execution:  st.doc.Execution,
 		MCP:        st.doc.MCP,
+		ZModem:     st.doc.ZModem,
 		Inventory:  nextInvDTO,
 	}
 	encoded, err := EncodeConfigDocumentYAML(nextDoc)

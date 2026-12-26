@@ -10,6 +10,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	"github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/internal/host/store/yamlcodec"
 )
 
@@ -27,6 +28,7 @@ type (
 	GuardrailConfigDTO = yamlcodec.GuardrailConfigDTO
 	MCPConfigDTO       = yamlcodec.MCPConfigDTO
 	MCPAuthDTO         = yamlcodec.MCPAuthDTO
+	ZModemConfigDTO    = yamlcodec.ZModemConfigDTO
 	InventoryConfigDTO = yamlcodec.InventoryConfigDTO
 	SecretRefDTO       = yamlcodec.SecretRefDTO
 	HostDTO            = yamlcodec.HostDTO
@@ -113,4 +115,12 @@ func DecodeAdHocRulesDTO(dtos []AdHocRuleDTO) (inventory.AdHocRuleSet, error) {
 
 func EncodeAdHocRulesDTO(rs inventory.AdHocRuleSet) ([]AdHocRuleDTO, error) {
 	return yamlcodec.EncodeAdHocRulesDTO(rs)
+}
+
+func DecodeZModemConfigDTO(dto *ZModemConfigDTO) (zmodem.Config, error) {
+	return yamlcodec.DecodeZModemConfigDTO(dto)
+}
+
+func EncodeZModemConfigDTO(cfg zmodem.Config) (*ZModemConfigDTO, error) {
+	return yamlcodec.EncodeZModemConfigDTO(cfg)
 }

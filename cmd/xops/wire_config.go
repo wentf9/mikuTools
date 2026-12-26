@@ -11,7 +11,9 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	"github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
+	"github.com/wentf9/xops-cli/internal/host/pathwire"
 	"github.com/wentf9/xops-cli/internal/host/store"
 	"github.com/wentf9/xops-cli/internal/i18n"
 )
@@ -30,6 +32,7 @@ type resolvedPolicyConfig struct {
 	AdHocRules       inventory.AdHocRuleSet
 	GlobalOptions    option.OptionLayer
 	DefaultExecution algebraic.Option[execution.LaunchProfile]
+	ZModemConfig     zmodem.Config
 	RememberPrompted inventory.RememberPromptedMode
 	AuditRootDir     pathalg.LocalDir
 	AuditFileOpt     algebraic.Option[pathalg.LocalRootedDest]
@@ -57,6 +60,10 @@ func resolveDocumentConfig(
 	if err != nil {
 		return resolvedPolicyConfig{}, err
 	}
+	zmodemCfg, err := decodeZModemConfig(doc.ZModem, mode, homeDir)
+	if err != nil {
+		return resolvedPolicyConfig{}, err
+	}
 	profile, err := resolveEffectiveProfile(cliOverride, doc.Policy, mode)
 	if err != nil {
 		return resolvedPolicyConfig{}, err
@@ -80,6 +87,7 @@ func resolveDocumentConfig(
 		AdHocRules:       adHocRules,
 		GlobalOptions:    globalOpts,
 		DefaultExecution: defaultExec,
+		ZModemConfig:     zmodemCfg,
 		RememberPrompted: rememberMode,
 		AuditRootDir:     auditRoot,
 		AuditFileOpt:     auditFileOpt,
@@ -130,6 +138,28 @@ func decodeDefaultExecution(dto *store.LaunchProfileDTO) (algebraic.Option[execu
 		return algebraic.None[execution.LaunchProfile](), i18n.Wrap(err, i18n.KeyCmdConfigDecodeFailed, i18n.Str("field", "execution"))
 	}
 	return prof, nil
+}
+
+func decodeZModemConfig(dto *store.ZModemConfigDTO, mode runtimeMode, homeDir pathalg.LocalDir) (zmodem.Config, error) {
+	cfg, err := store.DecodeZModemConfigDTO(dto)
+	if err != nil {
+		return algebraic.Zero[zmodem.Config](), i18n.Wrap(err, i18n.KeyCmdConfigDecodeFailed, i18n.Str("field", "zmodem"))
+	}
+	if dir, ok := cfg.DownloadDir().Get(); ok && (dir.String() == "~" || strings.HasPrefix(dir.String(), "~/")) {
+		expanded := pathwire.ExpandTildePrefix(dir.String(), homeDir)
+		resolved, pErr := pathalg.ParseLocalDir(expanded)
+		if pErr != nil {
+			return algebraic.Zero[zmodem.Config](), i18n.Wrap(pErr, i18n.KeyCmdConfigDecodeFailed, i18n.Str("field", "zmodem.download_dir"))
+		}
+		cfg, err = cfg.WithDownloadDir(resolved)
+		if err != nil {
+			return algebraic.Zero[zmodem.Config](), i18n.Wrap(err, i18n.KeyCmdConfigDecodeFailed, i18n.Str("field", "zmodem.download_dir"))
+		}
+	}
+	if mode == runtimeModeMCP {
+		return zmodem.DisabledConfig(), nil
+	}
+	return cfg, nil
 }
 
 func decodeGlobalOptions(dto *store.OptionLayerDTO) (option.OptionLayer, error) {

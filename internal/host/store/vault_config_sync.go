@@ -166,6 +166,7 @@ func buildVaultSyncedConfigDoc(cur ConfigDocument, nextVault *VaultConfigDTO) Co
 		Options:    cur.Options,
 		Execution:  cur.Execution,
 		MCP:        cur.MCP,
+		ZModem:     cur.ZModem,
 		Inventory:  cur.Inventory,
 	}
 }

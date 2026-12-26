@@ -38,18 +38,22 @@ func asStringLit(expr ast.Expr) (*ast.BasicLit, bool) {
 	return bl, ok && bl.Kind == token.STRING
 }
 
-func extractStructJSONTags(t *testing.T, file *ast.File, structName string) []string {
+func extractStructTagKeys(t *testing.T, file *ast.File, structName, tagName string) []string {
 	t.Helper()
 	var out []string
 	for _, f := range findStructType(t, file, structName).Fields.List {
 		if f.Tag == nil {
 			continue
 		}
-		if key, ok := parseStructTagKey(mustUnquoteLit(t, f.Tag), "json"); ok {
+		if key, ok := parseStructTagKey(mustUnquoteLit(t, f.Tag), tagName); ok {
 			out = append(out, key)
 		}
 	}
 	return sortedUniqueStrings(out)
+}
+
+func extractStructJSONTags(t *testing.T, file *ast.File, structName string) []string {
+	return extractStructTagKeys(t, file, structName, "json")
 }
 
 func extractExportedStructFields(t *testing.T, file *ast.File, structName string) []string {
@@ -477,4 +481,17 @@ func isMCPStartRequestTypeExpr(expr ast.Expr) bool {
 	}
 	id, ok := expr.(*ast.Ident)
 	return ok && id.Name == "MCPStartRequest"
+}
+
+func TestSchemaCodecBijection_ZModemConfigAndDTO(t *testing.T) {
+	domFile := parseRepoGoFile(t, "core", "domain", "zmodem", "config.go")
+	dtoFile := parseRepoGoFile(t, "internal", "host", "store", "yamlcodec", "zmodem_codec.go")
+
+	domFields := extractExportedStructFields(t, domFile, "ConfigSpec")
+	dtoFields := extractExportedStructFields(t, dtoFile, "ZModemConfigDTO")
+	assertStringSetEqual(t, "zmodem ConfigSpec vs ZModemConfigDTO fields", dtoFields, domFields)
+
+	domJSON := extractStructTagKeys(t, domFile, "ConfigSpec", "json")
+	dtoYAML := extractStructTagKeys(t, dtoFile, "ZModemConfigDTO", "yaml")
+	assertStringSetEqual(t, "zmodem ConfigSpec json tags vs ZModemConfigDTO yaml tags", dtoYAML, domJSON)
 }

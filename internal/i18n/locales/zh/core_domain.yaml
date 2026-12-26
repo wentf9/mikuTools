@@ -167,3 +167,17 @@ dns.invalid_trace: "无效的解析溯源轨迹"
 # --- win-exec ---
 execution.cmd_script_unsupported: "Windows cmd.exe 不支持 stdin 脚本模式，请改用 PowerShell 方言"
 execution.priv_dialect_unsupported: "{dialect} 目标不支持 sudo/su/doas 提权"
+
+# ---- ZMODEM 领域契约（core/domain/zmodem） ----
+zmodem.invalid_config: "无效的 ZMODEM 配置"
+zmodem.invalid_filename: "无效的远端文件名"
+zmodem.disabled: "ZMODEM 传输已禁用"
+zmodem.aborted: "ZMODEM 传输已中止"
+zmodem.protocol: "ZMODEM 协议错误"
+zmodem.checksum: "ZMODEM 校验和验证失败"
+zmodem.timeout: "ZMODEM 传输超时"
+zmodem.rejected: "ZMODEM 传输被拒绝"
+zmodem.no_files_selected: "未选择任何待上传文件"
+zmodem.unsupported_direct_tty: "原生 OpenSSH ControlMaster 直连 TTY 会话不支持内联 ZMODEM，请禁用 ControlMaster 或改用 xops mux"
+zmodem.limit_exceeded: "ZMODEM 传输超出安全配额上限"
+zmodem.resume_offset_overflow: "断点续传偏移超出 ZMODEM 32 位协议上限（4 GiB - 1）"

@@ -97,6 +97,10 @@ vault:
       key_file: %q
 policy:
   cli_default: direct_operator
+zmodem:
+  download_dir: ~/Downloads
+  overwrite: rename
+  file_picker: tui
 adhoc_rules:
   - name: rule-cidr
     cidrs: ["10.70.0.0/16"]
@@ -324,6 +328,9 @@ func assertAntiErasureDiskInvariants(t *testing.T, ctx context.Context, xopsHome
 	g := snap.Graph()
 	if len(doc.AdHocRules) != exp.wantAdHocRuleCnt {
 		t.Fatalf("[%s] 顶层 adhoc_rules 被擦除或篡改: got=%d want=%d", stage, len(doc.AdHocRules), exp.wantAdHocRuleCnt)
+	}
+	if doc.ZModem == nil || doc.ZModem.DownloadDir != "~/Downloads" || doc.ZModem.Overwrite != "rename" || doc.ZModem.FilePicker != "tui" {
+		t.Fatalf("[%s] 顶层 zmodem 被擦除或篡改: got=%+v", stage, doc.ZModem)
 	}
 	if defID, ok := g.DefaultIdentity().Get(); !ok || defID.String() != exp.wantDefaultIdent {
 		t.Fatalf("[%s] inventory.default_identity 被擦除或篡改: got=(%v,%v) want=%s", stage, defID, ok, exp.wantDefaultIdent)

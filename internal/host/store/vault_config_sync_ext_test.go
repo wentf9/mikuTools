@@ -78,6 +78,10 @@ vault:
       kind: os_keychain
 policy:
   cli_default: strict
+zmodem:
+  download_dir: ~/Downloads
+  overwrite: resume
+  file_picker: tui
 `
 	if err := fsPort.WithRoot(rootDir, func(root ports.RootHandle) error {
 		return root.CreateExclusive(cfgDest, 0o600, func(w io.Writer) error {
@@ -104,6 +108,9 @@ policy:
 	}
 	if doc.Revision != 6 || doc.Policy == nil || doc.Policy.CLIDefault != "strict" {
 		t.Fatalf("Policy 段或 Revision 未保留: rev=%d policy=%+v", doc.Revision, doc.Policy)
+	}
+	if doc.ZModem == nil || doc.ZModem.DownloadDir != "~/Downloads" || doc.ZModem.Overwrite != "resume" || doc.ZModem.FilePicker != "tui" {
+		t.Fatalf("SyncVaultUnlockMode 后 ZModem 段未保留: %+v", doc.ZModem)
 	}
 	corp := doc.Vault.Stores["corp"]
 	if corp.Path != "vault_corp" || corp.Unlock != "key_file" || corp.KeyFile != "/etc/xops/corp.key" {
@@ -254,6 +261,10 @@ vault:
       kind: none
 policy:
   cli_default: strict
+zmodem:
+  download_dir: ~/Downloads
+  overwrite: resume
+  file_picker: tui
 `
 	if err := fsPort.WithRoot(rootDir, func(root ports.RootHandle) error {
 		return root.CreateExclusive(cfgDest, 0o600, func(w io.Writer) error {
@@ -281,6 +292,9 @@ policy:
 	doc := mustLoadVaultSyncDoc(t, ctx, st, 8, "keychain")
 	if doc.Vault.RememberPrompted != "ask" || doc.Policy == nil || doc.Policy.CLIDefault != "strict" {
 		t.Fatalf("RememberPrompted 或 Policy 段未保留: vault=%+v policy=%+v", doc.Vault, doc.Policy)
+	}
+	if doc.ZModem == nil || doc.ZModem.DownloadDir != "~/Downloads" || doc.ZModem.Overwrite != "resume" || doc.ZModem.FilePicker != "tui" {
+		t.Fatalf("SyncVaultDefaultStore 后 ZModem 段未保留: %+v", doc.ZModem)
 	}
 	if doc.Vault.Stores["corp"].Path != "vault_corp" || doc.Vault.Stores["disabled"].Kind != "none" {
 		t.Fatalf("既有 stores 条目未完整保留: %+v", doc.Vault.Stores)

@@ -25,6 +25,7 @@ type (
 		Options    *OptionLayerDTO    `yaml:"options,omitempty"`
 		Execution  *LaunchProfileDTO  `yaml:"execution,omitempty"`
 		MCP        *MCPConfigDTO      `yaml:"mcp,omitempty"`
+		ZModem     *ZModemConfigDTO   `yaml:"zmodem,omitempty"`
 		Inventory  InventoryConfigDTO `yaml:"inventory"`
 	}
 	//xops:dto
@@ -58,7 +59,7 @@ func DecodeConfigDocumentYAML(raw []byte) (doc ConfigDocument, graph inventory.G
 	if doc.Version != SchemaVersionV2 {
 		return ConfigDocument{}, graph, domi18n.WrapSentinel(ports.ErrCorruptData, i18n.EF(ErrUnsupportedSchemaVersion, i18n.KeyHostYAMLInvalidVersion, i18n.Int("version", doc.Version)))
 	}
-	if err = validateTopSections(doc.Vault, doc.Policy, doc.DNS, doc.AdHocRules, doc.Options, doc.Execution, doc.MCP); err != nil {
+	if err = validateTopSections(doc); err != nil {
 		return ConfigDocument{}, graph, domi18n.WrapSentinel(ports.ErrCorruptData, err)
 	}
 	if graph, err = decodeInventoryGraph(doc.Inventory, doc.Vault); err != nil {
@@ -71,7 +72,7 @@ func EncodeConfigDocumentYAML(doc ConfigDocument) ([]byte, error) {
 	if doc.Version != SchemaVersionV2 {
 		return nil, i18n.EF(ErrUnsupportedSchemaVersion, i18n.KeyHostYAMLInvalidVersion, i18n.Int("version", doc.Version))
 	}
-	if err := validateTopSections(doc.Vault, doc.Policy, doc.DNS, doc.AdHocRules, doc.Options, doc.Execution, doc.MCP); err != nil {
+	if err := validateTopSections(doc); err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer
@@ -112,29 +113,30 @@ func EncodeInventoryGraphDTO(g inventory.Graph) (InventoryConfigDTO, error) {
 	return dto, nil
 }
 
-func validateTopSections(
-	v *VaultConfigDTO,
-	p *PolicyConfigDTO,
-	d *DNSConfigDTO,
-	adHoc []AdHocRuleDTO,
-	opts *OptionLayerDTO,
-	exec *LaunchProfileDTO,
-	mcp *MCPConfigDTO,
-) error {
-	var dnsErr, adHocErr, optErr, execErr error
-	if d != nil {
-		_, dnsErr = DecodeDNSConfigDTO(d)
+func validateTopSections(doc ConfigDocument) error {
+	var dnsErr, adHocErr, optErr, execErr, zmErr error
+	if doc.DNS != nil {
+		_, dnsErr = DecodeDNSConfigDTO(doc.DNS)
 	}
-	if len(adHoc) > 0 {
-		_, adHocErr = DecodeAdHocRulesDTO(adHoc)
+	if len(doc.AdHocRules) > 0 {
+		_, adHocErr = DecodeAdHocRulesDTO(doc.AdHocRules)
 	}
-	if opts != nil {
-		_, optErr = DecodeOptionLayerDTO(opts)
+	if doc.Options != nil {
+		_, optErr = DecodeOptionLayerDTO(doc.Options)
 	}
-	if exec != nil {
-		_, execErr = DecodeLaunchProfileDTO(exec)
+	if doc.Execution != nil {
+		_, execErr = DecodeLaunchProfileDTO(doc.Execution)
 	}
-	return errors.Join(validateVaultConfigDTO(v), validatePolicyConfigDTO(p), dnsErr, adHocErr, optErr, execErr, validateMCPConfigDTO(mcp))
+	if doc.ZModem != nil {
+		_, zmErr = DecodeZModemConfigDTO(doc.ZModem)
+	}
+	return errors.Join(
+		validateVaultConfigDTO(doc.Vault),
+		validatePolicyConfigDTO(doc.Policy),
+		dnsErr, adHocErr, optErr, execErr,
+		validateMCPConfigDTO(doc.MCP),
+		zmErr,
+	)
 }
 
 func encodeSecretRefDTO(ref secret.Ref) *SecretRefDTO {

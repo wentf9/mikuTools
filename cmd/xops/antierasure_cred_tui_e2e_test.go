@@ -230,6 +230,10 @@ vault:
       key_file: %q
 policy:
   cli_default: direct_operator
+zmodem:
+  download_dir: ~/Downloads
+  overwrite: rename
+  file_picker: tui
 adhoc_rules:
   - name: rule-cidr
     cidrs: ["10.71.0.0/16"]

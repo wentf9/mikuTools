@@ -51,6 +51,7 @@ func TestOutOfRangeEnumsFailClosedWithoutPanic(t *testing.T) {
 	assertOutOfRangeEnum(t, "PrivilegePromptMode", PrivilegePromptMode(99), PrivilegePromptMode(255))
 	assertOutOfRangeEnum(t, "ApprovalChannel", ApprovalChannel(99), ApprovalChannel(255))
 	assertOutOfRangeEnum(t, "ApprovalDecisionKind", ApprovalDecisionKind(99), ApprovalDecisionKind(255))
+	assertOutOfRangeEnum(t, "FilePickerBackend", FilePickerBackend(99), FilePickerBackend(255))
 	for _, bad := range []ApprovalDecisionKind{ApprovalDecisionKind(99), ApprovalDecisionKind(255)} {
 		if bad.IsZero() || bad.Approved() || bad.Canceled() || !bad.Denied() || !bad.Verdict().Denied() {
 			t.Fatalf("越界 ApprovalDecisionKind(%d) 须 fail-closed 为拒绝态", bad)

@@ -17,6 +17,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
+	"github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/osfs"
 	"github.com/wentf9/xops-cli/core/ports"
 	"github.com/wentf9/xops-cli/core/ports/tck"
@@ -100,6 +101,19 @@ mcp:
     token_ref:
       store: ci-offline
       item: mcp-token
+zmodem:
+  enabled: true
+  download_dir: ~/Downloads
+  confirm_download: false
+  overwrite: rename
+  file_picker: tui
+  escape_ctrl_chars: true
+  max_file_size: 104857600
+  max_files: 32
+  window_size: 65536
+  block_size: 4096
+  handshake_timeout: 20s
+  idle_timeout: 90s
 inventory: {}
 `
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(seedYAML), 0o600); err != nil {
@@ -113,8 +127,8 @@ inventory: {}
 	if err != nil {
 		t.Fatalf("LoadDocument(0) 失败: %v", err)
 	}
-	if doc0.Execution == nil || doc0.MCP == nil {
-		t.Fatalf("LoadDocument(0) 缺失 Execution 或 MCP 段: exec=%+v mcp=%+v", doc0.Execution, doc0.MCP)
+	if doc0.Execution == nil || doc0.MCP == nil || doc0.ZModem == nil {
+		t.Fatalf("LoadDocument(0) 缺失 Execution、MCP 或 ZModem 段: exec=%+v mcp=%+v zmodem=%+v", doc0.Execution, doc0.MCP, doc0.ZModem)
 	}
 
 	nextGraph := tck.MustGraph(t, "preserve-all-6")
@@ -132,6 +146,28 @@ inventory: {}
 	}
 	assertPreservedVaultPolicyOptions(t, doc1)
 	assertPreservedExecutionAndMCP(t, doc1)
+	assertPreservedZModem(t, doc1)
+}
+
+func assertPreservedZModem(t *testing.T, doc store.ConfigDocument) {
+	t.Helper()
+	if doc.ZModem == nil {
+		t.Fatal("CommitCAS 后顶层 ZModem 段丢失")
+	}
+	cfg, err := store.DecodeZModemConfigDTO(doc.ZModem)
+	if err != nil {
+		t.Fatalf("CommitCAS 后 DecodeZModemConfigDTO 失败: %v", err)
+	}
+	if !cfg.Enabled() || cfg.ConfirmDownload() || cfg.Overwrite() != zmodem.OverwriteRename ||
+		cfg.FilePicker() != zmodem.FilePickerTUI || !cfg.EscapeCtrlChars() ||
+		cfg.MaxFileSize() != 104857600 || cfg.MaxFiles() != 32 ||
+		cfg.WindowSize() != 65536 || cfg.BlockSize() != 4096 ||
+		cfg.HandshakeTimeout().Std() != 20*time.Second || cfg.IdleTimeout().Std() != 90*time.Second {
+		t.Fatalf("CommitCAS 后顶层 ZModem 段失真: %+v", cfg)
+	}
+	if d, ok := cfg.DownloadDir().Get(); !ok || d.String() != "~/Downloads" {
+		t.Fatalf("CommitCAS 后 ZModem.DownloadDir 失真: (%v, %v)", d, ok)
+	}
 }
 
 func assertPreservedVaultPolicyOptions(t *testing.T, doc store.ConfigDocument) {
