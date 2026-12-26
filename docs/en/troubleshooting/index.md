@@ -16,7 +16,7 @@ This guide covers common operational issues in XOps across configuration, vaults
 | Stale ControlMaster socket / `mux daemon` exit / `unsupported` | [8. ControlMaster Socket Issues or Daemon Exit](#_8-controlmaster-socket-issues-or-daemon-exit) |
 | `-32002 elicitation_unsupported` / `400 invalid_header` / `403 session_mismatch` / sandbox exclusion | [9. MCP Elicitation, HTTP Auth, Stream, or Sandbox Errors](#_9-mcp-elicitation-unsupported-http-auth-conflicts-transfer-stream-errors-or-sandbox-exclusion) |
 | Persisted `privilege` not applied / missing `doas`/`sudo` (`not_found`) | [10. Privilege Escalation Not Applied or Missing Binary](#_10-privilege-escalation-not-auto-applied-or-missing-doas-sudo-not-found) |
-| `zmodem_unsupported_direct_tty` / `zmodem_resume_offset_overflow` / `zmodem_checksum` / stuck `rz`/`sz` | [11. ZMODEM and Inline `rz`/`sz` Transfer Issues](#_11-zmodem-and-inline-rz-sz-transfer-issues) |
+| `rz`/`sz: command not found` / `zmodem_unsupported_direct_tty` / `zmodem_resume_offset_overflow` / `zmodem_checksum` / stuck `rz`/`sz` | [11. ZMODEM and Inline `rz`/`sz` Transfer Issues](#_11-zmodem-and-inline-rz-sz-transfer-issues) |
 
 ## 1. Missing Config (`not_configured`), Configuration Rejected, or `legacy_config_detected`
 
@@ -135,7 +135,10 @@ This guide covers common operational issues in XOps across configuration, vaults
 
 ## 11. ZMODEM and Inline `rz`/`sz` Transfer Issues
 
+- **`rz: command not found` / `sz: command not found` (remote lacks `lrzsz`)**: Local `xops` already has ZMODEM built in, but the remote host still needs a ZMODEM peer (pick one):
+  1. **With a package manager**: Install `lrzsz` remotely (`sudo apt install -y lrzsz`, `sudo dnf install -y lrzsz`, `apk add lrzsz`, `brew install lrzsz`, or `pkg install lrzsz`);
+  2. **No `root` / offline / minimal container**: Copy the single `xops` binary to the remote host, `chmod +x` it, and run `xops rz` / `xops sz <file>` directly (**no `xops init` or `config.yaml` required**; optionally add `alias rz='xops rz' sz='xops sz'` to remote `~/.bashrc`—never symlink—or pass `--remote-cmd "xops rz"` / `"xops sz"` to `xops zmodem send`/`recv`).
 - **`zmodem_unsupported_direct_tty`**: Direct native `/usr/bin/ssh -M` ControlMaster TTY sessions cannot intercept or host ZMODEM streams. Bypass with **`-S none`** or **`-o ControlMaster=no`**, or switch to XOps's built-in **`xops mux start`**.
 - **7-bit garbling / `zmodem_checksum` or slow-link `zmodem_timeout`**: Enable control-character escaping with **`-e` / `--escape-ctrl`** (or `zmodem.escape_ctrl_chars: true`; `zmodem send`/`recv --pty` enables it automatically); for slow/high-latency links, enable sliding-window pacing (`-w 65536`) and raise `--timeout` / `zmodem.idle_timeout`.
-- **Stuck remote `rz`/`sz` or missing `lrzsz`**: Press **`Ctrl+C`** during an active transfer to emit `8×CAN + 10×BS + NUL` and recover the prompt cleanly; when GNU `lrzsz` is unavailable remotely, deploy the single `xops` binary and run init-free `xops rz` / `xops sz` (or pass `--remote-cmd "xops rz"` / `"xops sz"`).
+- **Stuck remote `rz`/`sz`**: Press **`Ctrl+C`** during an active transfer to emit `8×CAN + 10×BS + NUL` and recover the prompt cleanly; if wedged outside XOps takeover, press `Ctrl+X` five times (`5×CAN`) and run `reset`.
 - **`zmodem_resume_offset_overflow`**: ZMODEM headers use 32-bit offsets (`4 GiB - 1` max). Partial files beyond that ceiling cannot `--resume`; re-transfer with `-f` or use `xops scp --resume` when `sftp-server` is available. See [ZMODEM and `rz`/`sz` File Transfers](../guide/zmodem).

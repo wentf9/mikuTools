@@ -16,7 +16,7 @@
 | ControlMaster 死套接字 / `mux daemon` 退出 / `unsupported` | [8. ControlMaster 套接字异常或后台守护退出](#_8-controlmaster-套接字异常或后台守护退出) |
 | `-32002 elicitation_unsupported` / `400 invalid_header` / `403 session_mismatch` / 沙箱冲突 | [9. MCP 审批不可用、HTTP 鉴权或沙箱互斥报错](#_9-mcp-审批不可用、http-鉴权冲突、流端点校验或沙箱互斥报错) |
 | 已配 `privilege` 未提权 / 缺失 `doas`/`sudo`（`not_found`） | [10. 提权未自动触发或缺失提权工具](#_10-提权未自动触发或缺失-doas-sudo-not-found) |
-| `zmodem_unsupported_direct_tty` / `zmodem_resume_offset_overflow` / `zmodem_checksum` / `rz`/`sz` 卡死 | [11. ZMODEM 与内联 `rz`/`sz` 传输故障](#_11-zmodem-与内联-rz-sz-传输故障) |
+| `rz`/`sz: command not found` / `zmodem_unsupported_direct_tty` / `zmodem_resume_offset_overflow` / `zmodem_checksum` / `rz`/`sz` 卡死 | [11. ZMODEM 与内联 `rz`/`sz` 传输故障](#_11-zmodem-与内联-rz-sz-传输故障) |
 
 ## 1. 未初始化配置（`not_configured`）、配置被拒绝或检出 `legacy_config_detected`
 
@@ -135,7 +135,10 @@
 
 ## 11. ZMODEM 与内联 `rz`/`sz` 传输故障
 
+- **`rz: command not found` / `sz: command not found`（远程未安装 `lrzsz`）**：本地 XOps 已内置完整 ZMODEM 客户端，但远程服务器仍需 ZMODEM 端程序（二选一）：
+  1. **有包管理器**：在远程安装 `lrzsz`（如 `sudo apt install -y lrzsz`、`sudo dnf install -y lrzsz`、`apk add lrzsz`、`brew install lrzsz` 或 `pkg install lrzsz`）；
+  2. **无 `root` / 离线 / 极简容器装不了 `lrzsz`**：直接把对应平台的单文件 `xops` 放到远程并 `chmod +x`，**无需运行 `xops init` 或创建 `config.yaml`**，直接执行 `xops rz` / `xops sz <file>`（可在远程 `~/.bashrc` 加 `alias rz='xops rz' sz='xops sz'`，切勿用 `ln -s`；使用单条命令行 `xops zmodem send`/`recv` 时加 `--remote-cmd "xops rz"` / `"xops sz"`）。
 - **`zmodem_unsupported_direct_tty`**：复用系统原生 `/usr/bin/ssh -M` ControlMaster 直连 TTY 时无法拦截或承载 ZMODEM 流。请单次传 **`-S none`** 或 **`-o ControlMaster=no`**，或改用 XOps 自带的 **`xops mux start`**。
 - **7-bit 链路乱码或 `zmodem_checksum` / 慢链路 `zmodem_timeout`**：弱链路请加 **`-e` / `--escape-ctrl`**（或在 `config.yaml` 设 `zmodem.escape_ctrl_chars: true`；`zmodem send`/`recv --pty` 自动开启）；慢链路请设滑动窗口 **`-w 65536`** 并按需调大 `--timeout` / `zmodem.idle_timeout`。
-- **远端 `rz`/`sz` 卡死或未安装 `lrzsz`**：活跃传输中按 **`Ctrl+C`** 可自动发送 `8×CAN + 10×BS + NUL` 恢复终端；远端缺少 GNU `lrzsz` 时可直接部署单文件 `xops` 运行免配置的 `xops rz` / `xops sz`（配合 `--remote-cmd "xops rz"` / `"xops sz"`）。
-- **`zmodem_resume_offset_overflow`**：ZMODEM 协议头位置字段上限为 32 位 `4 GiB - 1`；超过该偏移的本地部分文件无法 `--resume`，请改用 `-f` 重传或使用 `xops scp --resume`。更多排障与安全边界见 [ZMODEM 与 `rz`/`sz` 文件传输](../guide/zmodem)。
+- **远端 `rz`/`sz` 卡死**：活跃传输中按 **`Ctrl+C`** 可自动发送 `8×CAN + 10×BS + NUL` 恢复终端；若在 XOps 接管外卡死，可连按 5 次 `Ctrl+X`（`5×CAN`）后执行 `reset`。
+- **`zmodem_resume_offset_overflow`**：ZMODEM 协议头位置字段上限为 32 位 `4 GiB - 1`；超过该偏移的本地部分文件无法 `--resume`，请改用 `-f` 重传或使用 `xops scp --resume`。更多安装步骤与排障见 [ZMODEM 与 `rz`/`sz` 文件传输](../guide/zmodem)。

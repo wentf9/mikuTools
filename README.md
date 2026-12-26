@@ -152,10 +152,10 @@ xops scp -r --resume --concurrency 4 ./dist web-01:/srv/app/
 xops sftp patch --old "debug=true" --new "debug=false" web-01 /srv/app/app.ini
 xops sftp web-01
 
-# 纯 Go ZMODEM 传输（适用于无 sftp-server 的主机；交互式 SSH/TUI 内直接 rz/sz 亦可触发）
+# 内置 ZMODEM 传输（本地免装，远端装 lrzsz 或放单文件 xops 跑 xops rz/sz 即可；SSH/TUI 内直接可用）
 xops zmodem send web-01 ./release.tgz --remote-dir /tmp
 xops zmodem recv web-01 /var/log/app.log -d ./downloads --resume
-xops rz -d ./incoming          # 无需 xops init / config.yaml，可直接在远端替代 lrzsz
+xops rz -d ./incoming          # 无需 xops init / config.yaml，远端装不了 lrzsz 时直接替代 rz/sz
 ```
 
 详见 [SSH、隧道与多路复用](docs/guide/ssh.md) · [命令执行与批量并发](docs/guide/exec.md) · [SFTP 与 SCP 文件传输](docs/guide/sftp.md) · [ZMODEM 与 rz/sz 传输](docs/guide/zmodem.md)。

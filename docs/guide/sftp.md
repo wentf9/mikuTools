@@ -7,7 +7,7 @@ XOps 提供三套互补的文件传输工具，本机侧统一启用目录沙箱
 | 上传/下载文件或目录、批量多目标分发、双远端直转 | `xops scp` | 并行分片、断点续传、写前覆盖确认、IEC 尺寸与进度条 |
 | 脚本与自动化中的单步原子远端文件操作 | `xops sftp <子命令>` | 15 项单步原子操作（含 `patch` 文本修补与 `--json` 输出），无需远端 Shell |
 | 交互式浏览、批量传输与探索远端文件 | `xops sftp <target>` | 常驻会话纯 Go 交互式 Shell，支持 Tab 补全、类 Zsh 历史搜索与多级 Glob |
-| 目标主机未安装或禁用 `sftp-server`（跳板机、容器、嵌入式设备） | `xops zmodem send`/`recv`、内联 `rz`/`sz`、独立 `xops rz`/`sz` | 纯 Go 零外部依赖 ZMODEM 传输与断点续传，见 [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem) |
+| 目标主机未安装或禁用 `sftp-server`（跳板机、容器、嵌入式设备） | `xops zmodem send`/`recv`、内联 `rz`/`sz`、独立 `xops rz`/`sz` | 本地零安装，远端装 `lrzsz` 或直接放单文件 `xops` 跑免初始化 `xops rz`/`xops sz` 即可传文件与断点续传，见 [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem) |
 
 ## 1. 并行可续传传输（`xops scp`）
 

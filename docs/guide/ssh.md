@@ -132,7 +132,8 @@ xops ssh --zmodem -S none web-01
 xops ssh --no-zmodem web-01
 ```
 
-- 远端运行 `rz` 时本机按三级选择器（`auto` → 系统原生弹窗 → Bubble Tea 终端浏览器 → 路径提示）选文件上传；远端运行 `sz <file>` 时默认逐文件确认并经 `ScopedRootFS` 禁锢写入本地下载目录，支持 `Ctrl+C` 干净中止与 `audit.jsonl` 子审计。
+- **远端准备（二选一，本地无需安装）**：远端安装 `lrzsz` 后直接敲 `rz` / `sz <file>`；若远端无法安装 `lrzsz`（无 `root`/离线/极简容器），只需把单个 `xops` 二进制放到远端，**无需 `xops init` 或 `config.yaml`**，直接敲 `xops rz` / `xops sz <file>`（可加 `alias rz='xops rz' sz='xops sz'`，勿建软链）。
+- 远端运行 `rz` / `xops rz` 时本机按三级选择器（`auto` → 系统原生弹窗 → Bubble Tea 终端浏览器 → 路径提示）选文件上传；远端运行 `sz <file>` / `xops sz <file>` 时默认逐文件确认并经 `ScopedRootFS` 禁锢写入本地下载目录，支持 `Ctrl+C` 干净中止与 `audit.jsonl` 子审计。
 - 复用系统原生 `/usr/bin/ssh -M` ControlMaster 直连 TTY 时无法拦截内联字节流：仅默认配置开启时输出诊断并继续会话；显式传 `--zmodem` 时严格报 `zmodem_unsupported_direct_tty`（请用 `-S none` / `-o ControlMaster=no` 或改用 `xops mux start`）。详见 [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem)。
 
 ### 关键运行时边界

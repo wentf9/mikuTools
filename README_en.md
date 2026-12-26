@@ -152,10 +152,10 @@ xops scp -r --resume --concurrency 4 ./dist web-01:/srv/app/
 xops sftp patch --old "debug=true" --new "debug=false" web-01 /srv/app/app.ini
 xops sftp web-01
 
-# Pure-Go ZMODEM transfers (for hosts without sftp-server; inline rz/sz also works inside SSH & TUI)
+# Built-in ZMODEM (nothing to install locally; use lrzsz or standalone xops rz/sz remotely; works inline in SSH/TUI)
 xops zmodem send web-01 ./release.tgz --remote-dir /tmp
 xops zmodem recv web-01 /var/log/app.log -d ./downloads --resume
-xops rz -d ./incoming          # Works without xops init / config.yaml as a standalone lrzsz replacement
+xops rz -d ./incoming          # No xops init or config.yaml needed — drop-in replacement when remote lacks lrzsz
 ```
 
 See [SSH, Tunnels & Multiplexing](docs/en/guide/ssh.md) · [Command Execution](docs/en/guide/exec.md) · [SFTP & SCP Transfers](docs/en/guide/sftp.md) · [ZMODEM & rz/sz Transfers](docs/en/guide/zmodem.md).

@@ -132,7 +132,8 @@ xops ssh --zmodem -S none web-01
 xops ssh --no-zmodem web-01
 ```
 
-- Running `rz` remotely opens the three-tier local file picker (`auto` → native OS dialog → Bubble Tea terminal browser → path prompt); running `sz <file>` prompts per file by default, confines writes via `ScopedRootFS`, supports `Ctrl+C` cancellation, and records `audit.jsonl` sub-audits.
+- **Remote prerequisite (nothing to install locally; two remote choices)**: Install `lrzsz` on the remote host to run `rz` / `sz <file>`, OR—if you cannot install `lrzsz` (no `root`, air-gapped, or minimal container)—drop the single `xops` binary onto the remote host and run `xops rz` / `xops sz <file>` directly (**no `xops init` or `config.yaml` required**; optionally set `alias rz='xops rz' sz='xops sz'`, never symlink).
+- Running `rz` / `xops rz` remotely opens the three-tier local file picker (`auto` → native OS dialog → Bubble Tea terminal browser → path prompt); running `sz <file>` / `xops sz <file>` prompts per file by default, confines writes via `ScopedRootFS`, supports `Ctrl+C` cancellation, and records `audit.jsonl` sub-audits.
 - Native `/usr/bin/ssh -M` ControlMaster direct TTY sessions cannot host inline ZMODEM: default-enabled sessions log a diagnostic and continue normally, whereas explicit `--zmodem` fails closed with `zmodem_unsupported_direct_tty` (use `-S none` / `-o ControlMaster=no` or `xops mux start`). See [ZMODEM and `rz`/`sz` File Transfers](./zmodem).
 
 ### Key Runtime Boundaries
