@@ -203,4 +203,12 @@ const (
 	KeyHostVaultSSBadDBusValue        domi18n.MessageID = "host.vault.ss_bad_dbus_value"
 	KeyHostVaultSSDBusCallFailed      domi18n.MessageID = "host.vault.ss_dbus_call_failed"
 	KeyHostVaultWinCredCallFailed     domi18n.MessageID = "host.vault.wincred_call_failed"
+
+	KeyHostFilePickerUnsupported     domi18n.MessageID = "host.filepicker.unsupported"
+	KeyHostFilePickerNativeFailed    domi18n.MessageID = "host.filepicker.native_failed"
+	KeyHostFilePickerBufferTooSmall  domi18n.MessageID = "host.filepicker.buffer_too_small"
+	KeyHostFilePickerInvalidURI      domi18n.MessageID = "host.filepicker.invalid_uri"
+	KeyHostFilePickerDBusInvalidAddr domi18n.MessageID = "host.filepicker.dbus_invalid_addr"
+	KeyHostFilePickerDBusFailed      domi18n.MessageID = "host.filepicker.dbus_failed"
+	KeyHostFilePickerDefaultTitle    domi18n.MessageID = "host.filepicker.default_title"
 )

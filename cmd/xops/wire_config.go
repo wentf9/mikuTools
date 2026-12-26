@@ -145,7 +145,10 @@ func decodeZModemConfig(dto *store.ZModemConfigDTO, mode runtimeMode, homeDir pa
 	if err != nil {
 		return algebraic.Zero[zmodem.Config](), i18n.Wrap(err, i18n.KeyCmdConfigDecodeFailed, i18n.Str("field", "zmodem"))
 	}
-	if dir, ok := cfg.DownloadDir().Get(); ok && (dir.String() == "~" || strings.HasPrefix(dir.String(), "~/")) {
+	if dir, ok := cfg.DownloadDir().Get(); ok && pathwire.IsTildePath(dir.String()) {
+		if !homeDir.IsValid() {
+			return algebraic.Zero[zmodem.Config](), i18n.Wrap(pathalg.ErrInvalidLocalDir, i18n.KeyCmdConfigDecodeFailed, i18n.Str("field", "zmodem.download_dir"))
+		}
 		expanded := pathwire.ExpandTildePrefix(dir.String(), homeDir)
 		resolved, pErr := pathalg.ParseLocalDir(expanded)
 		if pErr != nil {

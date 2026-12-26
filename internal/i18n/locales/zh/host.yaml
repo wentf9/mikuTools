@@ -243,3 +243,12 @@ host.updater.release_tag_empty: "GitHub Release 响应缺少 tag_name 字段"
 host.updater.release_draft: "拒绝安装草稿发布版本 {version}"
 host.updater.release_tag_mismatch: "发布标签不匹配：请求 {want}，服务端返回 {got}"
 host.updater.lock_failed: "获取升级旁路锁 {path} 失败"
+
+# ---- 系统原生文件选择器（internal/host/sys/filepicker/**） ----
+host.filepicker.unsupported: "当前环境不支持系统原生文件选择对话框"
+host.filepicker.native_failed: "系统原生文件选择器后端 {backend} 调用失败"
+host.filepicker.buffer_too_small: "所选文件列表超出系统对话框缓冲区容量上限"
+host.filepicker.invalid_uri: "系统文件选择器返回了非法或非本地文件 URI {uri}"
+host.filepicker.dbus_invalid_addr: "D-Bus 会话总线地址无效或不支持桌面 Portal"
+host.filepicker.dbus_failed: "XDG Desktop Portal 文件选择器调用失败"
+host.filepicker.default_title: "选择要上传的文件"

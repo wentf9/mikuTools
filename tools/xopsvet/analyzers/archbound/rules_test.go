@@ -757,3 +757,37 @@ func TestCheckImportAllowedMCPWirecodecWhitelist(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckImportAllowedHostSysFilePickerDBusWhitelist(t *testing.T) {
+	mod := vetutil.ModulePrefix
+	const dbusPkg = "github.com/godbus/dbus/v5"
+	tests := []struct {
+		name    string
+		pkgPath string
+		isTest  bool
+		impPath string
+		wantOK  bool
+	}{
+		{name: "filepicker_prod_allows_dbus", pkgPath: mod + "/internal/host/sys/filepicker", impPath: dbusPkg, wantOK: true},
+		{name: "filepicker_test_allows_dbus", pkgPath: mod + "/internal/host/sys/filepicker_test", isTest: true, impPath: dbusPkg, wantOK: true},
+		{name: "filepicker_subpkg_allows_dbus", pkgPath: mod + "/internal/host/sys/filepicker/internal/portal", impPath: dbusPkg, wantOK: true},
+		{name: "filepicker_denies_ssh_agent", pkgPath: mod + "/internal/host/sys/filepicker", impPath: "golang.org/x/crypto/ssh/agent", wantOK: false},
+		{name: "filepicker_denies_arbitrary_thirdparty", pkgPath: mod + "/internal/host/sys/filepicker", impPath: "example.com/thirdparty", wantOK: false},
+		{name: "host_sys_root_denies_dbus", pkgPath: mod + "/internal/host/sys", impPath: dbusPkg, wantOK: false},
+		{name: "host_sys_agent_denies_dbus", pkgPath: mod + "/internal/host/sys/agent", impPath: dbusPkg, wantOK: false},
+		{name: "host_sys_x11_denies_dbus", pkgPath: mod + "/internal/host/sys/x11", impPath: dbusPkg, wantOK: false},
+		{name: "host_sys_interact_denies_dbus", pkgPath: mod + "/internal/host/sys/interact", impPath: dbusPkg, wantOK: false},
+		{name: "host_sys_dns_denies_dbus", pkgPath: mod + "/internal/host/sys/dns", impPath: dbusPkg, wantOK: false},
+		{name: "host_sys_sibling_prefix_denies_dbus", pkgPath: mod + "/internal/host/sys/filepicker2", impPath: dbusPkg, wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := vetutil.ClassifyPackage(tc.pkgPath)
+			reason, ok := checkImportAllowed(src, tc.isTest, tc.impPath)
+			if ok != tc.wantOK {
+				t.Fatalf("checkImportAllowed(%s, test=%v, %s) = (%q, %v), want %v", tc.pkgPath, tc.isTest, tc.impPath, reason, ok, tc.wantOK)
+			}
+		})
+	}
+}

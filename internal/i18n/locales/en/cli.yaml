@@ -871,3 +871,13 @@ cli.upgrade.managed_no_cmd: "Managed by {channel}. Please upgrade via your packa
 cli.upgrade.check_hint: "Run 'xops upgrade' to install {target}."
 cli.upgrade.check_hint_cmd: "Run '{command}' to install {target}."
 cli.upgrade.check_unknown_hint: "Installation channel is unknown; upgrade via your package manager, reinstall via install.sh / install.ps1, or pass --force if self-managed."
+
+# --- zmodem file picker (cmd/xops/filepicker_wire.go) ---
+cmd.filepicker.prompt_title: "Upload local file(s)"
+cmd.filepicker.prompt_multi: "Enter local file path(s) (space-separated, quote paths with spaces; empty to cancel)"
+cmd.filepicker.prompt_single: "Enter local file path (quote if it contains spaces; empty to cancel)"
+cmd.filepicker.tier_unavailable: "file picker mode {mode} is not available in the current environment"
+cmd.filepicker.invalid_path: "invalid local file path {path}"
+cmd.filepicker.not_regular: "selected path is not an existing regular file: {path}"
+cmd.filepicker.unclosed_quote: "unclosed quote in file path input"
+cmd.filepicker.too_many_files: "selected {count} file(s), exceeding limit of {max}"

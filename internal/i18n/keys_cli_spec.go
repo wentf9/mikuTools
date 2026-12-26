@@ -398,4 +398,13 @@ const (
 	KeyCLIHostsVerifyEnrolledWithRef            domi18n.MessageID = "cli.hosts.verify_enrolled_with_ref"
 	KeyCLIVaultNodeNoEffectiveUser              domi18n.MessageID = "cli.err.vault.node_no_effective_user"
 	KeyCLIVaultDerivedIdentityConflict          domi18n.MessageID = "cli.err.vault.derived_identity_conflict"
+
+	KeyCmdFilePickerPromptTitle     domi18n.MessageID = "cmd.filepicker.prompt_title"
+	KeyCmdFilePickerPromptMulti     domi18n.MessageID = "cmd.filepicker.prompt_multi"
+	KeyCmdFilePickerPromptSingle    domi18n.MessageID = "cmd.filepicker.prompt_single"
+	KeyCmdFilePickerTierUnavailable domi18n.MessageID = "cmd.filepicker.tier_unavailable"
+	KeyCmdFilePickerInvalidPath     domi18n.MessageID = "cmd.filepicker.invalid_path"
+	KeyCmdFilePickerNotRegular      domi18n.MessageID = "cmd.filepicker.not_regular"
+	KeyCmdFilePickerUnclosedQuote   domi18n.MessageID = "cmd.filepicker.unclosed_quote"
+	KeyCmdFilePickerTooManyFiles    domi18n.MessageID = "cmd.filepicker.too_many_files"
 )

@@ -93,6 +93,10 @@ func isAllowedHostSysExternal(basePath, impPath string) bool {
 	if impPath == "golang.org/x/sys/unix" || impPath == "golang.org/x/sys/windows" {
 		return true
 	}
+	if matchBasePrefix(basePath, vetutil.ModulePrefix+"/internal/host/sys/filepicker") &&
+		impPath == "github.com/godbus/dbus/v5" {
+		return true
+	}
 	return matchBasePrefix(basePath, vetutil.ModulePrefix+"/internal/host/sys/agent") &&
 		(impPath == "golang.org/x/crypto/ssh" || impPath == "golang.org/x/crypto/ssh/agent")
 }

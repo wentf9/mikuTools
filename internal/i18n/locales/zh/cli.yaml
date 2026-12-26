@@ -870,3 +870,13 @@ cli.upgrade.managed_no_cmd: "由 {channel} 托管，请通过对应包管理器�
 cli.upgrade.check_hint: "运行 'xops upgrade' 以安装 {target}。"
 cli.upgrade.check_hint_cmd: "运行 '{command}' 以安装 {target}。"
 cli.upgrade.check_unknown_hint: "安装渠道未知；若由包管理器托管请使用对应包管理器升级，或通过 install.sh / install.ps1 重装，确认自托管时可显式传入 --force。"
+
+# --- ZMODEM 文件选择器（cmd/xops/filepicker_wire.go） ---
+cmd.filepicker.prompt_title: "选择要上传的本地文件"
+cmd.filepicker.prompt_multi: "请输入本地文件路径（多文件以空格分隔，含空格路径请加引号；留空取消）"
+cmd.filepicker.prompt_single: "请输入本地文件路径（含空格请加引号；留空取消）"
+cmd.filepicker.tier_unavailable: "当前环境不可用文件选择器模式 {mode}"
+cmd.filepicker.invalid_path: "本地文件路径无效：{path}"
+cmd.filepicker.not_regular: "所选路径不是已存在的常规文件：{path}"
+cmd.filepicker.unclosed_quote: "文件路径输入中存在未闭合的引号"
+cmd.filepicker.too_many_files: "选择了 {count} 个文件，超出上限 {max}"

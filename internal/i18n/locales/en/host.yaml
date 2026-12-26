@@ -243,3 +243,12 @@ host.updater.release_tag_empty: "GitHub release response is missing tag_name"
 host.updater.release_draft: "refusing draft release {version}"
 host.updater.release_tag_mismatch: "release tag mismatch: requested {want}, server returned {got}"
 host.updater.lock_failed: "failed to acquire upgrade lock at {path}"
+
+# ---- Native File Picker (internal/host/sys/filepicker/**) ----
+host.filepicker.unsupported: "native desktop file picker is not supported in this environment"
+host.filepicker.native_failed: "native file picker backend {backend} failed"
+host.filepicker.buffer_too_small: "selected file list exceeded native dialog buffer capacity"
+host.filepicker.invalid_uri: "native file picker returned invalid or non-local file URI {uri}"
+host.filepicker.dbus_invalid_addr: "D-Bus session bus address is invalid or unsupported for desktop portal"
+host.filepicker.dbus_failed: "XDG Desktop Portal FileChooser request failed"
+host.filepicker.default_title: "Select files to upload"
