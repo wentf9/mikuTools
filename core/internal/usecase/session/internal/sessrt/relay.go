@@ -13,25 +13,30 @@ import (
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessplan"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
 type SessionStarter func(ctx context.Context, streams ports.ExecStreams) error
 
 type RawSessionConfig struct {
-	TermName       string
-	SendEnv        map[string]string
-	StderrDst      io.Writer
-	Emitter        *sessplan.OperationEmitter
-	WantPTY        bool
-	ForwardAgent   algebraic.Option[inventory.AgentSpec]
-	ForwardX11     algebraic.Option[ports.X11ForwardSpec]
-	EscapeChar     option.EscapeCharSpec
-	EscapeHelpText string
-	HostLabel      string
-	OnStarted      func() error
+	TermName              string
+	SendEnv               map[string]string
+	StderrDst             io.Writer
+	Emitter               *sessplan.OperationEmitter
+	WantPTY               bool
+	ForwardAgent          algebraic.Option[inventory.AgentSpec]
+	ForwardX11            algebraic.Option[ports.X11ForwardSpec]
+	EscapeChar            option.EscapeCharSpec
+	EscapeHelpText        string
+	HostLabel             string
+	OnStarted             func() error
+	ZModem                *uczmodem.InlineHandler
+	ZModemExplicitEnabled bool
+	DiagnosticSink        ports.DiagnosticSink
 }
 
 // For DirectNativeTTY, call starter before WithRawTerminal so native OpenSSH Master captures cooked /dev/tty termios, then relay SIGWINCH.
@@ -57,6 +62,9 @@ func runPtyEmulatedSession(
 	starter SessionStarter,
 	cfg RawSessionConfig,
 ) (execution.ExecutionOutcome, error) {
+	if cfg.ZModem != nil && cfg.ZModem.IsValid() {
+		return runPtyEmulatedSessionWithZModem(ctx, channels, sess, termPort, starter, cfg)
+	}
 	started, startPhase, startCode := false, execution.StartPhaseSessionOpen, "raw_terminal_failed"
 	var escapedDisconnect atomic.Bool
 	relayErr := termPort.WithRawTerminal(ctx, func(term ports.TerminalHandle) error {
@@ -94,6 +102,71 @@ func runPtyEmulatedSession(
 	return evaluateRelayCompletion(ctx, sess, relayErr, escapedDisconnect.Load())
 }
 
+func runPtyEmulatedSessionWithZModem(
+	ctx context.Context,
+	channels ports.ActiveChannelSnapshotProvider,
+	sess ports.RemoteSession,
+	termPort ports.TerminalPort,
+	starter SessionStarter,
+	cfg RawSessionConfig,
+) (execution.ExecutionOutcome, error) {
+	started, startPhase, startCode := false, execution.StartPhaseSessionOpen, "raw_terminal_failed"
+	var escapedDisconnect atomic.Bool
+	onResize := BuildResizeCallback(sess, cfg.WantPTY)
+	relayErr := cfg.ZModem.RunSession(ctx, uczmodem.InlineTransport{
+		TermPort: termPort,
+		OnResize: onResize,
+		Abort:    func() { _ = sessplan.CloseClosers(sess) },
+		StartSession: func(rawCtx context.Context, term ports.TerminalHandle) (io.WriteCloser, io.Reader, io.Reader, error) {
+			remoteIn, remoteOut, remoteErr, pErr := ClaimSessionPipes(sess)
+			if pErr != nil {
+				startPhase, startCode = execution.StartPhaseSessionOpen, "session_pipes_failed"
+				return nil, nil, nil, pErr
+			}
+			var sz ports.TerminalSize
+			if cfg.WantPTY {
+				sz, _ = term.Size()
+			}
+			ptyOpt, ptyErr := sessplan.PrepareOptionalPTY(cfg.WantPTY, cfg.TermName, sz)
+			if ptyErr != nil {
+				startPhase, startCode = execution.StartPhaseValidate, "invalid_pty"
+				return nil, nil, nil, ptyErr
+			}
+			if sErr := starter(rawCtx, ports.ExecStreams{PTY: ptyOpt, Env: cfg.SendEnv, ForwardAgent: cfg.ForwardAgent, ForwardX11: cfg.ForwardX11}); sErr != nil {
+				startPhase, startCode = execution.StartPhaseRequestRejected, "session_start_failed"
+				return nil, nil, nil, sErr
+			}
+			if cfg.OnStarted != nil {
+				if oErr := cfg.OnStarted(); oErr != nil {
+					startPhase, startCode = execution.StartPhaseRequestRejected, "on_started_failed"
+					return nil, nil, nil, oErr
+				}
+			}
+			started = true
+			return remoteIn, remoteOut, remoteErr, nil
+		},
+		RelayNormal: func(phaseCtx context.Context, term ports.TerminalHandle, rawRemoteIn io.WriteCloser, normalOut io.Reader, isHandover func() bool, onAbort func()) error {
+			return relayNormalPhaseThroughTerminal(phaseCtx, channels, termPort, term, rawRemoteIn, normalOut, onResize, cfg, &escapedDisconnect, isHandover, onAbort)
+		},
+		EmitStdout: func(c context.Context, p []byte) {
+			if cfg.Emitter != nil {
+				cfg.Emitter.EmitOutputChunk(c, events.OutputStreamStdout, p)
+			}
+		},
+		StderrDst: cfg.StderrDst,
+		EmitStderr: func(c context.Context, p []byte) {
+			if cfg.Emitter != nil {
+				cfg.Emitter.EmitOutputChunk(c, events.OutputStreamStderr, p)
+			}
+		},
+	})
+	if !started {
+		err := cmp.Or(relayErr, ctx.Err(), ports.ErrClosed)
+		return sessplan.NotStartedOutcome(startPhase, startCode, err), err
+	}
+	return evaluateRelayCompletion(ctx, sess, relayErr, escapedDisconnect.Load())
+}
+
 func evaluateRelayCompletion(
 	ctx context.Context,
 	sess ports.RemoteSession,
@@ -120,6 +193,20 @@ func runDirectNativeTTYSession(
 	starter SessionStarter,
 	cfg RawSessionConfig,
 ) (execution.ExecutionOutcome, error) {
+	if cfg.ZModemExplicitEnabled {
+		err := domzmodem.ErrUnsupportedDirectTTY
+		return sessplan.NotStartedOutcome(execution.StartPhaseRequestRejected, "zmodem_unsupported_direct_tty", err), err
+	}
+	if cfg.ZModem != nil && cfg.ZModem.IsValid() {
+		sessplan.EmitDiagnostic(
+			ctx,
+			cfg.DiagnosticSink,
+			ports.DiagnosticLevelMin,
+			"zmodem",
+			cfg.HostLabel,
+			"inline ZMODEM skipped on direct native OpenSSH ControlMaster TTY; use -S none / -o ControlMaster=no or xops mux start",
+		)
+	}
 	sz, _ := termPort.Size()
 	ptyOpt, ptyErr := sessplan.PrepareOptionalPTY(true, cfg.TermName, sz)
 	if ptyErr != nil {

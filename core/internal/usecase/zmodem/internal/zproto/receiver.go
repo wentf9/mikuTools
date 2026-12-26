@@ -61,6 +61,8 @@ type ReceiverOptions struct {
 	OnFileOffer      func(ctx context.Context, meta FileMeta) (FileDecision, error)
 	OnFileComplete   func(ctx context.Context, res FileResult) error
 	OnProgress       func(ProgressEvent)
+	OnUnconsumed     func([]byte) // Optional callback invoked before OnFileOffer and on return with unread buffered bytes
+	WrapFileTransfer func(ctx context.Context, meta FileMeta, fn func(context.Context) error) error
 }
 
 // Receiver implements the ZMODEM file-receiving protocol state machine.
@@ -112,10 +114,25 @@ type rxSession struct {
 	zrinit         Header
 	handshakeStart time.Time
 	gotFirstFrame  bool
+	cancelSent     bool
 	filesCount     uint32
 	retries        int
 	ctrlFrames     int
 	results        []FileResult
+}
+
+func (st *rxSession) sendCancelOnce() {
+	if !st.cancelSent {
+		st.cancelSent = true
+		_ = SendCancel(st.w)
+	}
+}
+
+func isRemoteStopErr(err error) bool {
+	return errors.Is(err, ErrAborted) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // Receive runs a complete ZMODEM receive session on (r, w) until ZFIN + "OO".
@@ -132,13 +149,16 @@ func (rx *Receiver) Receive(ctx context.Context, r io.Reader, w io.Writer) ([]Fi
 		zrinit:         rx.buildZRInit(),
 		handshakeStart: clk.Now(),
 	}
+	defer func() {
+		rx.flushUnconsumed(st.stream)
+	}()
 	if err := st.stream.writeHeader(ctx, st.zrinit); err != nil {
 		return nil, err
 	}
 
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = SendCancel(w)
+			st.sendCancelOnce()
 			return st.results, err
 		}
 		hdr, ok, err := rx.readSessionHeader(ctx, st)
@@ -160,6 +180,7 @@ func (rx *Receiver) readSessionHeader(ctx context.Context, st *rxSession) (Heade
 	if !st.gotFirstFrame {
 		rem := rx.opts.HandshakeTimeout - st.clk.Since(st.handshakeStart)
 		if rem <= 0 {
+			st.sendCancelOnce()
 			return Header{}, false, ErrTimeout
 		}
 		timeout = min(rx.opts.RetryInterval, rem)
@@ -171,6 +192,7 @@ func (rx *Receiver) readSessionHeader(ctx context.Context, st *rxSession) (Heade
 	}
 	if errors.Is(err, ErrTimeout) && !st.gotFirstFrame {
 		if st.clk.Since(st.handshakeStart) >= rx.opts.HandshakeTimeout {
+			st.sendCancelOnce()
 			return Header{}, false, ErrTimeout
 		}
 		return Header{}, false, st.stream.writeHeader(ctx, st.zrinit)
@@ -178,10 +200,13 @@ func (rx *Receiver) readSessionHeader(ctx context.Context, st *rxSession) (Heade
 	if errors.Is(err, ErrChecksum) {
 		st.retries++
 		if st.retries > rx.opts.MaxRetries {
-			_ = SendCancel(st.w)
+			st.sendCancelOnce()
 			return Header{}, false, err
 		}
 		return Header{}, false, st.stream.writeHeader(ctx, st.zrinit)
+	}
+	if errors.Is(err, ErrTimeout) || (ctx.Err() != nil && !isRemoteStopErr(err)) {
+		st.sendCancelOnce()
 	}
 	return Header{}, false, err
 }
@@ -218,7 +243,7 @@ func (rx *Receiver) dispatchSessionHeader(ctx context.Context, st *rxSession, hd
 	default:
 		st.retries++
 		if st.retries > rx.opts.MaxRetries {
-			_ = SendCancel(st.w)
+			st.sendCancelOnce()
 			return false, fmt.Errorf("%w: unexpected frame %s", ErrProtocol, hdr.Type)
 		}
 		return false, nil
@@ -228,7 +253,7 @@ func (rx *Receiver) dispatchSessionHeader(ctx context.Context, st *rxSession, hd
 func (rx *Receiver) recordCtrlFrame(st *rxSession, typ FrameType) error {
 	st.ctrlFrames++
 	if st.ctrlFrames > rx.opts.MaxRetries*2+4 {
-		_ = SendCancel(st.w)
+		st.sendCancelOnce()
 		return fmt.Errorf("%w: exceeded max control frames (%s)", ErrProtocol, typ)
 	}
 	return nil
@@ -237,7 +262,7 @@ func (rx *Receiver) recordCtrlFrame(st *rxSession, typ FrameType) error {
 func (rx *Receiver) retrySessionHeader(ctx context.Context, st *rxSession, cause error) error {
 	st.retries++
 	if st.retries > rx.opts.MaxRetries {
-		_ = SendCancel(st.w)
+		st.sendCancelOnce()
 		return cause
 	}
 	return st.stream.writeHeader(ctx, st.zrinit)
@@ -249,10 +274,13 @@ func (rx *Receiver) handleZSInit(ctx context.Context, st *rxSession, hdr Header)
 		if errors.Is(err, ErrChecksum) {
 			st.retries++
 			if st.retries > rx.opts.MaxRetries {
-				_ = SendCancel(st.w)
+				st.sendCancelOnce()
 				return err
 			}
 			return st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZNAK, 0))
+		}
+		if !isRemoteStopErr(err) {
+			st.sendCancelOnce()
 		}
 		return err
 	}
@@ -278,6 +306,15 @@ func (rx *Receiver) processZFileFrame(ctx context.Context, st *rxSession, hdr He
 	return st.stream.writeHeader(ctx, st.zrinit)
 }
 
+func (rx *Receiver) flushUnconsumed(stream *wireStream) {
+	if rx.opts.OnUnconsumed == nil || stream == nil {
+		return
+	}
+	if rem := stream.takeUnconsumed(); len(rem) > 0 {
+		rx.opts.OnUnconsumed(rem)
+	}
+}
+
 func (rx *Receiver) handleZFile(
 	ctx context.Context,
 	st *rxSession,
@@ -289,31 +326,72 @@ func (rx *Receiver) handleZFile(
 		return FileResult{}, false, err
 	}
 
+	rx.flushUnconsumed(st.stream)
 	dec, err := rx.opts.OnFileOffer(ctx, meta)
 	if err != nil {
-		_ = SendCancel(st.w)
-		return FileResult{}, false, err
-	}
-
-	sink, startOffset, skipped, err := rx.resolveFileDecision(ctx, st.stream, st.w, dec)
-	if err != nil {
-		return FileResult{}, false, err
-	}
-	if skipped {
-		return FileResult{Meta: meta, Skipped: true}, true, nil
-	}
-
-	res, err := rx.receiveFileData(ctx, st.stream, st.w, fileIdx, meta, sink, startOffset)
-	if err != nil {
-		return FileResult{}, false, err
-	}
-	if rx.opts.OnFileComplete != nil {
-		if err := rx.opts.OnFileComplete(ctx, res); err != nil {
-			_ = SendCancel(st.w)
-			return FileResult{}, false, err
+		if !isRemoteStopErr(err) {
+			st.sendCancelOnce()
 		}
+		return FileResult{}, false, err
+	}
+
+	if dec.Action != DecisionAccept && dec.Action != DecisionResume {
+		_, _, skipped, rErr := rx.resolveFileDecision(ctx, st, dec)
+		if rErr != nil {
+			return FileResult{}, false, rErr
+		}
+		return FileResult{Meta: meta, Skipped: skipped}, true, nil
+	}
+
+	var res FileResult
+	runTransfer := func(txCtx context.Context) error {
+		var tErr error
+		res, tErr = rx.executeZFileTransfer(txCtx, st, fileIdx, meta, dec)
+		return tErr
+	}
+	if rx.opts.WrapFileTransfer != nil {
+		if wErr := rx.opts.WrapFileTransfer(ctx, meta, runTransfer); wErr != nil {
+			return FileResult{}, false, wErr
+		}
+		return res, true, nil
+	}
+	if tErr := runTransfer(ctx); tErr != nil {
+		return FileResult{}, false, tErr
 	}
 	return res, true, nil
+}
+
+func (rx *Receiver) executeZFileTransfer(
+	txCtx context.Context,
+	st *rxSession,
+	fileIdx int,
+	meta FileMeta,
+	dec FileDecision,
+) (FileResult, error) {
+	sink, startOffset, skipped, rErr := rx.resolveFileDecision(txCtx, st, dec)
+	if rErr != nil {
+		if txCtx.Err() != nil && !isRemoteStopErr(rErr) {
+			st.sendCancelOnce()
+		}
+		return FileResult{}, rErr
+	}
+	if skipped {
+		return FileResult{Meta: meta, Skipped: true}, nil
+	}
+	fRes, dErr := rx.receiveFileData(txCtx, st, fileIdx, meta, sink, startOffset)
+	if dErr != nil {
+		if txCtx.Err() != nil && !isRemoteStopErr(dErr) {
+			st.sendCancelOnce()
+		}
+		return FileResult{}, dErr
+	}
+	if rx.opts.OnFileComplete != nil {
+		if cErr := rx.opts.OnFileComplete(txCtx, fRes); cErr != nil {
+			st.sendCancelOnce()
+			return FileResult{}, cErr
+		}
+	}
+	return fRes, nil
 }
 
 func (rx *Receiver) readZFileMeta(
@@ -326,29 +404,29 @@ func (rx *Receiver) readZFileMeta(
 		if errors.Is(err, ErrChecksum) {
 			st.retries++
 			if st.retries > rx.opts.MaxRetries {
-				_ = SendCancel(st.w)
+				st.sendCancelOnce()
 				return FileMeta{}, false, err
 			}
 			return FileMeta{}, true, st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZNAK, 0))
 		}
-		if !errors.Is(err, ErrAborted) {
-			_ = SendCancel(st.w)
+		if !isRemoteStopErr(err) {
+			st.sendCancelOnce()
 		}
 		return FileMeta{}, false, err
 	}
 	if st.filesCount >= rx.opts.MaxFiles {
-		_ = SendCancel(st.w)
+		st.sendCancelOnce()
 		return FileMeta{}, false, fmt.Errorf("%w: file count exceeds max %d", ErrLimitExceeded, rx.opts.MaxFiles)
 	}
 	st.filesCount++
 
 	meta, err := ParseZFilePayload(payload)
 	if err != nil {
-		_ = SendCancel(st.w)
+		st.sendCancelOnce()
 		return FileMeta{}, false, err
 	}
 	if rx.opts.MaxFileSize > 0 && meta.HasSize && uint64(meta.Size) > rx.opts.MaxFileSize {
-		_ = SendCancel(st.w)
+		st.sendCancelOnce()
 		return FileMeta{}, false, fmt.Errorf("%w: declared file size %d exceeds max %d", ErrLimitExceeded, meta.Size, rx.opts.MaxFileSize)
 	}
 	return meta, false, nil
@@ -356,65 +434,62 @@ func (rx *Receiver) readZFileMeta(
 
 func (rx *Receiver) resolveFileDecision(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	st *rxSession,
 	dec FileDecision,
 ) (ReceiveSink, int64, bool, error) {
 	switch dec.Action {
 	case DecisionSkip:
-		return nil, 0, true, stream.writeHeader(ctx, PositionHeader(ZHEX, ZSKIP, 0))
+		return nil, 0, true, st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZSKIP, 0))
 	case DecisionAbort:
-		_ = SendCancel(w)
+		st.sendCancelOnce()
 		return nil, 0, false, ErrAborted
 	case DecisionAccept:
 		if dec.Sink == nil {
-			_ = SendCancel(w)
+			st.sendCancelOnce()
 			return nil, 0, false, fmt.Errorf("%w: nil sink for DecisionAccept", ErrInvalidConfig)
 		}
 		return dec.Sink, 0, false, nil
 	case DecisionResume:
-		return rx.resolveResumeDecision(ctx, stream, w, dec)
+		return rx.resolveResumeDecision(ctx, st, dec)
 	default:
-		_ = SendCancel(w)
+		st.sendCancelOnce()
 		return nil, 0, false, fmt.Errorf("%w: invalid FileDecision action %d", ErrInvalidConfig, dec.Action)
 	}
 }
 
 func (rx *Receiver) resolveResumeDecision(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	st *rxSession,
 	dec FileDecision,
 ) (ReceiveSink, int64, bool, error) {
 	if dec.Sink == nil {
-		_ = SendCancel(w)
+		st.sendCancelOnce()
 		return nil, 0, false, fmt.Errorf("%w: nil sink for DecisionResume", ErrInvalidConfig)
 	}
 	pos32, err := ValidateOffset32(dec.ResumeOffset)
 	if err != nil {
-		_ = SendCancel(w)
+		st.sendCancelOnce()
 		return nil, 0, false, err
 	}
 	if pos32 == 0 || !dec.VerifyResumeCRC {
 		return dec.Sink, dec.ResumeOffset, false, nil
 	}
-	matched, err := rx.verifyResumeCRC(ctx, stream, pos32, dec.LocalPrefixCRC)
+	matched, err := rx.verifyResumeCRC(ctx, st.stream, pos32, dec.LocalPrefixCRC)
 	if err != nil {
-		if !errors.Is(err, ErrAborted) {
-			_ = SendCancel(w)
+		if !isRemoteStopErr(err) {
+			st.sendCancelOnce()
 		}
 		return nil, 0, false, err
 	}
 	if matched {
 		return dec.Sink, dec.ResumeOffset, false, nil
 	}
-	return rx.handleResumeCRCMismatch(ctx, stream, w, dec)
+	return rx.handleResumeCRCMismatch(ctx, st, dec)
 }
 
 func (rx *Receiver) handleResumeCRCMismatch(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	st *rxSession,
 	dec FileDecision,
 ) (ReceiveSink, int64, bool, error) {
 	switch dec.OnCRCMismatch {
@@ -425,9 +500,9 @@ func (rx *Receiver) handleResumeCRCMismatch(
 		}
 		return sink, 0, false, nil
 	case DecisionSkip:
-		return nil, 0, true, stream.writeHeader(ctx, PositionHeader(ZHEX, ZSKIP, 0))
+		return nil, 0, true, st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZSKIP, 0))
 	default:
-		_ = SendCancel(w)
+		st.sendCancelOnce()
 		return nil, 0, false, fmt.Errorf("%w: resume prefix CRC-32 mismatch", ErrChecksum)
 	}
 }
@@ -474,8 +549,7 @@ type rxFileState struct {
 
 func (rx *Receiver) receiveFileData(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	sess *rxSession,
 	fileIdx int,
 	meta FileMeta,
 	sink ReceiveSink,
@@ -488,93 +562,95 @@ func (rx *Receiver) receiveFileData(
 		offset:      startOffset,
 		resumedFrom: startOffset,
 	}
-	if err := sendZRPosChecked(ctx, stream, w, st.offset); err != nil {
+	if err := sendZRPosChecked(ctx, sess, st.offset); err != nil {
 		return FileResult{}, err
 	}
 
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = SendCancel(w)
+			sess.sendCancelOnce()
 			return FileResult{}, err
 		}
 		maxGarbage := MaxHeaderGarbageBytes
 		if st.recovering {
 			maxGarbage = MaxRecoveryHeaderGarbageBytes
 		}
-		hdr, err := stream.readHeaderWithLimit(ctx, rx.opts.IdleTimeout, maxGarbage)
+		hdr, err := sess.stream.readHeaderWithLimit(ctx, rx.opts.IdleTimeout, maxGarbage)
 		if err != nil {
-			if err := rx.handleFileHeaderReadErr(ctx, stream, w, st, err); err != nil {
+			if err := rx.handleFileHeaderReadErr(ctx, sess, st, err); err != nil {
 				return FileResult{}, err
 			}
 			continue
 		}
-		res, done, err := rx.dispatchFileHeader(ctx, stream, w, st, hdr)
+		res, done, err := rx.dispatchFileHeader(ctx, sess, st, hdr)
 		if err != nil || done {
 			return res, err
 		}
 	}
 }
 
-func sendZRPosChecked(ctx context.Context, stream *wireStream, w io.Writer, offset int64) error {
+func sendZRPosChecked(ctx context.Context, sess *rxSession, offset int64) error {
 	pos32, err := ValidateOffset32(offset)
 	if err != nil {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return err
 	}
-	return stream.writeHeader(ctx, PositionHeader(ZHEX, ZRPOS, pos32))
+	return sess.stream.writeHeader(ctx, PositionHeader(ZHEX, ZRPOS, pos32))
 }
 
-func (rx *Receiver) handleFileHeaderReadErr(ctx context.Context, stream *wireStream, w io.Writer, st *rxFileState, err error) error {
+func (rx *Receiver) handleFileHeaderReadErr(ctx context.Context, sess *rxSession, st *rxFileState, err error) error {
 	if !errors.Is(err, ErrChecksum) {
+		if (ctx.Err() != nil || errors.Is(err, ErrTimeout)) && !isRemoteStopErr(err) {
+			sess.sendCancelOnce()
+		}
 		return err
 	}
-	return rx.retryZRPos(ctx, stream, w, st, err)
+	return rx.retryZRPos(ctx, sess, st, err)
 }
 
-func (rx *Receiver) retryZRPos(ctx context.Context, stream *wireStream, w io.Writer, st *rxFileState, cause error) error {
+func (rx *Receiver) retryZRPos(ctx context.Context, sess *rxSession, st *rxFileState, cause error) error {
 	st.retries++
 	st.recovering = true
 	if st.retries > rx.opts.MaxRetries {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return cause
 	}
-	return sendZRPosChecked(ctx, stream, w, st.offset)
+	return sendZRPosChecked(ctx, sess, st.offset)
 }
 
 func (rx *Receiver) dispatchFileHeader(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	sess *rxSession,
 	st *rxFileState,
 	hdr Header,
 ) (FileResult, bool, error) {
 	switch hdr.Type {
 	case ZDATA:
-		return FileResult{}, false, rx.handleZDataHeader(ctx, stream, w, st, hdr)
+		return FileResult{}, false, rx.handleZDataHeader(ctx, sess, st, hdr)
 	case ZEOF:
-		return rx.handleZEOFHeader(ctx, stream, w, st, hdr)
+		return rx.handleZEOFHeader(ctx, sess, st, hdr)
 	case ZFILE, ZNAK:
 		cause := fmt.Errorf("%w: unexpected %s retries exceeded during data", ErrProtocol, hdr.Type)
-		return FileResult{}, false, rx.retryZRPos(ctx, stream, w, st, cause)
+		return FileResult{}, false, rx.retryZRPos(ctx, sess, st, cause)
 	case ZABORT, ZCAN, ZFERR:
 		return FileResult{}, false, ErrAborted
 	default:
 		st.retries++
 		if st.retries > rx.opts.MaxRetries {
-			_ = SendCancel(w)
+			sess.sendCancelOnce()
 			return FileResult{}, false, fmt.Errorf("%w: unexpected frame %s during file transfer", ErrProtocol, hdr.Type)
 		}
 		return FileResult{}, false, nil
 	}
 }
 
-func (rx *Receiver) handleZDataHeader(ctx context.Context, stream *wireStream, w io.Writer, st *rxFileState, hdr Header) error {
+func (rx *Receiver) handleZDataHeader(ctx context.Context, sess *rxSession, st *rxFileState, hdr Header) error {
 	if st.offset > math.MaxUint32 || int64(hdr.Position()) != st.offset {
 		cause := fmt.Errorf("%w: ZDATA offset mismatch (got %d, want %d)", ErrProtocol, hdr.Position(), st.offset)
-		return rx.retryZRPos(ctx, stream, w, st, cause)
+		return rx.retryZRPos(ctx, sess, st, cause)
 	}
 	prevOffset := st.offset
-	needReposition, err := rx.readZDataSubpackets(ctx, stream, w, st, hdr.Encoding == ZBIN32)
+	needReposition, err := rx.readZDataSubpackets(ctx, sess, st, hdr.Encoding == ZBIN32)
 	if err != nil {
 		return err
 	}
@@ -584,15 +660,14 @@ func (rx *Receiver) handleZDataHeader(ctx context.Context, stream *wireStream, w
 	}
 	if needReposition {
 		cause := fmt.Errorf("%w: exceeded max subpacket recovery retries (%d)", ErrChecksum, rx.opts.MaxRetries)
-		return rx.retryZRPos(ctx, stream, w, st, cause)
+		return rx.retryZRPos(ctx, sess, st, cause)
 	}
 	return nil
 }
 
 func (rx *Receiver) handleZEOFHeader(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	sess *rxSession,
 	st *rxFileState,
 	hdr Header,
 ) (FileResult, bool, error) {
@@ -606,69 +681,70 @@ func (rx *Receiver) handleZEOFHeader(
 		}, true, nil
 	}
 	if errors.Is(eofErr, ErrResumeOffsetOverflow) {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return FileResult{}, false, eofErr
 	}
-	return FileResult{}, false, rx.retryZRPos(ctx, stream, w, st, eofErr)
+	return FileResult{}, false, rx.retryZRPos(ctx, sess, st, eofErr)
 }
 
 func (rx *Receiver) readZDataSubpackets(
 	ctx context.Context,
-	stream *wireStream,
-	w io.Writer,
+	sess *rxSession,
 	st *rxFileState,
 	useCRC32 bool,
 ) (bool, error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = SendCancel(w)
+			sess.sendCancelOnce()
 			return false, err
 		}
-		data, frameEnd, err := stream.readSubpacket(ctx, useCRC32, rx.opts.MaxSubpacketSize, rx.opts.IdleTimeout)
+		data, frameEnd, err := sess.stream.readSubpacket(ctx, useCRC32, rx.opts.MaxSubpacketSize, rx.opts.IdleTimeout)
 		if err != nil {
-			return handleSubpacketReadErr(w, err)
+			return handleSubpacketReadErr(sess, err)
 		}
-		if err := rx.writeSubpacketData(w, st, data); err != nil {
+		if err := rx.writeSubpacketData(sess, st, data); err != nil {
 			return false, err
 		}
-		cont, err := handleSubpacketFrameEnd(ctx, stream, frameEnd, st.offset)
+		cont, err := handleSubpacketFrameEnd(ctx, sess.stream, frameEnd, st.offset)
 		if err != nil || !cont {
 			return false, err
 		}
 	}
 }
 
-func handleSubpacketReadErr(w io.Writer, err error) (bool, error) {
+func handleSubpacketReadErr(sess *rxSession, err error) (bool, error) {
 	if errors.Is(err, ErrAborted) {
 		return false, ErrAborted
 	}
 	if errors.Is(err, ErrChecksum) || errors.Is(err, ErrProtocol) {
 		return true, nil
 	}
-	_ = SendCancel(w)
+	if !isRemoteStopErr(err) {
+		sess.sendCancelOnce()
+	}
 	return false, err
 }
 
-func (rx *Receiver) writeSubpacketData(w io.Writer, st *rxFileState, data []byte) error {
+func (rx *Receiver) writeSubpacketData(sess *rxSession, st *rxFileState, data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
 	if int64(len(data)) > math.MaxInt64-st.offset {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return fmt.Errorf("%w: file offset int64 overflow", ErrLimitExceeded)
 	}
 	nextOffset := st.offset + int64(len(data))
 	if rx.opts.MaxFileSize > 0 && uint64(nextOffset) > rx.opts.MaxFileSize {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return fmt.Errorf("%w: received bytes %d exceed max %d", ErrLimitExceeded, nextOffset, rx.opts.MaxFileSize)
 	}
 	n, wErr := st.sink.WriteAt(data, st.offset)
 	if wErr != nil {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return wErr
 	}
 	if n != len(data) {
-		_ = SendCancel(w)
+		sess.sendCancelOnce()
 		return io.ErrShortWrite
 	}
 	st.offset = nextOffset

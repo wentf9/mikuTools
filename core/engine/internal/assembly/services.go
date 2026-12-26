@@ -101,12 +101,36 @@ func AssembleServices(in ServicesWireInput) (AssembledServices, error) {
 	}
 	bridge.inv.Store(out.Inventory)
 	out.MCPInventory = out.Inventory.ForMCPSandbox()
+	zCfg := in.Storage.ZModem.OrElse(domzmodem.DefaultConfig())
+	if out.ZModem, err = uczmodem.NewService(uczmodem.ServiceConfig{
+		Gate:                  in.Gate,
+		Pool:                  in.Pool,
+		Clock:                 in.Runtime.Clock,
+		Entropy:               in.Runtime.Entropy,
+		Env:                   in.Runtime.Env,
+		ScopedFS:              in.Runtime.ScopedFS,
+		OperatorReadFS:        in.Runtime.OperatorReadFS,
+		Terminal:              in.Runtime.Terminal,
+		Interaction:           in.Runtime.Interaction,
+		FilePicker:            in.Runtime.FilePicker,
+		Escalator:             in.Ports.Escalator,
+		Vault:                 in.Vault.Vault,
+		ShellProbe:            in.Ports.ShellProbe,
+		MuxSocket:             in.Ports.MuxSocket,
+		DiagnosticSink:        in.Runtime.DiagnosticSink,
+		VerifiedPrivilegeHook: in.VerifiedPrivilegeHook,
+		SystemBus:             in.Bus,
+		DefaultConfig:         zCfg,
+	}); err != nil {
+		return AssembledServices{}, engineutil.WrapInitErr("zmodem service", err)
+	}
 	sCfg := ucsess.ServiceConfig{
 		Gate: in.Gate, Pool: in.Pool, Clock: in.Runtime.Clock, DefaultExecution: in.Storage.DefaultExecution,
 		Env: in.Runtime.Env, Process: in.Runtime.Process, Terminal: in.Runtime.Terminal, Escalator: in.Ports.Escalator, Vault: in.Vault.Vault,
 		Interaction: in.Runtime.Interaction, ShellProbe: in.Ports.ShellProbe, Forwarder: in.Ports.Forwarder,
 		TUNDevice: in.Network.TUNDevice, MuxSocket: in.Ports.MuxSocket, DiagnosticSink: in.Runtime.DiagnosticSink,
 		VerifiedPrivilegeHook: in.VerifiedPrivilegeHook,
+		ZModemFactory:         out.ZModem,
 		DisallowForwardAgent:  in.DisallowForwardAgent,
 		DisallowForwardX11:    in.DisallowForwardX11,
 	}
@@ -129,6 +153,7 @@ func AssembleServices(in ServicesWireInput) (AssembledServices, error) {
 	mcpSessCfg.Interaction = nil
 	mcpSessCfg.Process = nil
 	mcpSessCfg.VerifiedPrivilegeHook = nil
+	mcpSessCfg.ZModemFactory = nil
 	if in.Ports.MCPForwarder != nil {
 		mcpSessCfg.Forwarder = in.Ports.MCPForwarder
 	}
@@ -177,29 +202,5 @@ func assembleTransferAutoObs(in ServicesWireInput, out *AssembledServices) (err 
 		Gate: in.Gate, Pool: in.Pool, Clock: in.Runtime.Clock, Entropy: in.Runtime.Entropy, Env: in.Runtime.Env,
 		ScopedFS: in.Runtime.ScopedFS, Forwarder: in.Ports.Forwarder, ShellProbe: in.Ports.ShellProbe, SystemBus: in.Bus,
 	})
-	if err != nil {
-		return engineutil.WrapInitErr("observability service", err)
-	}
-	zCfg := in.Storage.ZModem.OrElse(domzmodem.DefaultConfig())
-	out.ZModem, err = uczmodem.NewService(uczmodem.ServiceConfig{
-		Gate:                  in.Gate,
-		Pool:                  in.Pool,
-		Clock:                 in.Runtime.Clock,
-		Entropy:               in.Runtime.Entropy,
-		Env:                   in.Runtime.Env,
-		ScopedFS:              in.Runtime.ScopedFS,
-		OperatorReadFS:        in.Runtime.OperatorReadFS,
-		Terminal:              in.Runtime.Terminal,
-		Interaction:           in.Runtime.Interaction,
-		FilePicker:            in.Runtime.FilePicker,
-		Escalator:             in.Ports.Escalator,
-		Vault:                 in.Vault.Vault,
-		ShellProbe:            in.Ports.ShellProbe,
-		MuxSocket:             in.Ports.MuxSocket,
-		DiagnosticSink:        in.Runtime.DiagnosticSink,
-		VerifiedPrivilegeHook: in.VerifiedPrivilegeHook,
-		SystemBus:             in.Bus,
-		DefaultConfig:         zCfg,
-	})
-	return engineutil.WrapInitErr("zmodem service", err)
+	return engineutil.WrapInitErr("observability service", err)
 }

@@ -1,6 +1,7 @@
 package zproto
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -126,6 +127,16 @@ func (s *wireStream) unreadByte(b byte) {
 		s.rbuf[0] = b
 		s.rEnd++
 	}
+}
+
+func (s *wireStream) takeUnconsumed() []byte {
+	if s.rPos >= s.rEnd {
+		return nil
+	}
+	out := bytes.Clone(s.rbuf[s.rPos:s.rEnd])
+	s.rPos = 0
+	s.rEnd = 0
+	return out
 }
 
 func (s *wireStream) readByteDeadline(ctx context.Context, hasDeadline bool, deadline time.Time) (byte, error) {
@@ -617,4 +628,13 @@ func (f *FrameStream) ReadSubpacket(ctx context.Context, useCRC32 bool, maxBytes
 // WriteSubpacket encodes and writes a single ZDLE subpacket with trailing CRC.
 func (f *FrameStream) WriteSubpacket(ctx context.Context, data []byte, frameEnd byte, useCRC32 bool) error {
 	return f.ws.writeSubpacket(ctx, data, frameEnd, useCRC32)
+}
+
+// Unconsumed drains and returns any buffered unread bytes remaining in the
+// FrameStream so callers can hand them back to a persistent stream reader.
+func (f *FrameStream) Unconsumed() []byte {
+	if f == nil || f.ws == nil {
+		return nil
+	}
+	return f.ws.takeUnconsumed()
 }

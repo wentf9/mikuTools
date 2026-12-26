@@ -161,13 +161,14 @@ func (s *Service) prepareSessionTransport(
 
 func (s *Service) runSessionOnMuxConn(
 	ctx context.Context,
+	auditCtx context.Context,
 	muxConn ports.TransportConn,
 	spec sessionRunSpec,
 	targetHop plan.HopSpec,
 	hostLabel string,
 	forwardAgent algebraic.Option[inventory.AgentSpec],
 	forwardX11 algebraic.Option[ports.X11ForwardSpec],
-	authBinding security.OperationBinding,
+	baseline gate.AuthorizedBaseline,
 	emitter *sessplan.OperationEmitter,
 	onConnected func() error,
 ) (execution.ExecutionOutcome, error) {
@@ -182,9 +183,9 @@ func (s *Service) runSessionOnMuxConn(
 	if prov, ok := muxConn.(ports.ActiveChannelSnapshotProvider); ok {
 		channels = prov
 	}
-	out, err := s.runSessionWithOpener(ctx, muxConn, muxConn, channels, spec, targetHop, hostLabel, forwardAgent, forwardX11, authBinding, emitter, onConnected)
+	out, err := s.runSessionWithOpener(ctx, auditCtx, muxConn, muxConn, channels, spec, targetHop, hostLabel, forwardAgent, forwardX11, baseline, emitter, onConnected)
 	if spec.spillPlan.Enabled && spec.spillResult != nil {
-		*spec.spillResult = sesspriv.PerformPostExecRemoteSpill(ctx, muxConn, authBinding, s.enforceStrictPaths(), spec.spillPlan, spec.spillCap)
+		*spec.spillResult = sesspriv.PerformPostExecRemoteSpill(ctx, muxConn, baseline.Binding(), s.enforceStrictPaths(), spec.spillPlan, spec.spillCap)
 	}
 	return out, err
 }

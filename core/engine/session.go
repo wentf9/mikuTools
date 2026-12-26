@@ -62,7 +62,8 @@ func buildSessionPrivilegeExecRequest(resolved ResolvedTarget, ttyMode ucsess.Re
 		NodeID: resolved.NodeID(), Term: req.Term, PasswordRef: passRef, PromptMode: req.PromptMode,
 		Paths: req.Paths, RecursivePaths: req.RecursivePaths, Stdin: req.Stdin, Stdout: req.Stdout, Stderr: req.Stderr,
 		RequestTTY: ttyMode, EscapeChar: escChar, EscapeHelpText: escHelp,
-		Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
+		ZModemOverride: req.ZModemOverride,
+		Risk:           req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 	}
 }
 

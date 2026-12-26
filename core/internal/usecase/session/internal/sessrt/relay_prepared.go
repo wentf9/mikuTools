@@ -13,6 +13,7 @@ import (
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessplan"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -30,6 +31,9 @@ func RelayPreparedStream(
 		return false, domi18n.EF(sessplan.ErrPortUnavailable, domi18n.KeyCommonMissingDep, domi18n.Str("component", "TerminalPort"))
 	}
 	var escapedDisconnect atomic.Bool
+	if cfg.ZModem != nil && cfg.ZModem.IsValid() {
+		return relayPreparedStreamWithZModem(ctx, channels, stream, termPort, cfg, &escapedDisconnect)
+	}
 	relayErr := termPort.WithRawTerminal(ctx, func(term ports.TerminalHandle) error {
 		syncPreparedInitialSize(ctx, stream, term, cfg.WantPTY)
 		if cfg.OnStarted != nil {
@@ -38,6 +42,52 @@ func RelayPreparedStream(
 			}
 		}
 		return relayPreparedWithRawTerm(ctx, channels, stream, termPort, term, cfg, &escapedDisconnect)
+	})
+	if escapedDisconnect.Load() || errors.Is(relayErr, sessplan.ErrEscapeDisconnected) {
+		return true, nil
+	}
+	return false, relayErr
+}
+
+func relayPreparedStreamWithZModem(
+	ctx context.Context,
+	channels ports.ActiveChannelSnapshotProvider,
+	stream ports.PrivilegedStreamHandle,
+	termPort ports.TerminalPort,
+	cfg RawSessionConfig,
+	escapedDisconnect *atomic.Bool,
+) (bool, error) {
+	onResize := buildPreparedResizeCallback(stream, cfg.WantPTY)
+	relayErr := cfg.ZModem.RunSession(ctx, uczmodem.InlineTransport{
+		TermPort: termPort,
+		OnResize: onResize,
+		Abort: func() {
+			_ = stream.Signal(context.WithoutCancel(ctx), "HUP")
+			_ = sessplan.CloseClosers(stream.Stdin())
+		},
+		StartSession: func(rawCtx context.Context, term ports.TerminalHandle) (io.WriteCloser, io.Reader, io.Reader, error) {
+			syncPreparedInitialSize(rawCtx, stream, term, cfg.WantPTY)
+			if cfg.OnStarted != nil {
+				if oErr := cfg.OnStarted(); oErr != nil {
+					return nil, nil, nil, oErr
+				}
+			}
+			return stream.Stdin(), stream.Stdout(), stream.Stderr(), nil
+		},
+		RelayNormal: func(phaseCtx context.Context, term ports.TerminalHandle, rawRemoteIn io.WriteCloser, normalOut io.Reader, isHandover func() bool, onAbort func()) error {
+			return relayNormalPhaseThroughTerminal(phaseCtx, channels, termPort, term, rawRemoteIn, normalOut, onResize, cfg, escapedDisconnect, isHandover, onAbort)
+		},
+		EmitStdout: func(c context.Context, p []byte) {
+			if cfg.Emitter != nil {
+				cfg.Emitter.EmitOutputChunk(c, events.OutputStreamStdout, p)
+			}
+		},
+		StderrDst: cfg.StderrDst,
+		EmitStderr: func(c context.Context, p []byte) {
+			if cfg.Emitter != nil {
+				cfg.Emitter.EmitOutputChunk(c, events.OutputStreamStderr, p)
+			}
+		},
 	})
 	if escapedDisconnect.Load() || errors.Is(relayErr, sessplan.ErrEscapeDisconnected) {
 		return true, nil

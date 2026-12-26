@@ -134,7 +134,8 @@ func (s *Service) runPrivilegedExplicitCommand(ctx context.Context, req Explicit
 		PasswordRef: req.PasswordRef, PromptMode: req.PromptMode, ExtraEnv: spec.extraEnv,
 		ForwardAgent: faRes.AgentSpec, ForwardX11: fx11Res.Spec, OnStarted: spec.onStarted, Stdin: spec.stdin, Stdout: req.Stdout,
 		Stderr: req.Stderr, RequestTTY: spec.requestTTY, EscapeChar: spec.escapeChar, EscapeHelpText: spec.escapeHelpText,
-		Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
+		ZModemOverride: req.ZModemOverride,
+		Risk:           req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 	}
 	if !postLC.active {
 		return s.ExecPrivileged(ctx, privReq)
@@ -225,6 +226,7 @@ func (s *Service) prepareExplicitSSHSession(ctx context.Context, req ExplicitSSH
 		promptMode:                  req.PromptMode,
 		privilegeTimeout:            req.PrivilegeTimeout,
 		nodeExecution:               req.NodeExecution,
+		zmodemOverride:              req.ZModemOverride,
 		risk:                        req.Risk, approver: req.Approver, operationStream: req.OperationStream,
 	}, nil
 }

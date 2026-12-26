@@ -12,7 +12,9 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/plan"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/events"
+	"github.com/wentf9/xops-cli/core/internal/gate"
 	"github.com/wentf9/xops-cli/core/internal/pool"
 	"github.com/wentf9/xops-cli/core/internal/usecase/internal/cmdbind"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessplan"
@@ -51,6 +53,7 @@ type sessionRunSpec struct {
 	promptMode                  ports.PrivilegePromptMode
 	privilegeTimeout            algebraic.Option[algebraic.Duration]
 	nodeExecution               algebraic.Option[execution.LaunchProfile]
+	zmodemOverride              algebraic.Option[domzmodem.SessionOverride]
 	spillPlan                   sesspriv.ResolvedSpillPlan
 	spillCap                    *sesspriv.SpillCaptureBuffer
 	spillResult                 *RemoteSpillResult
@@ -85,14 +88,15 @@ func (s *Service) executeSession(ctx context.Context, spec sessionRunSpec) (exec
 	if err != nil {
 		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_binding", err), err
 	}
-	out, entered, gateErr := runAuthorized[security.CapExecute](ctx, s, spec.plan.PlanDigest(), nodeID, spec.action, gateReq, spec.operationStream, true,
-		func(authCtx context.Context, binding security.OperationBinding, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
+	out, entered, gateErr := runAuthorizedWithBaseline[security.CapExecute](ctx, s, spec.plan.PlanDigest(), nodeID, spec.action, gateReq, spec.operationStream, true,
+		func(authCtx context.Context, baseline gate.AuthorizedBaseline, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
 			runCtx, cancel := sessplan.ApplyOptionalTimeout(authCtx, timeoutOpt)
 			defer cancel()
+			auditCtx := context.WithoutCancel(authCtx)
 			if postLC.active {
-				return s.runLeasedSessionWithPostAuthLocalCommand(runCtx, spec, targetHop, nodeID, faRes.AgentSpec, fx11Res.Spec, binding, emitter, postLC)
+				return s.runLeasedSessionWithPostAuthLocalCommand(runCtx, auditCtx, spec, targetHop, nodeID, faRes.AgentSpec, fx11Res.Spec, baseline, emitter, postLC)
 			}
-			return s.runLeasedSession(runCtx, spec, targetHop, nodeID, faRes.AgentSpec, fx11Res.Spec, binding, emitter, nil)
+			return s.runLeasedSession(runCtx, auditCtx, spec, targetHop, nodeID, faRes.AgentSpec, fx11Res.Spec, baseline, emitter, nil)
 		})
 	if !entered {
 		return sessplan.NotStartedOutcome(execution.StartPhaseAuthorize, "authorization_failed", gateErr), gateErr
@@ -139,12 +143,13 @@ func (s *Service) resolveSessionForwardX11(ctx context.Context, spec sessionRunS
 
 func (s *Service) runLeasedSession(
 	ctx context.Context,
+	auditCtx context.Context,
 	spec sessionRunSpec,
 	targetHop plan.HopSpec,
 	hostLabel string,
 	forwardAgent algebraic.Option[inventory.AgentSpec],
 	forwardX11 algebraic.Option[ports.X11ForwardSpec],
-	authBinding security.OperationBinding,
+	baseline gate.AuthorizedBaseline,
 	emitter *sessplan.OperationEmitter,
 	onConnected func() error,
 ) (execution.ExecutionOutcome, error) {
@@ -153,16 +158,16 @@ func (s *Service) runLeasedSession(
 		return sessplan.NotStartedOutcome(execution.StartPhaseDial, "mux_dial_failed", prepErr), prepErr
 	}
 	if muxConn != nil {
-		return s.runSessionOnMuxConn(ctx, muxConn, spec, targetHop, hostLabel, forwardAgent, forwardX11, authBinding, emitter, onConnected)
+		return s.runSessionOnMuxConn(ctx, auditCtx, muxConn, spec, targetHop, hostLabel, forwardAgent, forwardX11, baseline, emitter, onConnected)
 	}
 	var outcome execution.ExecutionOutcome
 	var enteredLease bool
 	leaseErr := s.cfg.Pool.WithLease(ctx, leasePlan, func(leaseCtx context.Context, lease *pool.Lease) error {
 		enteredLease = true
 		var err error
-		outcome, err = s.runSessionWithOpener(leaseCtx, lease, lease, lease, spec, targetHop, hostLabel, forwardAgent, forwardX11, authBinding, emitter, onConnected)
+		outcome, err = s.runSessionWithOpener(leaseCtx, auditCtx, lease, lease, lease, spec, targetHop, hostLabel, forwardAgent, forwardX11, baseline, emitter, onConnected)
 		if spec.spillPlan.Enabled && spec.spillResult != nil {
-			*spec.spillResult = sesspriv.PerformPostExecRemoteSpill(leaseCtx, lease, authBinding, s.enforceStrictPaths(), spec.spillPlan, spec.spillCap)
+			*spec.spillResult = sesspriv.PerformPostExecRemoteSpill(leaseCtx, lease, baseline.Binding(), s.enforceStrictPaths(), spec.spillPlan, spec.spillCap)
 		}
 		return err
 	})
@@ -174,6 +179,7 @@ func (s *Service) runLeasedSession(
 
 func (s *Service) runSessionWithOpener(
 	ctx context.Context,
+	auditCtx context.Context,
 	//xops:borrowed
 	opener ports.SessionOpener,
 	//xops:borrowed
@@ -184,7 +190,7 @@ func (s *Service) runSessionWithOpener(
 	hostLabel string,
 	forwardAgent algebraic.Option[inventory.AgentSpec],
 	forwardX11 algebraic.Option[ports.X11ForwardSpec],
-	authBinding security.OperationBinding,
+	baseline gate.AuthorizedBaseline,
 	emitter *sessplan.OperationEmitter,
 	onConnected func() error,
 ) (execution.ExecutionOutcome, error) {
@@ -195,7 +201,7 @@ func (s *Service) runSessionWithOpener(
 	}
 	var boundCmd algebraic.Option[execution.CommandPlan]
 	if tgt, hasCmd := spec.command.Get(); hasCmd {
-		if err := sesspriv.VerifyWorkDirInLease(ctx, rfsOpener, authBinding, s.enforceStrictPaths(), tgt.WorkDir()); err != nil {
+		if err := sesspriv.VerifyWorkDirInLease(ctx, rfsOpener, baseline.Binding(), s.enforceStrictPaths(), tgt.WorkDir()); err != nil {
 			return sessplan.NotStartedOutcome(execution.StartPhaseAuthorize, "workdir_scope_escalated", err), err
 		}
 		cmd, bErr := sessplan.MaterializeSessionCommand(ctx, s.cfg.ShellProbe, opener, tgt)
@@ -219,11 +225,20 @@ func (s *Service) runSessionWithOpener(
 	decision := sessplan.ResolveTTYDecision(spec.requestTTY, isShell, cmdPTY, localInteractive)
 	escSpec := spec.escapeChar.OrElse(option.DefaultEscapeCharSpec())
 	if decision.UseRawTerminal {
-		return sessrt.RunRawTerminalSession(ctx, channels, sess, s.cfg.Terminal, starter, sessrt.RawSessionConfig{
+		rawCfg := sessrt.RawSessionConfig{
 			TermName: termName, SendEnv: sendEnv, StderrDst: spec.stderr, Emitter: emitter, WantPTY: decision.RequestPTY,
 			ForwardAgent: forwardAgent, ForwardX11: forwardX11, EscapeChar: escSpec, EscapeHelpText: spec.escapeHelpText, HostLabel: hostLabel,
-			OnStarted: spec.onStarted,
-		})
+			OnStarted: spec.onStarted, DiagnosticSink: s.cfg.DiagnosticSink,
+		}
+		if decision.RequestPTY {
+			zm, zmExplicit, zErr := s.resolveInlineZModem(auditCtx, spec, hostLabel, baseline)
+			if zErr != nil {
+				return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_zmodem_config", zErr), zErr
+			}
+			rawCfg.ZModem = zm
+			rawCfg.ZModemExplicitEnabled = zmExplicit
+		}
+		return sessrt.RunRawTerminalSession(ctx, channels, sess, s.cfg.Terminal, starter, rawCfg)
 	}
 	return s.runStreamSessionWithCancelableStdin(ctx, sess, starter, termName, sendEnv, forwardAgent, forwardX11, spec, emitter, decision.RequestPTY)
 }

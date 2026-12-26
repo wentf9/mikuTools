@@ -198,7 +198,8 @@ func (f *SessionFacade) RunExplicitSSHSession(ctx context.Context, req ExplicitS
 		OnStarted:                   req.OnStarted,
 		PrivilegePolicy:             effPrivPol, PrivilegeTargetUser: req.PrivilegeTargetUser,
 		PasswordRef: passRef, PromptMode: req.PromptMode, PrivilegeTimeout: req.PrivilegeTimeout,
-		Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
+		ZModemOverride: req.ZModemOverride,
+		Risk:           req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 	}))
 }
 
@@ -239,7 +240,8 @@ func (f *SessionFacade) InteractiveSSH(ctx context.Context, req InteractiveSSHRe
 		ForwardX11: fx11Opt, ForwardX11Trusted: fx11TrOpt, ForwardX11Timeout: fx11ToOpt, XAuthLocation: xauthOpt, ExplicitForwardX11: req.ExplicitForwardX11,
 		PrivilegePolicy: effPrivPol, PrivilegeTargetUser: req.PrivilegeTargetUser,
 		PasswordRef: passRef, PromptMode: req.PromptMode, PrivilegeTimeout: req.PrivilegeTimeout,
-		Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
+		ZModemOverride: req.ZModemOverride,
+		Risk:           req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 	}))
 }
 

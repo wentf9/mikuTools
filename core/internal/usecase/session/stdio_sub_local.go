@@ -228,12 +228,13 @@ func (s *Service) preparePostAuthLocalCommand(ctx context.Context, spec sessionR
 
 func (s *Service) runLeasedSessionWithPostAuthLocalCommand(
 	ctx context.Context,
+	auditCtx context.Context,
 	spec sessionRunSpec,
 	targetHop plan.HopSpec,
 	nodeID string,
 	forwardAgent algebraic.Option[inventory.AgentSpec],
 	forwardX11 algebraic.Option[ports.X11ForwardSpec],
-	authBinding security.OperationBinding,
+	baseline gate.AuthorizedBaseline,
 	emitter *sessplan.OperationEmitter,
 	lc postAuthLocalCmd,
 ) (execution.ExecutionOutcome, error) {
@@ -248,7 +249,7 @@ func (s *Service) runLeasedSessionWithPostAuthLocalCommand(
 				return rErr
 			}
 			var runErr error
-			outcome, runErr = s.runLeasedSession(ctx, spec, targetHop, nodeID, forwardAgent, forwardX11, authBinding, emitter, onConnected)
+			outcome, runErr = s.runLeasedSession(ctx, auditCtx, spec, targetHop, nodeID, forwardAgent, forwardX11, baseline, emitter, onConnected)
 			return outcome, runErr
 		})
 	if !lcEntered {

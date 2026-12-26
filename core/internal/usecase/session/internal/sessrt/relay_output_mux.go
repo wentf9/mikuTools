@@ -114,6 +114,37 @@ func (m *relayOutputMux) DrainNotices() []byte {
 	}
 }
 
+// DrainAll drains pending bytes, buffered remote output, and notices in order.
+// Used during ZMODEM phase handover after term.Relay has exited so pre-trigger
+// stdout bytes queued in remoteCh are never dropped.
+func (m *relayOutputMux) DrainAll() []byte {
+	var out []byte
+	if len(m.pending) > 0 {
+		out = append(out, m.pending...)
+		m.pending = nil
+	}
+	for {
+		select {
+		case chunk, ok := <-m.remoteCh:
+			if !ok {
+				goto drainNotices
+			}
+			out = append(out, chunk...)
+		default:
+			goto drainNotices
+		}
+	}
+drainNotices:
+	for {
+		select {
+		case chunk := <-m.noticeCh:
+			out = append(out, chunk...)
+		default:
+			return out
+		}
+	}
+}
+
 func (m *relayOutputMux) readAfterStop(p []byte) (int, error) {
 	select {
 	case chunk := <-m.noticeCh:

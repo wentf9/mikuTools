@@ -39,6 +39,8 @@ type privExecCtx struct {
 	decision     sessplan.TTYDecision
 	streamPort   ports.PrivilegedStreamPort
 	emitter      *sessplan.OperationEmitter
+	baseline     gate.AuthorizedBaseline
+	auditCtx     context.Context
 	authBinding  security.OperationBinding
 	spillPlan    sesspriv.ResolvedSpillPlan
 	spillCap     *sesspriv.SpillCaptureBuffer
@@ -64,9 +66,9 @@ func (s *Service) ExecPrivileged(ctx context.Context, req PrivilegeExecRequest) 
 		}
 		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, code, err), err
 	}
-	out, entered, gateErr := runAuthorized[security.CapExecute](ctx, s, req.Plan.PlanDigest(), nodeID, "exec_privileged", gateReq, req.OperationStream, true,
-		func(authCtx context.Context, binding security.OperationBinding, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
-			return s.runAuthorizedPrivilegeWithSpill(authCtx, req, resolved, targetHop, nodeID, emitter, binding, sesspriv.ResolvedSpillPlan{}, nil, nil)
+	out, entered, gateErr := runAuthorizedWithBaseline[security.CapExecute](ctx, s, req.Plan.PlanDigest(), nodeID, "exec_privileged", gateReq, req.OperationStream, true,
+		func(authCtx context.Context, baseline gate.AuthorizedBaseline, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
+			return s.runAuthorizedPrivilegeWithSpill(authCtx, context.WithoutCancel(authCtx), req, resolved, targetHop, nodeID, emitter, baseline, sesspriv.ResolvedSpillPlan{}, nil, nil)
 		})
 	if !entered {
 		return sessplan.NotStartedOutcome(execution.StartPhaseAuthorize, "authorization_failed", gateErr), gateErr
@@ -94,9 +96,9 @@ func (s *Service) resolvePrivilegeCall(ctx context.Context, req PrivilegeExecReq
 }
 
 func (s *Service) runAuthorizedPrivilegeWithSpill(
-	ctx context.Context, req PrivilegeExecRequest, resolved sesspriv.ResolvedPrivilegePlan,
+	ctx context.Context, auditCtx context.Context, req PrivilegeExecRequest, resolved sesspriv.ResolvedPrivilegePlan,
 	targetHop plan.HopSpec, nodeID string, emitter *sessplan.OperationEmitter,
-	authBinding security.OperationBinding, spillPlan sesspriv.ResolvedSpillPlan,
+	baseline gate.AuthorizedBaseline, spillPlan sesspriv.ResolvedSpillPlan,
 	spillCap *sesspriv.SpillCaptureBuffer, spillResult *RemoteSpillResult,
 ) (execution.ExecutionOutcome, error) {
 	localInteractive := req.Stdin != nil && s.cfg.Terminal != nil && s.cfg.Terminal.IsInteractive()
@@ -105,7 +107,7 @@ func (s *Service) runAuthorizedPrivilegeWithSpill(
 	useRawStream := !spillPlan.Enabled && decision.UseRawTerminal && hasStreamPort
 	ec := &privExecCtx{
 		req: req, resolved: resolved, targetHop: targetHop, nodeID: nodeID, decision: decision,
-		streamPort: streamPort, emitter: emitter, authBinding: authBinding,
+		streamPort: streamPort, emitter: emitter, baseline: baseline, auditCtx: auditCtx, authBinding: baseline.Binding(),
 		spillPlan: spillPlan, spillCap: spillCap, spillResult: spillResult,
 	}
 	privSpec := privpass.Spec{
@@ -232,6 +234,17 @@ func (s *Service) runPrivilegedRawCommandOnOpener(
 		TermName: termName, SendEnv: sendEnv, StderrDst: ec.req.Stderr, Emitter: ec.emitter, WantPTY: ec.decision.RequestPTY,
 		ForwardAgent: ec.req.ForwardAgent, ForwardX11: ec.req.ForwardX11, EscapeChar: ec.req.EscapeChar.OrElse(option.DefaultEscapeCharSpec()),
 		EscapeHelpText: ec.req.EscapeHelpText, HostLabel: ec.nodeID, OnStarted: onStarted,
+		DiagnosticSink: s.cfg.DiagnosticSink,
+	}
+	if ec.decision.RequestPTY {
+		zm, zmExplicit, zErr := s.resolveInlineZModem(ec.auditCtx, sessionRunSpec{plan: ec.req.Plan, zmodemOverride: ec.req.ZModemOverride}, ec.nodeID, ec.baseline)
+		if zErr != nil {
+			res := rawAttemptErr(sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_zmodem_config", zErr), true, true, zErr)
+			res.ProbedMethod = probedMethod
+			return res
+		}
+		rawCfg.ZModem = zm
+		rawCfg.ZModemExplicitEnabled = zmExplicit
 	}
 	runCtx, cancel := sessplan.ApplyOptionalTimeout(ctx, sesspriv.ResolvePrivilegeTimeout(privReq))
 	defer cancel()

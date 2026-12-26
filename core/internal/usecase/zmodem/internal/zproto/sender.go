@@ -76,6 +76,7 @@ type SenderOptions struct {
 	PassiveZRInit    *Header       // If non-nil (e.g. from Detector), skip ZRQINIT and use this ZRINIT
 	SendRZPrefix     bool          // Emit "rz\r" before initial ZRQINIT in active mode (standard lsz)
 	OnProgress       func(ProgressEvent)
+	OnUnconsumed     func([]byte) // Optional callback invoked on return with unread buffered bytes
 }
 
 // Sender implements the ZMODEM file-sending protocol state machine.
@@ -127,15 +128,24 @@ func (s *Sender) Send(ctx context.Context, r io.Reader, w io.Writer, files []Sen
 
 	clk := resolveClock(s.opts.Clock)
 	stream := newWireStream(r, w, clk, s.opts.EscapeCtrlChars)
+	defer func() {
+		if s.opts.OnUnconsumed != nil {
+			if rem := stream.takeUnconsumed(); len(rem) > 0 {
+				s.opts.OnUnconsumed(rem)
+			}
+		}
+	}()
 
 	caps, err := s.handshake(ctx, stream, clk)
 	if err != nil {
+		sendCancelOnCtxErr(ctx, w, err)
 		return nil, err
 	}
 	stream.escapeCtrl = s.opts.EscapeCtrlChars || caps.escCtrl
 
 	if s.opts.EscapeCtrlChars && !caps.escCtrl {
 		if err := s.sendZSInit(ctx, stream, caps); err != nil {
+			sendCancelOnCtxErr(ctx, w, err)
 			return nil, err
 		}
 	}
@@ -148,9 +158,7 @@ func (s *Sender) Send(ctx context.Context, r io.Reader, w io.Writer, files []Sen
 		}
 		res, nextCaps, err := s.sendOneFile(ctx, stream, w, i, files, src, caps)
 		if err != nil {
-			if ctx.Err() != nil {
-				_ = SendCancel(w)
-			}
+			sendCancelOnCtxErr(ctx, w, err)
 			return results, err
 		}
 		results = append(results, res)
@@ -161,9 +169,16 @@ func (s *Sender) Send(ctx context.Context, r io.Reader, w io.Writer, files []Sen
 	}
 
 	if err := s.finishSession(ctx, stream); err != nil {
+		sendCancelOnCtxErr(ctx, w, err)
 		return results, err
 	}
 	return results, nil
+}
+
+func sendCancelOnCtxErr(ctx context.Context, w io.Writer, err error) {
+	if ctx.Err() != nil && !errors.Is(err, ErrAborted) {
+		_ = SendCancel(w)
+	}
 }
 
 func validateSendArgs(ctx context.Context, r io.Reader, w io.Writer, files []SendSource) error {

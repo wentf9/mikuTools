@@ -7,6 +7,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	"github.com/wentf9/xops-cli/core/internal/gate"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessapi"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessplan"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sesspriv"
@@ -101,9 +102,9 @@ func (s *Service) ExecPrivilegedWithSpill(ctx context.Context, req PrivilegeExec
 	reqCopy.Stdout = sesspriv.NewSpillTeeWriter(req.Stdout, capBuf)
 	reqCopy.Stderr = sesspriv.NewSpillTeeWriter(req.Stderr, capBuf)
 	var spillRes RemoteSpillResult
-	out, entered, gateErr := runAuthorized[security.CapExecute](ctx, s, req.Plan.PlanDigest(), nodeID, "exec_privileged", gateReq, req.OperationStream, true,
-		func(authCtx context.Context, binding security.OperationBinding, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
-			return s.runAuthorizedPrivilegeWithSpill(authCtx, reqCopy, resolved, targetHop, nodeID, emitter, binding, spillPlan, capBuf, &spillRes)
+	out, entered, gateErr := runAuthorizedWithBaseline[security.CapExecute](ctx, s, req.Plan.PlanDigest(), nodeID, "exec_privileged", gateReq, req.OperationStream, true,
+		func(authCtx context.Context, baseline gate.AuthorizedBaseline, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
+			return s.runAuthorizedPrivilegeWithSpill(authCtx, context.WithoutCancel(authCtx), reqCopy, resolved, targetHop, nodeID, emitter, baseline, spillPlan, capBuf, &spillRes)
 		})
 	if !entered {
 		return ExecSpillResult{Outcome: sessplan.NotStartedOutcome(execution.StartPhaseAuthorize, "authorization_failed", gateErr)}, gateErr

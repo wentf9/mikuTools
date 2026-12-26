@@ -11,6 +11,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/events"
 	ucinv "github.com/wentf9/xops-cli/core/internal/usecase/inventory"
 	"github.com/wentf9/xops-cli/core/ports"
@@ -99,6 +100,7 @@ type (
 		Term                    string
 		EscapeChar              algebraic.Option[option.EscapeCharSpec]
 		EscapeHelpText          string
+		ZModemOverride          algebraic.Option[domzmodem.SessionOverride]
 	}
 	ActivateSSHForwardsRequest struct {
 		RemoteCall
@@ -234,6 +236,7 @@ type (
 		PasswordRef                 algebraic.Option[secret.Ref]
 		PromptMode                  ports.PrivilegePromptMode
 		PrivilegeTimeout            algebraic.Option[algebraic.Duration]
+		ZModemOverride              algebraic.Option[domzmodem.SessionOverride]
 		Risk                        algebraic.Option[security.RiskLevel]
 		Approver                    ports.ApprovalPort
 		OperationStream             *events.OperationStream
@@ -271,6 +274,7 @@ type (
 		PasswordRef                 algebraic.Option[secret.Ref]
 		PromptMode                  ports.PrivilegePromptMode
 		PrivilegeTimeout            algebraic.Option[algebraic.Duration]
+		ZModemOverride              algebraic.Option[domzmodem.SessionOverride]
 		Risk                        algebraic.Option[security.RiskLevel]
 		Approver                    ports.ApprovalPort
 		OperationStream             *events.OperationStream

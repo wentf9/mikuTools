@@ -10,12 +10,14 @@ import (
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/plan"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/gate"
 	"github.com/wentf9/xops-cli/core/internal/pool"
 	"github.com/wentf9/xops-cli/core/internal/usecase/internal/cmdbind"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessapi"
 	"github.com/wentf9/xops-cli/core/internal/usecase/session/internal/sessplan"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -113,8 +115,8 @@ func (s *Service) Interactive(ctx context.Context, req InteractiveRequest) (exec
 		forwardX11Timeout: req.ForwardX11Timeout, xauthLocation: req.XAuthLocation, explicitForwardX11: req.ExplicitForwardX11,
 		privilegePolicy: req.PrivilegePolicy, privilegeTargetUser: req.PrivilegeTargetUser,
 		privilegePasswordRef: req.PasswordRef, promptMode: req.PromptMode, privilegeTimeout: req.PrivilegeTimeout,
-		nodeExecution: req.NodeExecution,
-		risk:          req.Risk, approver: req.Approver, operationStream: req.OperationStream, summary: "interactive shell",
+		nodeExecution: req.NodeExecution, zmodemOverride: req.ZModemOverride,
+		risk: req.Risk, approver: req.Approver, operationStream: req.OperationStream, summary: "interactive shell",
 	}
 	if resolved, streamPort, pErr := s.resolveInteractivePrivilege(spec); pErr != nil {
 		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_privilege_request", pErr), pErr
@@ -126,6 +128,44 @@ func (s *Service) Interactive(ctx context.Context, req InteractiveRequest) (exec
 
 func (s *Service) enforceStrictPaths() bool {
 	return s.cfg.Gate.Profile() != gate.PolicyProfileDirectOperator
+}
+
+func (s *Service) resolveInlineZModem(
+	auditCtx context.Context,
+	spec sessionRunSpec,
+	nodeID string,
+	baseline gate.AuthorizedBaseline,
+) (*uczmodem.InlineHandler, bool, error) {
+	if ov, ok := spec.zmodemOverride.Get(); ok && !ov.IsValid() {
+		return nil, false, domzmodem.ErrInvalidConfig
+	}
+	if s.cfg.ZModemFactory == nil {
+		return nil, false, nil
+	}
+	if spec.subsystem != "" {
+		return nil, false, nil
+	}
+	if (spec.policy.IsValid() && spec.policy.BatchMode()) ||
+		(spec.plan.IsValid() && spec.plan.HasBatchMode()) {
+		return nil, false, nil
+	}
+	if s.cfg.Gate.Profile() == gate.PolicyProfileStrictAgent ||
+		(baseline.IsValid() && baseline.Profile() == gate.PolicyProfileStrictAgent) {
+		return nil, false, nil
+	}
+	h, err := s.cfg.ZModemFactory.NewInlineHandler(uczmodem.InlineSessionSpec{
+		NodeID:       nodeID,
+		Baseline:     baseline,
+		AuditBaseCtx: auditCtx,
+		Override:     spec.zmodemOverride,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if h == nil || !h.IsValid() {
+		return nil, false, nil
+	}
+	return h, h.ExplicitEnabled(), nil
 }
 
 func (s *Service) validateServiceAndCtx(ctx context.Context) error {

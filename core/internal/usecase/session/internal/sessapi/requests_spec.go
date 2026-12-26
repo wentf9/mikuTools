@@ -12,9 +12,11 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/plan"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/gate"
 	"github.com/wentf9/xops-cli/core/internal/pool"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -48,6 +50,7 @@ type ServiceConfig struct {
 	MuxSocket                   ports.MuxSocketPort
 	DiagnosticSink              ports.DiagnosticSink
 	VerifiedPrivilegeHook       VerifiedPrivilegeHook
+	ZModemFactory               uczmodem.InlineHandlerFactory
 	DisallowForwardAgent        bool
 	DisallowForwardX11          bool
 	DisallowNativeMux           bool
@@ -102,6 +105,7 @@ type InteractiveRequest struct {
 	PasswordRef          algebraic.Option[secret.Ref]
 	PromptMode           ports.PrivilegePromptMode
 	PrivilegeTimeout     algebraic.Option[algebraic.Duration]
+	ZModemOverride       algebraic.Option[domzmodem.SessionOverride]
 	Risk                 algebraic.Option[security.RiskLevel]
 	Approver             ports.ApprovalPort
 	OperationStream      *events.OperationStream
@@ -133,6 +137,7 @@ type PrivilegeExecRequest struct {
 	RequestTTY            RequestTTYMode
 	EscapeChar            algebraic.Option[option.EscapeCharSpec]
 	EscapeHelpText        string
+	ZModemOverride        algebraic.Option[domzmodem.SessionOverride]
 	Risk                  algebraic.Option[security.RiskLevel]
 	Approver              ports.ApprovalPort
 	OperationStream       *events.OperationStream
@@ -239,6 +244,7 @@ type ExplicitSSHSessionRequest struct {
 	PasswordRef                 algebraic.Option[secret.Ref]
 	PromptMode                  ports.PrivilegePromptMode
 	PrivilegeTimeout            algebraic.Option[algebraic.Duration]
+	ZModemOverride              algebraic.Option[domzmodem.SessionOverride]
 	Risk                        algebraic.Option[security.RiskLevel]
 	Approver                    ports.ApprovalPort
 	OperationStream             *events.OperationStream

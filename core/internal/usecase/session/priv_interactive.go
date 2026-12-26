@@ -76,9 +76,12 @@ func (s *Service) runPrivilegedInteractiveSession(
 	if err != nil {
 		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_binding", err), err
 	}
-	out, entered, gateErr := runAuthorized[security.CapExecute](ctx, s, spec.plan.PlanDigest(), nodeID, "shell_privileged", gateReq, spec.operationStream, true,
-		func(authCtx context.Context, _ security.OperationBinding, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
-			return s.runAuthorizedPrivilegedInteractive(authCtx, spec, targetHop, nodeID, faRes.AgentSpec, fx11Res.Spec, resolved, streamPort, emitter, postLC)
+	out, entered, gateErr := runAuthorizedWithBaseline[security.CapExecute](ctx, s, spec.plan.PlanDigest(), nodeID, "shell_privileged", gateReq, spec.operationStream, true,
+		func(authCtx context.Context, baseline gate.AuthorizedBaseline, emitter *sessplan.OperationEmitter) (execution.ExecutionOutcome, error) {
+			return s.runAuthorizedPrivilegedInteractive(
+				authCtx, context.WithoutCancel(authCtx), spec, targetHop, nodeID,
+				faRes.AgentSpec, fx11Res.Spec, resolved, streamPort, baseline, emitter, postLC,
+			)
 		})
 	if !entered {
 		return sessplan.NotStartedOutcome(execution.StartPhaseAuthorize, "authorization_failed", gateErr), gateErr
@@ -98,6 +101,8 @@ type privInteractiveCtx struct {
 	forwardX11       algebraic.Option[ports.X11ForwardSpec]
 	resolved         sesspriv.ResolvedInteractivePrivilege
 	streamPort       ports.PrivilegedStreamPort
+	baseline         gate.AuthorizedBaseline
+	auditCtx         context.Context
 	emitter          *sessplan.OperationEmitter
 	onConnected      func() error
 	connectedHookRan bool
@@ -110,14 +115,14 @@ func interactiveAttemptErr(out execution.ExecutionOutcome, probed ports.Privileg
 }
 
 func (s *Service) runAuthorizedPrivilegedInteractive(
-	ctx context.Context, spec sessionRunSpec, targetHop plan.HopSpec, nodeID string,
+	ctx context.Context, auditCtx context.Context, spec sessionRunSpec, targetHop plan.HopSpec, nodeID string,
 	forwardAgent algebraic.Option[inventory.AgentSpec], forwardX11 algebraic.Option[ports.X11ForwardSpec],
 	resolved sesspriv.ResolvedInteractivePrivilege,
-	streamPort ports.PrivilegedStreamPort, emitter *sessplan.OperationEmitter, postLC postAuthLocalCmd,
+	streamPort ports.PrivilegedStreamPort, baseline gate.AuthorizedBaseline, emitter *sessplan.OperationEmitter, postLC postAuthLocalCmd,
 ) (execution.ExecutionOutcome, error) {
 	ic := &privInteractiveCtx{
 		spec: spec, targetHop: targetHop, nodeID: nodeID, forwardAgent: forwardAgent, forwardX11: forwardX11,
-		resolved: resolved, streamPort: streamPort, emitter: emitter,
+		resolved: resolved, streamPort: streamPort, baseline: baseline, auditCtx: auditCtx, emitter: emitter,
 	}
 	if !postLC.active {
 		return s.runPrivInteractiveWithPassword(ctx, ic)
@@ -231,6 +236,15 @@ func (s *Service) runPrivilegedInteractiveOnOpener(
 		TermName: termName, SendEnv: sendEnv, StderrDst: ic.spec.stderr, Emitter: ic.emitter, WantPTY: decision.RequestPTY,
 		ForwardAgent: ic.forwardAgent, ForwardX11: ic.forwardX11, EscapeChar: ic.spec.escapeChar.OrElse(option.DefaultEscapeCharSpec()),
 		EscapeHelpText: ic.spec.escapeHelpText, HostLabel: ic.nodeID, OnStarted: ic.spec.onStarted,
+		DiagnosticSink: s.cfg.DiagnosticSink,
+	}
+	if decision.UseRawTerminal && decision.RequestPTY {
+		zm, zmExplicit, zErr := s.resolveInlineZModem(ic.auditCtx, ic.spec, ic.nodeID, ic.baseline)
+		if zErr != nil {
+			return interactiveAttemptErr(sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_zmodem_config", zErr), probedMethod, zErr)
+		}
+		rawCfg.ZModem = zm
+		rawCfg.ZModemExplicitEnabled = zmExplicit
 	}
 	out, unretryable, runErr := s.runPrivilegedStreamOnOpener(
 		ctx, opener, channels, ic.streamPort, privStreamReq, passBox, in.LoginFallbackOnly,

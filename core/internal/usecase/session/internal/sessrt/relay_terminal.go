@@ -162,3 +162,119 @@ func pumpRemotePipesToRelay(
 		return copyAndAbort(errWriter, remoteErr)
 	})
 }
+
+type handoverSafeStdinWriter struct {
+	inner      *GracefulStdinWriter
+	isHandover func() bool
+}
+
+func (w *handoverSafeStdinWriter) Write(p []byte) (int, error) {
+	return w.inner.Write(p)
+}
+
+func (w *handoverSafeStdinWriter) Close() error {
+	if w.isHandover != nil && w.isHandover() {
+		return nil
+	}
+	return w.inner.Close()
+}
+
+type handoverRemoteWriter struct {
+	ctx        context.Context
+	mux        *relayOutputMux
+	isHandover func() bool
+	mu         sync.Mutex
+	overflow   []byte
+}
+
+func (w *handoverRemoteWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n, err := w.mux.WriteRemote(w.ctx, p)
+	if err != nil && w.isHandover != nil && w.isHandover() {
+		w.mu.Lock()
+		w.overflow = append(w.overflow, p...)
+		w.mu.Unlock()
+		return len(p), nil
+	}
+	return n, err
+}
+
+func (w *handoverRemoteWriter) TakeOverflow() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := w.overflow
+	w.overflow = nil
+	return out
+}
+
+func relayNormalPhaseThroughTerminal(
+	phaseCtx context.Context,
+	channels ports.ActiveChannelSnapshotProvider,
+	termPort ports.TerminalPort,
+	//xops:borrowed
+	term ports.TerminalHandle,
+	rawRemoteIn io.WriteCloser,
+	normalOut io.Reader,
+	onResize func(context.Context, ports.TerminalSize) error,
+	cfg RawSessionConfig,
+	escapedDisconnect *atomic.Bool,
+	isHandover func() bool,
+	onAbort func(),
+) error {
+	outMux := newRelayOutputMux()
+	var abortOnce sync.Once
+	abort := func() {
+		abortOnce.Do(func() {
+			outMux.Abort()
+			if onAbort != nil {
+				onAbort()
+			}
+		})
+	}
+	remoteW := &handoverRemoteWriter{
+		ctx:        phaseCtx,
+		mux:        outMux,
+		isHandover: isHandover,
+	}
+	var relayErr, pumpErr error
+	runErr := conc.RunWait(phaseCtx, func(wCtx context.Context, n *conc.Nursery) error {
+		if err := n.Go(func(context.Context) error {
+			defer outMux.CloseRemote()
+			pumpErr = CopyPipeBestEffort(remoteW, normalOut)
+			if pumpErr != nil && (isHandover == nil || !isHandover()) {
+				abort()
+			}
+			return pumpErr
+		}); err != nil {
+			abort()
+			return err
+		}
+		safeIn := &handoverSafeStdinWriter{
+			inner:      NewGracefulStdinWriter(wCtx, rawRemoteIn),
+			isHandover: isHandover,
+		}
+		relayErr = relayTerminalWithOptionalEscape(wCtx, channels, termPort, term, safeIn, outMux, onResize, cfg, escapedDisconnect, abort)
+		if (isHandover == nil || !isHandover()) && (relayErr != nil || wCtx.Err() != nil) {
+			abort()
+		}
+		return relayErr
+	})
+	if isHandover != nil && isHandover() {
+		if rem := outMux.DrainAll(); len(rem) > 0 {
+			_, _ = term.Write(rem)
+		}
+		if ov := remoteW.TakeOverflow(); len(ov) > 0 {
+			_, _ = term.Write(ov)
+		}
+		return nil
+	}
+	if rem := outMux.DrainNotices(); len(rem) > 0 {
+		_, _ = term.Write(rem)
+	}
+	if phaseCtx.Err() != nil && sessplan.IsRemotePipeClosedErr(relayErr) {
+		relayErr = phaseCtx.Err()
+	}
+	return cmp.Or(pumpErr, relayErr, runErr)
+}

@@ -1422,3 +1422,117 @@ func runPeerZFinOnly(ctx context.Context, r io.Reader, w io.Writer, zfinWire []b
 	_, err = w.Write([]byte("OO"))
 	return err
 }
+
+func TestOnUnconsumedAndWrapFileTransfer(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	c2r := newBufferedPipe()
+	r2c := newBufferedPipe()
+	defer func() { _ = c2r.Close(); _ = r2c.Close() }()
+
+	var (
+		unconsumed []byte
+		wrapCount  int
+		sinkBuf    = &memSink{}
+		tailPrompt = "\r\nuser@host:~$ "
+	)
+	err := conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
+		if gErr := n.Go(func(sCtx context.Context) error {
+			defer func() { _ = r2c.Close() }()
+			s := zproto.NewSender(zproto.SenderOptions{})
+			src := zproto.NewBytesSource(zproto.FileMeta{Name: "tail.txt", Size: 4, HasSize: true}, []byte("data"))
+			if _, sErr := s.Send(sCtx, c2r, r2c, []zproto.SendSource{src}); sErr != nil {
+				return sErr
+			}
+			_, wErr := io.WriteString(r2c, tailPrompt)
+			return wErr
+		}); gErr != nil {
+			return gErr
+		}
+		rx := zproto.NewReceiver(zproto.ReceiverOptions{
+			OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+				return zproto.FileDecision{Action: zproto.DecisionAccept, Sink: sinkBuf}, nil
+			},
+			WrapFileTransfer: func(txCtx context.Context, _ zproto.FileMeta, fn func(context.Context) error) error {
+				wrapCount++
+				return fn(txCtx)
+			},
+			OnUnconsumed: func(rem []byte) {
+				unconsumed = append(unconsumed, rem...)
+			},
+		})
+		_, rErr := rx.Receive(wCtx, r2c, c2r)
+		return rErr
+	})
+	if err != nil {
+		t.Fatalf("round-trip failed: %v", err)
+	}
+	if wrapCount != 1 {
+		t.Fatalf("expected WrapFileTransfer called once, got %d", wrapCount)
+	}
+	if string(sinkBuf.Bytes()) != "data" {
+		t.Fatalf("received data mismatch: %q", sinkBuf.Bytes())
+	}
+	rest, _ := io.ReadAll(r2c)
+	fullTail := string(unconsumed) + string(rest)
+	if fullTail != tailPrompt {
+		t.Fatalf("trailing prompt mismatch: got %q, want %q", fullTail, tailPrompt)
+	}
+}
+
+func TestReceiver_SendCancelExactOnceOnPreZRPosCancelAndTimeout(t *testing.T) {
+	t.Run("cancel_right_before_ZRPOS_write_sends_cancel_once", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		r2c := newBufferedPipe()
+		var outBuf bytes.Buffer
+		defer func() { _ = r2c.Close() }()
+
+		zfileHdr, _ := zproto.EncodeHeader(zproto.FlagHeader(zproto.ZBIN32, zproto.ZFILE, zproto.ZCBIN, 0, 0, 0), false)
+		payload, _ := zproto.EncodeZFilePayload(zproto.FileMeta{Name: "x.bin", Size: 8, HasSize: true})
+		_, _ = r2c.Write(zfileHdr)
+		fs := zproto.NewFrameStream(r2c, r2c, nil, false)
+		_ = fs.WriteSubpacket(context.Background(), payload, zproto.ZCRCW, true)
+
+		rx := zproto.NewReceiver(zproto.ReceiverOptions{
+			OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+				return zproto.FileDecision{Action: zproto.DecisionAccept, Sink: &memSink{}}, nil
+			},
+			WrapFileTransfer: func(_ context.Context, _ zproto.FileMeta, fn func(context.Context) error) error {
+				canceledCtx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return fn(canceledCtx)
+			},
+		})
+		_, err := rx.Receive(context.Background(), r2c, &outBuf)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if got := bytes.Count(outBuf.Bytes(), zproto.CancelSequence()); got != 1 {
+			t.Fatalf("expected exactly 1 CancelSequence written, got %d (raw=%x)", got, outBuf.Bytes())
+		}
+	})
+
+	t.Run("handshake_timeout_sends_cancel_once", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		r2c := newBufferedPipe()
+		var outBuf bytes.Buffer
+		defer func() { _ = r2c.Close() }()
+
+		rx := zproto.NewReceiver(zproto.ReceiverOptions{
+			HandshakeTimeout: 30 * time.Millisecond,
+			RetryInterval:    15 * time.Millisecond,
+			OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+				return zproto.FileDecision{Action: zproto.DecisionSkip}, nil
+			},
+		})
+		_, err := rx.Receive(context.Background(), r2c, &outBuf)
+		if !errors.Is(err, zproto.ErrTimeout) {
+			t.Fatalf("expected ErrTimeout, got %v", err)
+		}
+		if got := bytes.Count(outBuf.Bytes(), zproto.CancelSequence()); got != 1 {
+			t.Fatalf("expected exactly 1 CancelSequence on timeout, got %d", got)
+		}
+	})
+}

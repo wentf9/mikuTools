@@ -970,6 +970,105 @@
           ]
         }
       ]
+    },
+    {
+      "name": "ZModemRelay",
+      "spec": "ZModemRelay.tla",
+      "contract_sources": [
+        "core/internal/usecase/zmodem/internal/zrelay",
+        "core/internal/usecase/zmodem/inline_bridge.go"
+      ],
+      "assumption_sources": [
+        "core/conc/nursery.go",
+        "core/internal/usecase/zmodem/internal/zproto/detector.go",
+        "core/internal/usecase/zmodem/internal/zproto/stream.go",
+        "core/internal/usecase/zmodem/internal/zproto/sender.go",
+        "core/internal/usecase/zmodem/internal/zproto/receiver.go",
+        "core/internal/usecase/session/internal/sessrt/relay.go",
+        "core/internal/usecase/session/internal/sessrt/relay_terminal.go",
+        "core/internal/usecase/session/internal/sessrt/relay_prepared.go"
+      ],
+      "refinement_contract": {
+        "abstract_summary": "交互式 SSH 内联 ZMODEM 三阶段单所有权切换协议（NormalRelay <-> HandoverExitRaw <-> PickOrConfirm <-> ActiveTransfer <-> SessionEnd）。",
+        "protocol_seams": [
+          "Phase 1 NormalRelay 检测到 CRC-16 合法 ZRQINIT/ZRINIT 后先退出 detector 与 term.Relay 并离开 WithRawTerminal（恢复 cooked 终端）再进入 PickOrConfirm",
+          "Phase 2 PickOrConfirm 期间由有界 RemoteHeartbeatKeeper 独占 remoteReader，吸收重复 ZRINIT/ZFILE 心跳并在远端 5xCAN/EOF 时立即取消 decisionCtx",
+          "conc.RunScoped 停机等待屏障确保 RemoteHeartbeatKeeper 完全退出并回写未消费字节后再将 remoteReader 移交 zproto.Sender/Receiver",
+          "Phase 3 ActiveTransfer 重新进入 WithRawTerminal 并运行可取消 Ctrl+C 监听与原始 remoteIn 直写（绕过 EscapeFilter），完成后退出 raw 模式并支持多文件 sz 逐文件回到 cooked PickOrConfirm"
+        ],
+        "out_of_scope": [
+          "ZMODEM 线协议帧编解码、ZDLE 转义、CRC-16/32、文件名净化与 32 位续传偏移边界（由 L0 specs/lean/ZModemWire.lean 与 zproto 单元测试/模糊测试验证）",
+          "本地文件落盘原子重命名、ScopedRootFS 沙箱与 Gate WithBaselineSubAudit 审计状态机（由 GateAuditApproval.tla 与 usecase/zmodem 单元测试覆盖）",
+          "具体嗅探超时（500ms）、进度条刷新节流（100ms）与取消后噪声排空时长（由 testing/synctest 与单元测试覆盖）"
+        ]
+      },
+      "delegated_to_go": [
+        {
+          "item": "Detector 500ms 嗅探超时、进度条 100ms 节流与取消后噪声排空具体时长",
+          "owner_layer": "synctest",
+          "refs": [
+            "core/internal/usecase/zmodem/internal/zrelay/controller.go",
+            "core/internal/usecase/zmodem/internal/zrelay/zrelay_test.go"
+          ]
+        },
+        {
+          "item": "Bypass EscapeFilter（二进制载荷含 \\r~. 不断连）、DirectNativeTTY 边界、strict_agent/BatchMode/MCP 物理隔离与 Gate 子审计传播",
+          "owner_layer": "unit",
+          "refs": [
+            "core/internal/usecase/zmodem/internal/zrelay/zrelay_test.go",
+            "core/internal/usecase/session/zmodem_inline_ext_test.go",
+            "core/engine/zmodem_inline_isolation_ext_test.go"
+          ]
+        }
+      ],
+      "nominal_configs": [
+        {
+          "cfg": "ZModemRelay.cfg",
+          "budget_floors": {
+            "MaxTransfers": 2,
+            "MaxHeartbeats": 2
+          },
+          "set_size_floors": {},
+          "relations": [
+            "MaxTransfers >= 2",
+            "MaxHeartbeats >= 2"
+          ],
+          "expected_constants": {
+            "ModelSkipKeeperStop": "FALSE",
+            "ModelSkipRelayStop": "FALSE"
+          },
+          "budget_notes": "MaxTransfers=2 and MaxHeartbeats=2 cover multi-round Normal->Pick->Transfer->Normal, multi-file sz cooked re-entry, repeated remote heartbeats, and remote 5xCAN/EOF unblock."
+        }
+      ],
+      "hazard_configs": [
+        {
+          "cfg": "ZModemRelay_RemoteReadRaceHazard.cfg",
+          "expected_property": "SingleRemoteReaderOwner",
+          "property_kind": "Invariant",
+          "fault_constant": "ModelSkipKeeperStop",
+          "go_fix_refs": [
+            "core/internal/usecase/zmodem/internal/zrelay/heartbeat.go",
+            "core/internal/usecase/zmodem/internal/zrelay/phases.go",
+            "core/internal/usecase/zmodem/internal/zrelay/controller.go",
+            "core/internal/usecase/zmodem/internal/zrelay/remote_reader.go"
+          ],
+          "go_test_refs": [
+            "core/internal/usecase/zmodem/internal/zrelay/zrelay_test.go::TestZRelay_SingleRemoteReaderOwnerOnPickerHandover"
+          ]
+        },
+        {
+          "cfg": "ZModemRelay_StdinRaceHazard.cfg",
+          "expected_property": "SingleStdinOwner",
+          "property_kind": "Invariant",
+          "fault_constant": "ModelSkipRelayStop",
+          "go_fix_refs": [
+            "core/internal/usecase/zmodem/internal/zrelay/controller.go"
+          ],
+          "go_test_refs": [
+            "core/internal/usecase/zmodem/internal/zrelay/zrelay_test.go::TestZRelay_SingleStdinOwnerAcrossRawAndCookedPhases"
+          ]
+        }
+      ]
     }
   ]
 }
