@@ -21,6 +21,7 @@ import (
 	ucinv "github.com/wentf9/xops-cli/core/internal/usecase/inventory"
 	"github.com/wentf9/xops-cli/core/internal/usecase/resolver"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -285,6 +286,17 @@ func hasTransferPrivSubField(priv uctrans.PrivilegeOptions) bool {
 }
 
 func InheritTransferPrivilege(priv uctrans.PrivilegeOptions, target ucinv.ResolvedTarget) uctrans.PrivilegeOptions {
+	if priv.UseNodeDefault {
+		priv.Policy = inventory.ResolveNodeOrAutoPrivilegePolicy(priv.Policy, true, target.Privilege())
+		priv.UseNodeDefault = false
+	}
+	if priv.IsActive() {
+		priv.PasswordRef = ports.ResolveEffectivePrivilegePasswordRef(priv.PasswordRef, priv.PromptMode, target.PrivilegePasswordRef())
+	}
+	return priv
+}
+
+func InheritZModemPrivilege(priv uczmodem.PrivilegeOptions, target ucinv.ResolvedTarget) uczmodem.PrivilegeOptions {
 	if priv.UseNodeDefault {
 		priv.Policy = inventory.ResolveNodeOrAutoPrivilegePolicy(priv.Policy, true, target.Privilege())
 		priv.UseNodeDefault = false

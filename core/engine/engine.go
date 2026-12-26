@@ -22,6 +22,7 @@ import (
 	ucobs "github.com/wentf9/xops-cli/core/internal/usecase/observability"
 	ucsess "github.com/wentf9/xops-cli/core/internal/usecase/session"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -50,12 +51,14 @@ type Engine struct {
 	transfer, mcpTransfer     *uctrans.Service
 	automation, mcpAutomation *ucauto.Service
 	observability             *ucobs.Service
+	zmodem                    *uczmodem.Service
 	invFacade                 InventoryFacade
 	vaultFacade               VaultFacade
 	sessFacade                SessionFacade
 	transFacade               TransferFacade
 	autoFacade                AutomationFacade
 	obsFacade                 ObservabilityFacade
+	zmodemFacade              ZModemFacade
 	mcpServers                map[*MCPServer]struct{}
 	projections               map[*Projection]struct{}
 	sftpSessions              map[*SFTPSession]struct{}
@@ -153,6 +156,7 @@ func New(cfg Config) (eng *Engine, err error) {
 	eng.session, eng.mcpSession = svcs.Session, svcs.MCPSession
 	eng.transfer, eng.mcpTransfer = svcs.Transfer, svcs.MCPTransfer
 	eng.automation, eng.mcpAutomation, eng.observability = svcs.Automation, svcs.MCPAutomation, svcs.Observability
+	eng.zmodem = svcs.ZModem
 	eng.remember.BindRuntime(eng.bus, eng.inventory, eng.credential)
 	eng.muxActivity.Bind(eng.session)
 	eng.invFacade = InventoryFacade{e: eng}
@@ -161,6 +165,7 @@ func New(cfg Config) (eng *Engine, err error) {
 	eng.transFacade = TransferFacade{e: eng}
 	eng.autoFacade = AutomationFacade{e: eng}
 	eng.obsFacade = ObservabilityFacade{e: eng}
+	eng.zmodemFacade = ZModemFacade{e: eng}
 	return eng, nil
 }
 
@@ -187,6 +192,10 @@ type AutomationFacade struct{ e *Engine }
 //xops:opaque
 //xops:failclosed
 type ObservabilityFacade struct{ e *Engine }
+
+//xops:opaque
+//xops:failclosed
+type ZModemFacade struct{ e *Engine }
 
 func (f *InventoryFacade) engine() *Engine {
 	if f == nil {
@@ -224,6 +233,13 @@ func (f *AutomationFacade) engine() *Engine {
 }
 
 func (f *ObservabilityFacade) engine() *Engine {
+	if f == nil {
+		return nil
+	}
+	return f.e
+}
+
+func (f *ZModemFacade) engine() *Engine {
 	if f == nil {
 		return nil
 	}
@@ -270,6 +286,13 @@ func (e *Engine) Observability() *ObservabilityFacade {
 		return &ObservabilityFacade{}
 	}
 	return &e.obsFacade
+}
+
+func (e *Engine) ZModem() *ZModemFacade {
+	if e == nil || !e.initialized {
+		return &ZModemFacade{}
+	}
+	return &e.zmodemFacade
 }
 
 func (e *Engine) ReconcileCrashedAudits(ctx context.Context) (ReconcileReport, error) {

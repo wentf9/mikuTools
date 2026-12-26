@@ -12,6 +12,7 @@ import (
 	"github.com/wentf9/xops-cli/core/internal/usecase/resolver"
 	ucsess "github.com/wentf9/xops-cli/core/internal/usecase/session"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -268,6 +269,19 @@ type (
 	GUISessionStatus                    = ucobs.GUISessionStatus
 	DockerContainerSummary              = ucobs.DockerContainerSummary
 	ListDockerContainersResult          = ucobs.ListDockerContainersResult
+	ZModemLocalStdioDeps                = uczmodem.LocalStdioDeps
+	ZModemFileTransferStatus            = uczmodem.FileTransferStatus
+	ZModemFileTransferResult            = uczmodem.FileTransferResult
+	ZModemTransferSummary               = uczmodem.TransferSummary
+	ZModemOverwriteAction               = uczmodem.OverwriteAction
+	ZModemOverwritePromptFunc           = uczmodem.OverwritePromptFunc
+	ZModemConfirmAction                 = uczmodem.ConfirmAction
+	ZModemConfirmDownloadFunc           = uczmodem.ConfirmDownloadFunc
+	ZModemProgressSnapshot              = uczmodem.ProgressSnapshot
+	ZModemProgressFunc                  = uczmodem.ProgressFunc
+	ZModemPrivilegeOptions              = uczmodem.PrivilegeOptions
+	ZModemLocalRZRequest                = uczmodem.LocalRZRequest
+	ZModemLocalSZRequest                = uczmodem.LocalSZRequest
 )
 
 const (
@@ -394,4 +408,26 @@ const (
 	RememberAlways               = inventory.RememberAlways
 	SharedRefPolicyReject        = ucinv.SharedRefPolicyReject
 	SharedRefPolicyForkDedicated = ucinv.SharedRefPolicyForkDedicated
+
+	ZModemFileStatusInvalid   = uczmodem.FileStatusInvalid
+	ZModemFileStatusCompleted = uczmodem.FileStatusCompleted
+	ZModemFileStatusResumed   = uczmodem.FileStatusResumed
+	ZModemFileStatusSkipped   = uczmodem.FileStatusSkipped
+	ZModemFileStatusAborted   = uczmodem.FileStatusAborted
+	ZModemFileStatusFailed    = uczmodem.FileStatusFailed
+
+	ZModemOverwriteActionInvalid      = uczmodem.OverwriteActionInvalid
+	ZModemOverwriteActionOverwrite    = uczmodem.OverwriteActionOverwrite
+	ZModemOverwriteActionRename       = uczmodem.OverwriteActionRename
+	ZModemOverwriteActionResume       = uczmodem.OverwriteActionResume
+	ZModemOverwriteActionSkip         = uczmodem.OverwriteActionSkip
+	ZModemOverwriteActionOverwriteAll = uczmodem.OverwriteActionOverwriteAll
+	ZModemOverwriteActionSkipAll      = uczmodem.OverwriteActionSkipAll
+	ZModemOverwriteActionAbort        = uczmodem.OverwriteActionAbort
+
+	ZModemConfirmActionInvalid   = uczmodem.ConfirmActionInvalid
+	ZModemConfirmActionAccept    = uczmodem.ConfirmActionAccept
+	ZModemConfirmActionAcceptAll = uczmodem.ConfirmActionAcceptAll
+	ZModemConfirmActionSkip      = uczmodem.ConfirmActionSkip
+	ZModemConfirmActionAbort     = uczmodem.ConfirmActionAbort
 )

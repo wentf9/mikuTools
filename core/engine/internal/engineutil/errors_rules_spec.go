@@ -2,6 +2,7 @@ package engineutil
 
 import (
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/internal/gate"
 	"github.com/wentf9/xops-cli/core/internal/pool"
 	ucauto "github.com/wentf9/xops-cli/core/internal/usecase/automation"
@@ -10,6 +11,7 @@ import (
 	ucobs "github.com/wentf9/xops-cli/core/internal/usecase/observability"
 	ucsess "github.com/wentf9/xops-cli/core/internal/usecase/session"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -111,8 +113,11 @@ func engineErrorRules() []engineErrRule {
 		{src: pool.ErrPoolCapacityExceeded, pub: ErrLimitExceeded, mode: errMapRollupPreserveSource},
 		{src: pool.ErrHandleLimitExceeded, pub: ErrLimitExceeded, mode: errMapRollupPreserveSource},
 		{src: ucinv.ErrProxyJumpDepthExceeded, pub: ErrLimitExceeded, mode: errMapRollupPreserveSource},
+		{src: domzmodem.ErrLimitExceeded, pub: ErrLimitExceeded, mode: errMapRollupPreserveSource},
+		{src: domzmodem.ErrResumeOffsetOverflow, pub: ErrLimitExceeded, mode: errMapRollupPreserveSource},
 
 		{src: ports.ErrUnsupported, pub: ErrUnsupported},
+		{src: domzmodem.ErrUnsupportedDirectTTY, pub: ErrUnsupported, mode: errMapRollupPreserveSource},
 		{src: ucsess.ErrPortUnavailable, pub: ErrUnsupported},
 		{src: uctrans.ErrOperatorReadUnavailable, pub: ErrUnsupported},
 		{src: uctrans.ErrScopedFSUnavailable, pub: ErrUnsupported},
@@ -163,5 +168,8 @@ func engineErrorRules() []engineErrRule {
 		{src: ucobs.ErrInvalidRequest, pub: ErrInvalidRequest},
 		{src: ucobs.ErrInvalidGUIInput, pub: ErrInvalidRequest, mode: errMapRollupPreserveSource},
 		{src: ucobs.ErrInvalidLogTarget, pub: ErrInvalidRequest, mode: errMapRollupPreserveSource},
+		{src: uczmodem.ErrInvalidRequest, pub: ErrInvalidRequest},
+		{src: domzmodem.ErrInvalidConfig, pub: ErrInvalidConfig, mode: errMapRollupPreserveSource},
+		{src: domzmodem.ErrInvalidFilename, pub: ErrInvalidRequest, mode: errMapRollupPreserveSource},
 	}
 }

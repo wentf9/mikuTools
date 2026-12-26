@@ -10,6 +10,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	ucinv "github.com/wentf9/xops-cli/core/internal/usecase/inventory"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -74,6 +75,13 @@ func ResolveSessionPrivilegeUnlockRef(
 }
 
 func ResolveTransferPrivilegeUnlockRef(resolved ucinv.ResolvedTarget, effPriv uctrans.PrivilegeOptions) algebraic.Option[secret.Ref] {
+	if !effPriv.IsActive() {
+		return effPriv.PasswordRef
+	}
+	return ResolveActivePrivilegeUnlockRef(resolved, effPriv.Policy, ports.PrivilegeMethodInvalid, effPriv.PasswordRef, effPriv.PromptMode)
+}
+
+func ResolveZModemPrivilegeUnlockRef(resolved ucinv.ResolvedTarget, effPriv uczmodem.PrivilegeOptions) algebraic.Option[secret.Ref] {
 	if !effPriv.IsActive() {
 		return effPriv.PasswordRef
 	}

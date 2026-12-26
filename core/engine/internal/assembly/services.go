@@ -7,6 +7,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine/internal/engineutil"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/gate"
@@ -17,6 +18,7 @@ import (
 	ucobs "github.com/wentf9/xops-cli/core/internal/usecase/observability"
 	ucsess "github.com/wentf9/xops-cli/core/internal/usecase/session"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -56,6 +58,7 @@ type AssembledServices struct {
 	Automation    *ucauto.Service
 	MCPAutomation *ucauto.Service
 	Observability *ucobs.Service
+	ZModem        *uczmodem.Service
 }
 
 func AssembleServices(in ServicesWireInput) (AssembledServices, error) {
@@ -174,5 +177,29 @@ func assembleTransferAutoObs(in ServicesWireInput, out *AssembledServices) (err 
 		Gate: in.Gate, Pool: in.Pool, Clock: in.Runtime.Clock, Entropy: in.Runtime.Entropy, Env: in.Runtime.Env,
 		ScopedFS: in.Runtime.ScopedFS, Forwarder: in.Ports.Forwarder, ShellProbe: in.Ports.ShellProbe, SystemBus: in.Bus,
 	})
-	return engineutil.WrapInitErr("observability service", err)
+	if err != nil {
+		return engineutil.WrapInitErr("observability service", err)
+	}
+	zCfg := in.Storage.ZModem.OrElse(domzmodem.DefaultConfig())
+	out.ZModem, err = uczmodem.NewService(uczmodem.ServiceConfig{
+		Gate:                  in.Gate,
+		Pool:                  in.Pool,
+		Clock:                 in.Runtime.Clock,
+		Entropy:               in.Runtime.Entropy,
+		Env:                   in.Runtime.Env,
+		ScopedFS:              in.Runtime.ScopedFS,
+		OperatorReadFS:        in.Runtime.OperatorReadFS,
+		Terminal:              in.Runtime.Terminal,
+		Interaction:           in.Runtime.Interaction,
+		FilePicker:            in.Runtime.FilePicker,
+		Escalator:             in.Ports.Escalator,
+		Vault:                 in.Vault.Vault,
+		ShellProbe:            in.Ports.ShellProbe,
+		MuxSocket:             in.Ports.MuxSocket,
+		DiagnosticSink:        in.Runtime.DiagnosticSink,
+		VerifiedPrivilegeHook: in.VerifiedPrivilegeHook,
+		SystemBus:             in.Bus,
+		DefaultConfig:         zCfg,
+	})
+	return engineutil.WrapInitErr("zmodem service", err)
 }

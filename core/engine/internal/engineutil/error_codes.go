@@ -3,6 +3,7 @@ package engineutil
 import (
 	"errors"
 
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -58,6 +59,18 @@ func engineErrorCodeRules() []engineErrorCodeRule {
 		{ErrDigestMismatch, "digest_mismatch"},
 		{ErrSymlinkRejected, "symlink_rejected"},
 		{ErrCorruptData, "corrupt_data"},
+		{domzmodem.ErrDisabled, "zmodem_disabled"},
+		{domzmodem.ErrAborted, "zmodem_aborted"},
+		{domzmodem.ErrProtocol, "zmodem_protocol"},
+		{domzmodem.ErrChecksum, "zmodem_checksum"},
+		{domzmodem.ErrTimeout, "zmodem_timeout"},
+		{domzmodem.ErrRejected, "zmodem_rejected"},
+		{domzmodem.ErrNoFilesSelected, "zmodem_no_files_selected"},
+		{domzmodem.ErrUnsupportedDirectTTY, "zmodem_unsupported_direct_tty"},
+		{domzmodem.ErrResumeOffsetOverflow, "zmodem_resume_offset_overflow"},
+		{domzmodem.ErrInvalidFilename, "zmodem_invalid_filename"},
+		{domzmodem.ErrInvalidConfig, "invalid_config"},
+		{domzmodem.ErrLimitExceeded, "limit_exceeded"},
 		{ErrLimitExceeded, "limit_exceeded"},
 		{ErrUnsupported, "unsupported"},
 		{ErrEscapeDisconnected, "escape_disconnected"},

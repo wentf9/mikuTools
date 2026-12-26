@@ -9,6 +9,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine/internal/engineutil"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/gate"
@@ -44,6 +45,7 @@ type RuntimeConfig struct {
 	Terminal            ports.TerminalPort
 	Process             ports.ProcessPort
 	Interaction         ports.InteractionPort
+	FilePicker          ports.FilePickerPort
 	DiagnosticSink      ports.DiagnosticSink
 	SystemBus           *events.SystemBus
 	SystemBusBuffer     int
@@ -75,6 +77,7 @@ type StorageConfig struct {
 	AdHocRules               inventory.AdHocRuleSet
 	DefaultEnrollTTL         algebraic.Option[algebraic.Duration]
 	DefaultExecution         algebraic.Option[execution.LaunchProfile]
+	ZModem                   algebraic.Option[domzmodem.Config]
 	LegacyConfigDetectedPath string
 	RememberPrompted         inventory.RememberPromptedMode
 	OnRememberNotice         func(domi18n.Message)
@@ -141,6 +144,9 @@ func ValidateBaseConfig(cfg Config) (gate.PolicyProfileKind, gate.GuardrailPolic
 	}
 	if !cfg.Storage.RememberPrompted.IsZero() && !cfg.Storage.RememberPrompted.IsValid() {
 		return gate.PolicyProfileInvalid, zeroPol, domi18n.EF(engineutil.ErrInvalidConfig, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "RememberPrompted"))
+	}
+	if zCfg, ok := cfg.Storage.ZModem.Get(); ok && !zCfg.IsValid() {
+		return gate.PolicyProfileInvalid, zeroPol, domi18n.EF(engineutil.ErrInvalidConfig, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "ZModem"))
 	}
 	if cfg.Vault.AllowedKeyFiles.IsValid() && cfg.Runtime.ScopedFS == nil {
 		return gate.PolicyProfileInvalid, zeroPol, domi18n.EF(engineutil.ErrInvalidConfig, domi18n.KeyCommonMissingDep, domi18n.Str("component", "ScopedFS"))

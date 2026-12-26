@@ -15,12 +15,14 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/playbook"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/events"
 	ucauto "github.com/wentf9/xops-cli/core/internal/usecase/automation"
 	ucinv "github.com/wentf9/xops-cli/core/internal/usecase/inventory"
 	ucobs "github.com/wentf9/xops-cli/core/internal/usecase/observability"
 	"github.com/wentf9/xops-cli/core/internal/usecase/resolver"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -332,5 +334,34 @@ type (
 		MaxContainers  int
 		Profile        algebraic.Option[execution.LaunchProfile]
 		Timeout        algebraic.Option[algebraic.Duration]
+	}
+	ZModemSendRemoteRequest struct {
+		RemoteCall
+		Privilege       uczmodem.PrivilegeOptions
+		LocalFiles      []pathalg.LocalSourcePath
+		SymlinkPolicy   pathalg.SymlinkPolicy
+		RemoteDir       algebraic.Option[pathalg.RemotePath]
+		RemoteCmd       string
+		RemoteOverwrite bool
+		UsePTY          bool
+		Term            string
+		Config          algebraic.Option[domzmodem.Config]
+		Override        algebraic.Option[domzmodem.SessionOverride]
+		OnProgress      uczmodem.ProgressFunc
+	}
+	ZModemRecvRemoteRequest struct {
+		RemoteCall
+		Privilege       uczmodem.PrivilegeOptions
+		RemoteFiles     []pathalg.RemotePath
+		RemoteDir       algebraic.Option[pathalg.RemotePath]
+		RemoteCmd       string
+		LocalDir        algebraic.Option[pathalg.LocalDir]
+		UsePTY          bool
+		Term            string
+		Config          algebraic.Option[domzmodem.Config]
+		Override        algebraic.Option[domzmodem.SessionOverride]
+		ConfirmPrompt   uczmodem.ConfirmDownloadFunc
+		OverwritePrompt uczmodem.OverwritePromptFunc
+		OnProgress      uczmodem.ProgressFunc
 	}
 )

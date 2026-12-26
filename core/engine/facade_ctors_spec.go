@@ -15,6 +15,7 @@ import (
 	ucobs "github.com/wentf9/xops-cli/core/internal/usecase/observability"
 	"github.com/wentf9/xops-cli/core/internal/usecase/resolver"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/osfs"
 	"github.com/wentf9/xops-cli/core/ports"
 )
@@ -197,6 +198,10 @@ func ParseAssetKind(raw string) (AssetKind, error)   { return mapRes(resolver.Pa
 
 func ParseRememberPromptedMode(raw string) (RememberPromptedMode, error) {
 	return mapRes(inventory.ParseRememberPromptedMode(raw))
+}
+
+func ParseZModemFileTransferStatus(raw string) (ZModemFileTransferStatus, error) {
+	return mapRes(uczmodem.ParseFileTransferStatus(raw))
 }
 
 var (

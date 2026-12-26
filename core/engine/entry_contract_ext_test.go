@@ -19,6 +19,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/playbook"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/core/events"
 )
@@ -39,6 +40,7 @@ type entryRootEngineContract interface {
 	Transfer() *engine.TransferFacade
 	Automation() *engine.AutomationFacade
 	Observability() *engine.ObservabilityFacade
+	ZModem() *engine.ZModemFacade
 }
 
 type entryInventoryFacadeContract interface {
@@ -109,6 +111,14 @@ type entryObservabilityFacadeContract interface {
 	ListDockerContainers(context.Context, engine.ListDockerContainersRequest) (engine.ListDockerContainersResult, error)
 }
 
+type entryZModemFacadeContract interface {
+	EffectiveZModemConfig(algebraic.Option[domzmodem.SessionOverride]) (domzmodem.Config, error)
+	SendRemote(context.Context, engine.ZModemSendRemoteRequest) (engine.ZModemTransferSummary, error)
+	RecvRemote(context.Context, engine.ZModemRecvRemoteRequest) (engine.ZModemTransferSummary, error)
+	RunLocalRZ(context.Context, engine.ZModemLocalRZRequest) (engine.ZModemTransferSummary, error)
+	RunLocalSZ(context.Context, engine.ZModemLocalSZRequest) (engine.ZModemTransferSummary, error)
+}
+
 var (
 	_ entryRootEngineContract          = (*engine.Engine)(nil)
 	_ entryInventoryFacadeContract     = (*engine.InventoryFacade)(nil)
@@ -117,6 +127,7 @@ var (
 	_ entryTransferFacadeContract      = (*engine.TransferFacade)(nil)
 	_ entryAutomationFacadeContract    = (*engine.AutomationFacade)(nil)
 	_ entryObservabilityFacadeContract = (*engine.ObservabilityFacade)(nil)
+	_ entryZModemFacadeContract        = (*engine.ZModemFacade)(nil)
 	_ entrySFTPSessionContract         = (*engine.SFTPSession)(nil)
 )
 

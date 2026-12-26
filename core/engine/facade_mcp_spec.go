@@ -57,4 +57,6 @@ type (
 	GUIExecRequest                = engineutil.GUIExecRequest
 	OpenGUISessionRequest         = engineutil.OpenGUISessionRequest
 	ListDockerContainersRequest   = engineutil.ListDockerContainersRequest
+	ZModemSendRemoteRequest       = engineutil.ZModemSendRemoteRequest
+	ZModemRecvRemoteRequest       = engineutil.ZModemRecvRemoteRequest
 )

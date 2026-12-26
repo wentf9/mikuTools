@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
+	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/internal/gate"
 	"github.com/wentf9/xops-cli/core/internal/pool"
 	ucauto "github.com/wentf9/xops-cli/core/internal/usecase/automation"
@@ -21,6 +22,7 @@ import (
 	"github.com/wentf9/xops-cli/core/internal/usecase/resolver"
 	ucsess "github.com/wentf9/xops-cli/core/internal/usecase/session"
 	uctrans "github.com/wentf9/xops-cli/core/internal/usecase/transfer"
+	uczmodem "github.com/wentf9/xops-cli/core/internal/usecase/zmodem"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -38,6 +40,7 @@ func coreErrorSourcePackages() []coreSourcePkg {
 		{alias: "ucsess", relDir: filepath.Join("..", "..", "..", "internal", "usecase", "session")},
 		{alias: "uccred", relDir: filepath.Join("..", "..", "..", "internal", "usecase", "credential")},
 		{alias: "ucobs", relDir: filepath.Join("..", "..", "..", "internal", "usecase", "observability")},
+		{alias: "uczmodem", relDir: filepath.Join("..", "..", "..", "internal", "usecase", "zmodem")},
 		{alias: "gate", relDir: filepath.Join("..", "..", "..", "internal", "gate")},
 		{alias: "pool", relDir: filepath.Join("..", "..", "..", "internal", "pool")},
 		{alias: "ports", relDir: filepath.Join("..", "..", "..", "ports")},
@@ -242,6 +245,11 @@ func registerUsecaseSentinels(m map[string]error) {
 	m["ucobs.ErrProjectionClosed"] = ucobs.ErrProjectionClosed
 	m["ucobs.ErrUncertainOutcome"] = ucobs.ErrUncertainOutcome
 	m["ucobs.ErrSymlinkPolicyDenied"] = ucobs.ErrSymlinkPolicyDenied
+
+	m["uczmodem.ErrNilContext"] = uczmodem.ErrNilContext
+	m["uczmodem.ErrInvalidConfig"] = uczmodem.ErrInvalidConfig
+	m["uczmodem.ErrServiceNotInitialized"] = uczmodem.ErrServiceNotInitialized
+	m["uczmodem.ErrInvalidRequest"] = uczmodem.ErrInvalidRequest
 }
 
 func registerRuntimeAndPortSentinels(m map[string]error) {
@@ -353,6 +361,7 @@ func exemptCoreSentinels() map[string]string {
 		"ucsess.ErrNilContext":              "Engine.beginOp 入口已拦截 nil context",
 		"uccred.ErrNilContext":              "Engine.beginOp 入口已拦截 nil context",
 		"ucobs.ErrNilContext":               "Engine.beginOp 入口已拦截 nil context",
+		"uczmodem.ErrNilContext":            "Engine.beginOp 入口已拦截 nil context",
 		"gate.ErrNilContext":                "Engine.beginOp 入口已拦截 nil context",
 		"pool.ErrNilContext":                "Engine.beginOp 入口已拦截 nil context",
 		"ports.ErrNilContext":               "Engine.beginOp 入口已拦截 nil context",
@@ -372,6 +381,7 @@ func exemptCoreSentinels() map[string]string {
 		"uccred.ErrServiceNotInitialized":   "Engine.New 保证内部服务已初始化",
 		"ucobs.ErrInvalidConfig":            "Engine.New 装配期已由 WrapInitErr 包装",
 		"ucobs.ErrServiceNotInitialized":    "Engine.New 保证内部服务已初始化",
+		"uczmodem.ErrServiceNotInitialized": "Engine.New 保证内部服务已初始化",
 		"gate.ErrNilAuthorizer":             "Engine.New 保证门控授权器非空",
 		"gate.ErrNilCallback":               "作用域闭包由用例层闭合传入非空回调",
 		"gate.ErrInvalidConfig":             "Engine.New 装配期已由 WrapInitErr 包装",
@@ -543,5 +553,31 @@ func assertSingleEngineErrRule(t *testing.T, idx int, r engineErrRule) {
 	}
 	if mapped.Error() != r.pub.Error() {
 		t.Fatalf("rule[%d] errMapAliasSuppress 同义替换应折叠为 pub 文案: got=%q want=%q", idx, mapped.Error(), r.pub.Error())
+	}
+}
+
+func TestClassifyErrorCode_ZModemMappedSentinels(t *testing.T) {
+	cases := []struct {
+		src      error
+		wantCode string
+	}{
+		{domzmodem.ErrDisabled, "zmodem_disabled"},
+		{domzmodem.ErrAborted, "zmodem_aborted"},
+		{domzmodem.ErrProtocol, "zmodem_protocol"},
+		{domzmodem.ErrChecksum, "zmodem_checksum"},
+		{domzmodem.ErrTimeout, "zmodem_timeout"},
+		{domzmodem.ErrRejected, "zmodem_rejected"},
+		{domzmodem.ErrNoFilesSelected, "zmodem_no_files_selected"},
+		{domzmodem.ErrUnsupportedDirectTTY, "zmodem_unsupported_direct_tty"},
+		{domzmodem.ErrResumeOffsetOverflow, "zmodem_resume_offset_overflow"},
+		{domzmodem.ErrInvalidFilename, "zmodem_invalid_filename"},
+		{domzmodem.ErrLimitExceeded, "limit_exceeded"},
+		{domzmodem.ErrInvalidConfig, "invalid_config"},
+	}
+	for _, tc := range cases {
+		mapped := MapEngineError(tc.src)
+		if got := ClassifyErrorCode(mapped); got != tc.wantCode {
+			t.Errorf("ClassifyErrorCode(MapEngineError(%v)) = %q, want %q", tc.src, got, tc.wantCode)
+		}
 	}
 }
