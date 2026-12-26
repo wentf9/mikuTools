@@ -14,6 +14,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/wentf9/xops-cli/core/conc"
+	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/internal/gate"
@@ -406,4 +407,90 @@ func TestZRelay_UploadSubAuditRecordedOnRawTerminalRestoreError(t *testing.T) {
 			t.Fatalf("expected critical gate.ErrGateHalted to take precedence over restore error, got %v", runErr)
 		}
 	})
+}
+
+func TestZRelay_PendingStderrFlushedOnMidPickRemoteEOF(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	c2rR, c2rW := newTestBufferedPipe()
+	r2cR, r2cW := newTestBufferedPipe()
+	errR, errW := newTestBufferedPipe()
+	defer func() {
+		_ = c2rR.Close()
+		_ = c2rW.Close()
+		_ = r2cR.Close()
+		_ = r2cW.Close()
+		_ = errR.Close()
+		_ = errW.Close()
+	}()
+
+	tracker := &strictStdinTracker{}
+	termPort := newFakeTermPort(tracker)
+	pickerEntered := make(chan struct{})
+	var pickerUnblocked atomic.Bool
+	picker := &fakePicker{
+		tracker: tracker,
+		fn: func(pCtx context.Context, _ ports.FilePickerRequest) (ports.FilePickerResult, error) {
+			close(pickerEntered)
+			<-pCtx.Done()
+			pickerUnblocked.Store(true)
+			return algebraic.Zero[ports.FilePickerResult](), pCtx.Err()
+		},
+	}
+
+	ctrl, err := NewController(ControllerConfig{
+		Config:     domzmodem.DefaultConfig(),
+		FilePicker: picker,
+		Backend:    newMemBackend(false, domzmodem.OverwriteForce),
+	})
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+
+	err = conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
+		if gErr := n.Go(func(rCtx context.Context) error {
+			defer func() {
+				_ = r2cW.Close()
+				_ = errW.Close()
+			}()
+			zrinit, _ := zproto.EncodeHeader(zproto.ZRInitHeader(0, zproto.CANFDX|zproto.CANFC32, 0), false)
+			_, _ = r2cW.Write(zrinit)
+			select {
+			case <-pickerEntered:
+			case <-rCtx.Done():
+				return nil
+			}
+			// Write stderr while stderrRouter is unbound during cooked PickOrConfirm,
+			// then close remoteOut + remoteErr (EOF mid-pick).
+			_, _ = io.WriteString(errW, "stderr-buffered-during-pick\r\n")
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+		return ctrl.Run(wCtx, Transport{
+			TermPort: termPort,
+			Abort:    func() { _ = c2rW.Close(); _ = r2cR.Close(); _ = errR.Close() },
+			StartSession: func(context.Context, ports.TerminalHandle) (io.WriteCloser, io.Reader, io.Reader, error) {
+				return c2rW, r2cR, errR, nil
+			},
+			RelayNormal: newDefaultRelayNormal(nil),
+		})
+	})
+	if err != nil {
+		t.Fatalf("Controller.Run: %v", err)
+	}
+	if !pickerUnblocked.Load() {
+		t.Fatal("expected remote EOF to unblock FilePicker")
+	}
+	if tracker.inRawMode.Load() {
+		t.Fatal("terminal must return to cooked mode after mid-pick EOF stderr flush")
+	}
+	if tracker.maxConcurrent.Load() > 1 {
+		t.Fatalf("stdin concurrency violation: max=%d", tracker.maxConcurrent.Load())
+	}
+	if !strings.Contains(termPort.Output(), "stderr-buffered-during-pick") {
+		t.Fatalf("buffered stderr lost on mid-pick remote EOF: %q", termPort.Output())
+	}
 }

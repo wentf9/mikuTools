@@ -7,12 +7,15 @@ import (
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.uber.org/goleak"
 
 	"github.com/wentf9/xops-cli/core/conc"
+	"github.com/wentf9/xops-cli/core/internal/sim"
 	"github.com/wentf9/xops-cli/core/internal/usecase/zmodem/internal/zproto"
 	"github.com/wentf9/xops-cli/core/ports"
 )
@@ -1534,5 +1537,242 @@ func TestReceiver_SendCancelExactOnceOnPreZRPosCancelAndTimeout(t *testing.T) {
 		if got := bytes.Count(outBuf.Bytes(), zproto.CancelSequence()); got != 1 {
 			t.Fatalf("expected exactly 1 CancelSequence on timeout, got %d", got)
 		}
+	})
+}
+
+type flipOnceWriter struct {
+	inner     io.Writer
+	mu        sync.Mutex
+	written   int
+	triggerAt int
+	flipped   bool
+}
+
+func (w *flipOnceWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	buf := bytes.Clone(p)
+	if !w.flipped && w.written+len(buf) > w.triggerAt {
+		pos := max(w.triggerAt-w.written, 0)
+		buf[pos] ^= 0x01
+		if buf[pos] == zproto.CAN {
+			buf[pos] ^= 0x02
+		}
+		w.flipped = true
+	}
+	w.written += len(buf)
+	w.mu.Unlock()
+	return w.inner.Write(buf)
+}
+
+type corruptZCRCQWriter struct {
+	inner     io.Writer
+	mu        sync.Mutex
+	corrupted bool
+}
+
+func (w *corruptZCRCQWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	buf := bytes.Clone(p)
+	if !w.corrupted {
+		if idx := bytes.Index(buf, []byte{zproto.ZDLE, zproto.ZCRCQ}); idx >= 0 {
+			// Flip the ZDLE introducer before ZCRCQ so the receiver sees no subpacket
+			// terminator and must recover via its shorter subpacket timeout -> ZRPOS.
+			buf[idx] ^= 0x01
+			w.corrupted = true
+		}
+	}
+	w.mu.Unlock()
+	return w.inner.Write(buf)
+}
+
+func TestReceiver_RecoverySuppressesFalseHeaderStormAndStaleZData(t *testing.T) {
+	t.Run("escctl_payload_packed_with_false_headers_recovers_cleanly", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		// Pack payload with *\x01, *\x02, *\x03 sequences that ESCCTL encodes as
+		// 2a 18 41 (ZBIN), 2a 18 42 (ZHEX), 2a 18 43 (ZBIN32) inside subpacket data
+		// (~300x denser than uniform random binary data).
+		unit := append([]byte{'*', 0x01, '*', 0x02, '*', 0x03, 0x18, 0x0d, '@', '\r'}, bytes.Repeat([]byte("Z"), 54)...)
+		payload := bytes.Repeat(unit, 1200) // ~76.8 KiB
+
+		sToR := newBufferedPipe()
+		rToS := newBufferedPipe()
+		faultyW := &flipOnceWriter{inner: sToR, triggerAt: 5000}
+
+		var zrposCount atomic.Int32
+		zrposPrefix := []byte{zproto.ZPAD, zproto.ZPAD, zproto.ZDLE, zproto.ZHEX, '0', '9'}
+		countingRToS := &callbackWriter{
+			inner: rToS,
+			onWrite: func(b []byte) {
+				zrposCount.Add(int32(bytes.Count(b, zrposPrefix)))
+			},
+		}
+
+		sink := &memSink{}
+		var szErr, rzErr error
+		_ = conc.RunWait(context.Background(), func(wCtx context.Context, n *conc.Nursery) error {
+			_ = n.Go(func(gCtx context.Context) error {
+				defer func() { _ = sToR.Close() }()
+				src := zproto.NewBytesSource(zproto.FileMeta{Name: "storm.bin", Size: int64(len(payload)), HasSize: true}, payload)
+				_, szErr = zproto.NewSender(zproto.SenderOptions{
+					EscapeCtrlChars: true,
+				}).Send(gCtx, rToS, faultyW, []zproto.SendSource{src})
+				return nil
+			})
+			_ = n.Go(func(gCtx context.Context) error {
+				defer func() { _ = rToS.Close() }()
+				_, rzErr = zproto.NewReceiver(zproto.ReceiverOptions{
+					EscapeCtrlChars: true,
+					OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+						return zproto.FileDecision{Action: zproto.DecisionAccept, Sink: sink}, nil
+					},
+				}).Receive(gCtx, sToR, countingRToS)
+				return nil
+			})
+			return nil
+		})
+		if szErr != nil || rzErr != nil {
+			t.Fatalf("ESCCTL recovery failed: sz=%v rz=%v (zrpos=%d)", szErr, rzErr, zrposCount.Load())
+		}
+		if !bytes.Equal(sink.Bytes(), payload) {
+			t.Fatalf("received payload mismatch: got=%d want=%d", len(sink.Bytes()), len(payload))
+		}
+		if zrposCount.Load() > 4 {
+			t.Fatalf("expected bounded ZRPOS count (no storm), got %d", zrposCount.Load())
+		}
+	})
+
+	t.Run("endless_bad_headers_during_recovery_still_fail_closed", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		zfileHdr, _ := zproto.EncodeHeader(zproto.FlagHeader(zproto.ZBIN32, zproto.ZFILE, zproto.ZCBIN, 0, 0, 0), false)
+		zfilePayload, _ := zproto.EncodeZFilePayload(zproto.FileMeta{Name: "dos.bin", Size: 1024, HasSize: true})
+		zfileSub, _ := zproto.EncodeSubpacket(zfilePayload, zproto.ZCRCW, true, false)
+		zdataHdr, _ := zproto.EncodeHeader(zproto.PositionHeader(zproto.ZBIN32, zproto.ZDATA, 0), false)
+		badSub, _ := zproto.EncodeSubpacket([]byte("abcd"), zproto.ZCRCG, true, false)
+		badSub[len(badSub)-1] ^= 0xff // enter st.recovering = true
+
+		// Flood corrupt ZBIN headers well past MaxRecoveryNoiseFrames * (MaxRetries + 1).
+		badHdr := []byte{zproto.ZPAD, zproto.ZDLE, zproto.ZBIN, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+		var wire bytes.Buffer
+		wire.Write(zfileHdr)
+		wire.Write(zfileSub)
+		wire.Write(zdataHdr)
+		wire.Write(badSub)
+		wire.Write(bytes.Repeat(badHdr, (zproto.MaxRecoveryNoiseFrames+2)*4))
+
+		_, err := zproto.NewReceiver(zproto.ReceiverOptions{
+			MaxRetries: 2,
+			OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+				return zproto.FileDecision{Action: zproto.DecisionAccept, Sink: &memSink{}}, nil
+			},
+		}).Receive(context.Background(), bytes.NewReader(wire.Bytes()), &bytes.Buffer{})
+		if !errors.Is(err, zproto.ErrChecksum) {
+			t.Fatalf("corrupt header flood during recovery expected ErrChecksum, got %v", err)
+		}
+	})
+}
+
+type callbackWriter struct {
+	inner   io.Writer
+	onWrite func([]byte)
+}
+
+func (w *callbackWriter) Write(p []byte) (int, error) {
+	if w.onWrite != nil {
+		w.onWrite(p)
+	}
+	return w.inner.Write(p)
+}
+
+func TestReceiver_SubpacketTerminatorBitFlipRecoversViaTimeoutZRPOS(t *testing.T) {
+	t.Run("corrupted_ZCRCQ_terminator_recovers_before_sender_idle_timeout", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		synctest.Test(t, func(st *testing.T) {
+			clk := sim.NewSynctestClock()
+			payload := bytes.Repeat([]byte("window-timeout-recovery-01234567"), 512) // 16 KiB
+			sToR := newBufferedPipe()
+			rToS := newBufferedPipe()
+			corruptW := &corruptZCRCQWriter{inner: sToR}
+			sink := &memSink{}
+
+			var szErr, rzErr error
+			_ = conc.RunWait(context.Background(), func(wCtx context.Context, n *conc.Nursery) error {
+				_ = n.Go(func(gCtx context.Context) error {
+					defer func() { _ = sToR.Close() }()
+					src := zproto.NewBytesSource(zproto.FileMeta{Name: "win.bin", Size: int64(len(payload)), HasSize: true}, payload)
+					_, szErr = zproto.NewSender(zproto.SenderOptions{
+						Clock:           clk,
+						EscapeCtrlChars: true,
+						WindowSize:      4096,
+						BlockSize:       512,
+					}).Send(gCtx, rToS, corruptW, []zproto.SendSource{src})
+					return nil
+				})
+				_ = n.Go(func(gCtx context.Context) error {
+					defer func() { _ = rToS.Close() }()
+					_, rzErr = zproto.NewReceiver(zproto.ReceiverOptions{
+						Clock:           clk,
+						EscapeCtrlChars: true,
+						BufSize:         4096,
+						OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+							return zproto.FileDecision{Action: zproto.DecisionAccept, Sink: sink}, nil
+						},
+					}).Receive(gCtx, sToR, rToS)
+					return nil
+				})
+				return nil
+			})
+			if szErr != nil || rzErr != nil {
+				st.Fatalf("ZCRCQ terminator bit-flip recovery failed: sz=%v rz=%v", szErr, rzErr)
+			}
+			if !bytes.Equal(sink.Bytes(), payload) {
+				st.Fatalf("recovered payload mismatch: got=%d want=%d", len(sink.Bytes()), len(payload))
+			}
+			if clk.PendingTimers() != 0 {
+				st.Fatalf("leaked timers: %d", clk.PendingTimers())
+			}
+		})
+	})
+
+	t.Run("dead_sender_mid_subpacket_still_fails_closed_within_idle_timeout", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		synctest.Test(t, func(st *testing.T) {
+			clk := sim.NewSynctestClock()
+			sToR := newBufferedPipe()
+			defer func() { _ = sToR.Close() }()
+			var outBuf bytes.Buffer
+
+			zfileHdr, _ := zproto.EncodeHeader(zproto.FlagHeader(zproto.ZBIN32, zproto.ZFILE, zproto.ZCBIN, 0, 0, 0), false)
+			zfilePayload, _ := zproto.EncodeZFilePayload(zproto.FileMeta{Name: "hang.bin", Size: 1024, HasSize: true})
+			zfileSub, _ := zproto.EncodeSubpacket(zfilePayload, zproto.ZCRCW, true, false)
+			zdataHdr, _ := zproto.EncodeHeader(zproto.PositionHeader(zproto.ZBIN32, zproto.ZDATA, 0), false)
+			_, _ = sToR.Write(zfileHdr)
+			_, _ = sToR.Write(zfileSub)
+			_, _ = sToR.Write(zdataHdr)
+			_, _ = sToR.Write([]byte("partial-subpacket-without-terminator"))
+
+			start := clk.Now()
+			_, err := zproto.NewReceiver(zproto.ReceiverOptions{
+				Clock:         clk,
+				IdleTimeout:   10 * time.Second,
+				RetryInterval: 3 * time.Second,
+				MaxRetries:    10,
+				OnFileOffer: func(context.Context, zproto.FileMeta) (zproto.FileDecision, error) {
+					return zproto.FileDecision{Action: zproto.DecisionAccept, Sink: &memSink{}}, nil
+				},
+			}).Receive(context.Background(), sToR, &outBuf)
+			elapsed := clk.Since(start)
+			if !errors.Is(err, zproto.ErrTimeout) {
+				st.Fatalf("dead sender mid-subpacket expected ErrTimeout, got %v", err)
+			}
+			if elapsed > 11*time.Second {
+				st.Fatalf("dead sender exceeded IdleTimeout bound: elapsed=%v", elapsed)
+			}
+			if got := bytes.Count(outBuf.Bytes(), zproto.CancelSequence()); got != 1 {
+				st.Fatalf("expected exactly 1 CancelSequence on dead sender timeout, got %d", got)
+			}
+			if clk.PendingTimers() != 0 {
+				st.Fatalf("leaked timers: %d", clk.PendingTimers())
+			}
+		})
 	})
 }

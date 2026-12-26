@@ -173,6 +173,7 @@ const (
 	MaxZSInitPayloadBytes         = 256             // Hard cap on ZSINIT attention string subpacket
 	MaxHeaderGarbageBytes         = 65536           // Max garbage bytes skipped per normal ReadHeader scan
 	MaxRecoveryHeaderGarbageBytes = 2 * 1024 * 1024 // Bounded cap during post-ZRPOS recovery of in-flight streaming data
+	MaxRecoveryNoiseFrames        = 1024            // Max false-header CRC / stale-ZDATA hits absorbed during post-ZRPOS recovery
 	DefaultStreamCheckpointWindow = 32768           // Default periodic ZCRCQ checkpoint window when WindowSize==0 (< MaxHeaderGarbageBytes)
 	DetectorMaxSniffBytes         = 24              // Max bounded sniff buffer in Detector
 	MinBlockSize                  = 64

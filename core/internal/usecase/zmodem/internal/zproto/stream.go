@@ -475,6 +475,9 @@ func (s *wireStream) readBinHeaderBody(ctx context.Context, hasDeadline bool, de
 	for i := range 7 {
 		b, err := s.readZDLEDataByte(ctx, hasDeadline, deadline)
 		if err != nil {
+			if errors.Is(err, ErrProtocol) {
+				return Header{}, fmt.Errorf("%w: malformed ZBIN header: %w", ErrChecksum, err)
+			}
 			return Header{}, err
 		}
 		raw[i] = b
@@ -496,6 +499,9 @@ func (s *wireStream) readBin32HeaderBody(ctx context.Context, hasDeadline bool, 
 	for i := range 9 {
 		b, err := s.readZDLEDataByte(ctx, hasDeadline, deadline)
 		if err != nil {
+			if errors.Is(err, ErrProtocol) {
+				return Header{}, fmt.Errorf("%w: malformed ZBIN32 header: %w", ErrChecksum, err)
+			}
 			return Header{}, err
 		}
 		raw[i] = b

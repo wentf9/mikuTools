@@ -302,7 +302,7 @@ func (s *Sender) sendOneFile(
 	if err != nil {
 		return FileResult{}, nil, err
 	}
-	offset, skipped, err := s.negotiateZFile(ctx, stream, src, meta, payload, caps)
+	offset, skipped, err := s.negotiateZFile(ctx, stream, src, meta, payload, caps, idx == 0)
 	if err != nil || skipped {
 		return FileResult{Meta: meta, Skipped: skipped}, nil, err
 	}
@@ -394,6 +394,7 @@ func (s *Sender) negotiateZFile(
 	meta FileMeta,
 	payload []byte,
 	caps peerCaps,
+	allowDupZRInit bool,
 ) (int64, bool, error) {
 	enc := binEncoding(caps.useCRC32)
 	zfileHdr := FlagHeader(enc, ZFILE, ZCBIN, 0, 0, 0)
@@ -408,7 +409,7 @@ func (s *Sender) negotiateZFile(
 	}
 
 	retries := 0
-	ignoredDupZRInit := false
+	ignoredDupZRInit := !allowDupZRInit
 	for unexpected := 0; unexpected <= s.opts.MaxRetries*2; {
 		hdr, err := stream.readHeader(ctx, s.opts.IdleTimeout)
 		if err != nil {

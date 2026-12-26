@@ -153,6 +153,7 @@ func (st *sessionState) runPhaseLoop() error {
 			return err
 		}
 		if phaseEOF {
+			st.flushPendingStderrOnEOF()
 			return nil
 		}
 	}
@@ -242,6 +243,23 @@ func (st *sessionState) waitStderrDone(ctx context.Context) {
 	case <-st.stderrDone:
 	case <-ctx.Done():
 	}
+}
+
+func (st *sessionState) flushPendingStderrOnEOF() {
+	if st.stderrDone != nil {
+		st.waitStderrDone(st.sessCtx)
+	}
+	if st.tr.StderrDst != nil || st.sessCtx.Err() != nil {
+		return
+	}
+	pending := st.stderrRouter.DrainPending()
+	if len(pending) == 0 {
+		return
+	}
+	_ = st.tr.TermPort.WithRawTerminal(st.sessCtx, func(term ports.TerminalHandle) error {
+		_, _ = term.Write(pending)
+		return nil
+	})
 }
 
 func (st *sessionState) runNormalRelayInsideRaw(

@@ -128,6 +128,13 @@ func (st *rxSession) sendCancelOnce() {
 	}
 }
 
+func (st *rxSession) failCancel(err error) error {
+	if !isRemoteStopErr(err) {
+		st.sendCancelOnce()
+	}
+	return err
+}
+
 func isRemoteStopErr(err error) bool {
 	return errors.Is(err, ErrAborted) ||
 		errors.Is(err, io.EOF) ||
@@ -202,6 +209,9 @@ func (rx *Receiver) readSessionHeader(ctx context.Context, st *rxSession) (Heade
 		if st.retries > rx.opts.MaxRetries {
 			st.sendCancelOnce()
 			return Header{}, false, err
+		}
+		if st.gotFirstFrame {
+			return Header{}, false, st.stream.writeHeader(ctx, PositionHeader(ZHEX, ZNAK, 0))
 		}
 		return Header{}, false, st.stream.writeHeader(ctx, st.zrinit)
 	}
@@ -538,29 +548,33 @@ func (rx *Receiver) verifyResumeCRC(ctx context.Context, stream *wireStream, pre
 }
 
 type rxFileState struct {
-	fileIdx     int
-	meta        FileMeta
-	sink        ReceiveSink
-	offset      int64
-	resumedFrom int64
-	retries     int
-	recovering  bool
+	fileIdx        int
+	meta           FileMeta
+	sink           ReceiveSink
+	offset         int64
+	resumedFrom    int64
+	retries        int
+	recovering     bool
+	recoveryNoise  int
+	lastProgressAt time.Time
 }
 
-func (rx *Receiver) receiveFileData(
-	ctx context.Context,
-	sess *rxSession,
-	fileIdx int,
-	meta FileMeta,
-	sink ReceiveSink,
-	startOffset int64,
-) (FileResult, error) {
+func (rx *Receiver) fileReadTimeout(sess *rxSession, st *rxFileState) (time.Duration, bool) {
+	remIdle := rx.opts.IdleTimeout - sess.clk.Since(st.lastProgressAt)
+	if remIdle <= 0 {
+		return 0, false
+	}
+	step := min(rx.opts.RetryInterval, remIdle)
+	if half := rx.opts.IdleTimeout / 2; half > 0 && half < step {
+		step = half
+	}
+	return step, true
+}
+
+func (rx *Receiver) receiveFileData(ctx context.Context, sess *rxSession, fileIdx int, meta FileMeta, sink ReceiveSink, startOffset int64) (FileResult, error) {
 	st := &rxFileState{
-		fileIdx:     fileIdx,
-		meta:        meta,
-		sink:        sink,
-		offset:      startOffset,
-		resumedFrom: startOffset,
+		fileIdx: fileIdx, meta: meta, sink: sink,
+		offset: startOffset, resumedFrom: startOffset, lastProgressAt: sess.clk.Now(),
 	}
 	if err := sendZRPosChecked(ctx, sess, st.offset); err != nil {
 		return FileResult{}, err
@@ -568,14 +582,17 @@ func (rx *Receiver) receiveFileData(
 
 	for {
 		if err := ctx.Err(); err != nil {
-			sess.sendCancelOnce()
-			return FileResult{}, err
+			return FileResult{}, sess.failCancel(err)
+		}
+		readTimeout, ok := rx.fileReadTimeout(sess, st)
+		if !ok {
+			return FileResult{}, sess.failCancel(ErrTimeout)
 		}
 		maxGarbage := MaxHeaderGarbageBytes
 		if st.recovering {
 			maxGarbage = MaxRecoveryHeaderGarbageBytes
 		}
-		hdr, err := sess.stream.readHeaderWithLimit(ctx, rx.opts.IdleTimeout, maxGarbage)
+		hdr, err := sess.stream.readHeaderWithLimit(ctx, readTimeout, maxGarbage)
 		if err != nil {
 			if err := rx.handleFileHeaderReadErr(ctx, sess, st, err); err != nil {
 				return FileResult{}, err
@@ -592,25 +609,42 @@ func (rx *Receiver) receiveFileData(
 func sendZRPosChecked(ctx context.Context, sess *rxSession, offset int64) error {
 	pos32, err := ValidateOffset32(offset)
 	if err != nil {
-		sess.sendCancelOnce()
-		return err
+		return sess.failCancel(err)
 	}
 	return sess.stream.writeHeader(ctx, PositionHeader(ZHEX, ZRPOS, pos32))
 }
 
-func (rx *Receiver) handleFileHeaderReadErr(ctx context.Context, sess *rxSession, st *rxFileState, err error) error {
-	if !errors.Is(err, ErrChecksum) {
-		if (ctx.Err() != nil || errors.Is(err, ErrTimeout)) && !isRemoteStopErr(err) {
-			sess.sendCancelOnce()
-		}
-		return err
+func (rx *Receiver) retryTimeoutOrFail(ctx context.Context, sess *rxSession, st *rxFileState, err error) error {
+	if sess.clk.Since(st.lastProgressAt) >= rx.opts.IdleTimeout {
+		return sess.failCancel(err)
 	}
 	return rx.retryZRPos(ctx, sess, st, err)
+}
+
+func (rx *Receiver) handleFileHeaderReadErr(ctx context.Context, sess *rxSession, st *rxFileState, err error) error {
+	if ctx.Err() != nil {
+		return sess.failCancel(err)
+	}
+	if errors.Is(err, ErrTimeout) {
+		return rx.retryTimeoutOrFail(ctx, sess, st, err)
+	}
+	if errors.Is(err, ErrChecksum) {
+		// During post-ZRPOS recovery, ESCCTL payload bytes (*\x01/*\x02/*\x03) match
+		// ZPAD+ZDLE+ZBIN/ZHEX/ZBIN32 inside discarded in-flight subpackets. Absorb
+		// bounded false-header CRC hits instead of amplifying a ZRPOS storm.
+		if st.recovering && st.recoveryNoise < MaxRecoveryNoiseFrames {
+			st.recoveryNoise++
+			return nil
+		}
+		return rx.retryZRPos(ctx, sess, st, err)
+	}
+	return sess.failCancel(err)
 }
 
 func (rx *Receiver) retryZRPos(ctx context.Context, sess *rxSession, st *rxFileState, cause error) error {
 	st.retries++
 	st.recovering = true
+	st.recoveryNoise = 0
 	if st.retries > rx.opts.MaxRetries {
 		sess.sendCancelOnce()
 		return cause
@@ -646,21 +680,29 @@ func (rx *Receiver) dispatchFileHeader(
 
 func (rx *Receiver) handleZDataHeader(ctx context.Context, sess *rxSession, st *rxFileState, hdr Header) error {
 	if st.offset > math.MaxUint32 || int64(hdr.Position()) != st.offset {
+		if st.recovering && st.offset <= math.MaxUint32 && st.recoveryNoise < MaxRecoveryNoiseFrames {
+			st.recoveryNoise++
+			return nil
+		}
 		cause := fmt.Errorf("%w: ZDATA offset mismatch (got %d, want %d)", ErrProtocol, hdr.Position(), st.offset)
 		return rx.retryZRPos(ctx, sess, st, cause)
 	}
 	prevOffset := st.offset
-	needReposition, err := rx.readZDataSubpackets(ctx, sess, st, hdr.Encoding == ZBIN32)
+	repositionCause, err := rx.readZDataSubpackets(ctx, sess, st, hdr.Encoding == ZBIN32)
 	if err != nil {
 		return err
 	}
 	if st.offset > prevOffset {
 		st.retries = 0
 		st.recovering = false
+		st.recoveryNoise = 0
+		st.lastProgressAt = sess.clk.Now()
 	}
-	if needReposition {
-		cause := fmt.Errorf("%w: exceeded max subpacket recovery retries (%d)", ErrChecksum, rx.opts.MaxRetries)
-		return rx.retryZRPos(ctx, sess, st, cause)
+	if repositionCause != nil {
+		if errors.Is(repositionCause, ErrTimeout) {
+			return rx.retryTimeoutOrFail(ctx, sess, st, repositionCause)
+		}
+		return rx.retryZRPos(ctx, sess, st, repositionCause)
 	}
 	return nil
 }
@@ -687,42 +729,38 @@ func (rx *Receiver) handleZEOFHeader(
 	return FileResult{}, false, rx.retryZRPos(ctx, sess, st, eofErr)
 }
 
-func (rx *Receiver) readZDataSubpackets(
-	ctx context.Context,
-	sess *rxSession,
-	st *rxFileState,
-	useCRC32 bool,
-) (bool, error) {
+func (rx *Receiver) readZDataSubpackets(ctx context.Context, sess *rxSession, st *rxFileState, useCRC32 bool) (repositionCause, fatalErr error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			sess.sendCancelOnce()
-			return false, err
+			return nil, sess.failCancel(err)
 		}
-		data, frameEnd, err := sess.stream.readSubpacket(ctx, useCRC32, rx.opts.MaxSubpacketSize, rx.opts.IdleTimeout)
+		readTimeout, ok := rx.fileReadTimeout(sess, st)
+		if !ok {
+			return nil, sess.failCancel(ErrTimeout)
+		}
+		data, frameEnd, err := sess.stream.readSubpacket(ctx, useCRC32, rx.opts.MaxSubpacketSize, readTimeout)
 		if err != nil {
-			return handleSubpacketReadErr(sess, err)
+			return handleSubpacketReadErr(ctx, sess, err)
 		}
 		if err := rx.writeSubpacketData(sess, st, data); err != nil {
-			return false, err
+			return nil, err
 		}
+		st.lastProgressAt = sess.clk.Now()
 		cont, err := handleSubpacketFrameEnd(ctx, sess.stream, frameEnd, st.offset)
 		if err != nil || !cont {
-			return false, err
+			return nil, err
 		}
 	}
 }
 
-func handleSubpacketReadErr(sess *rxSession, err error) (bool, error) {
+func handleSubpacketReadErr(ctx context.Context, sess *rxSession, err error) (repositionCause, fatalErr error) {
 	if errors.Is(err, ErrAborted) {
-		return false, ErrAborted
+		return nil, ErrAborted
 	}
-	if errors.Is(err, ErrChecksum) || errors.Is(err, ErrProtocol) {
-		return true, nil
+	if ctx.Err() == nil && (errors.Is(err, ErrChecksum) || errors.Is(err, ErrProtocol) || errors.Is(err, ErrTimeout)) {
+		return err, nil
 	}
-	if !isRemoteStopErr(err) {
-		sess.sendCancelOnce()
-	}
-	return false, err
+	return nil, sess.failCancel(err)
 }
 
 func (rx *Receiver) writeSubpacketData(sess *rxSession, st *rxFileState, data []byte) error {

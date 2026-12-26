@@ -203,6 +203,17 @@ func (r *stderrRouter) Unbind(stream *chunkStream) {
 	r.mu.Unlock()
 }
 
+func (r *stderrRouter) DrainPending() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending.Len() == 0 {
+		return nil
+	}
+	out := bytes.Clone(r.pending.Bytes())
+	r.pending.Reset()
+	return out
+}
+
 func (r *stderrRouter) Write(ctx context.Context, chunk []byte) {
 	if len(chunk) == 0 {
 		return
