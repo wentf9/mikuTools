@@ -15,23 +15,12 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/security"
 )
 
-type eventEnum interface {
-	~uint8
-	IsValid() bool
-	String() string
-}
-
 func fieldErr(sentinel error, field string) error {
 	return fmt.Errorf("%w: %s is invalid", sentinel, field)
 }
 
 func missingFieldErr(sentinel error, field string) error {
 	return fmt.Errorf("%w: missing required field %s", sentinel, field)
-}
-
-func optVal[T any](o algebraic.Option[T]) T {
-	v, _ := o.Get()
-	return v
 }
 
 func isValidASCIIToken(raw string, maxLen int) bool {
@@ -112,28 +101,30 @@ func eStr(idx uint8, csv string) string {
 	return parts[0]
 }
 
-func eP[T eventEnum](raw string, _ T, baseErr error) (T, error) {
-	for v := T(1); raw != "" && v < 255 && v.IsValid(); v++ {
-		if v.String() == raw {
-			return v, nil
+func parseEventEnum(raw, csv string, baseErr error) (uint8, error) {
+	if raw != "" {
+		parts := strings.Split(csv, ",")
+		for i := 1; i < len(parts); i++ {
+			if parts[i] == raw {
+				return uint8(i), nil
+			}
 		}
 	}
 	return 0, fmt.Errorf("%w: invalid value: %s", baseErr, sanitizeText(raw, maxCodeBytes))
 }
 
-func eA[T eventEnum](b []byte, v T, baseErr error) ([]byte, error) {
-	if !v.IsValid() {
-		return nil, fmt.Errorf("%w: invalid value: %d", baseErr, uint64(v))
+func appendEventEnum(b []byte, idx uint8, csv string, baseErr error) ([]byte, error) {
+	if !eOk(idx, csv) {
+		return nil, fmt.Errorf("%w: invalid value: %d", baseErr, uint64(idx))
 	}
-	return append(b, v.String()...), nil
+	return append(b, eStr(idx, csv)...), nil
 }
 
-func eU[T eventEnum](dst *T, text []byte, baseErr error) error {
+func unmarshalEventEnum(dst *uint8, text []byte, csv string, baseErr error) error {
 	if dst == nil {
 		return ErrNilReceiver
 	}
-	var zero T
-	parsed, err := eP(string(text), zero, baseErr)
+	parsed, err := parseEventEnum(string(text), csv, baseErr)
 	*dst = parsed
 	return err
 }
@@ -148,41 +139,28 @@ func rejectJSONNull(dec *jsontext.Decoder, baseErr error) (bool, error) {
 	return true, fmt.Errorf("%w: JSON null is not a valid value", baseErr)
 }
 
-func unmarshalJSONWithNullReject[T, W any](dst *T, dec *jsontext.Decoder, baseErr error, build func(W) (T, error)) error {
-	if dst == nil || dec == nil {
+func decodeJSONWireNoNull(dec *jsontext.Decoder, wire any, baseErr error) error {
+	if dec == nil {
 		return ErrNilReceiver
 	}
-	*dst = algebraic.Zero[T]()
 	if isNull, err := rejectJSONNull(dec, baseErr); isNull {
 		return err
 	}
-	var wire W
-	if err := jsonv2.UnmarshalDecode(dec, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return err
-	}
-	parsed, err := build(wire)
-	if err == nil {
-		*dst = parsed
-	}
-	return err
+	return jsonv2.UnmarshalDecode(dec, wire, jsonv2.RejectUnknownMembers(true))
 }
 
-func unmarshalStrictWire[W any](raw jsontext.Value) (W, error) {
-	var w W
-	if err := jsonv2.Unmarshal(raw, &w, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return algebraic.Zero[W](), err
-	}
-	return w, nil
+func unmarshalStrictWire(raw jsontext.Value, dst any) error {
+	return jsonv2.Unmarshal(raw, dst, jsonv2.RejectUnknownMembers(true))
 }
 
-func decodeExactJSON[T any](data []byte, decode func(*jsontext.Decoder) (T, error), errInvalid error) (T, error) {
+func decodeExactEventJSON(data []byte) (Event, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(data))
-	v, err := decode(dec)
+	v, err := UnmarshalEventFrom(dec)
 	if err != nil {
-		return algebraic.Zero[T](), err
+		return nil, err
 	}
 	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
-		return algebraic.Zero[T](), fmt.Errorf("%w: unexpected trailing JSON content", errInvalid)
+		return nil, fmt.Errorf("%w: unexpected trailing JSON content", ErrInvalidEvent)
 	}
 	return v, nil
 }

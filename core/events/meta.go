@@ -140,83 +140,132 @@ func (c EventClass) DefaultBackpressure() BackpressurePolicy {
 	}
 }
 
-func (k EventKind) IsValid() bool                        { return eOk(uint8(k), nmEventKind) }
-func (k EventKind) IsZero() bool                         { return k == EventKindInvalid }
-func (k EventKind) String() string                       { return eStr(uint8(k), nmEventKind) }
-func ParseEventKind(s string) (v EventKind, e error)     { return eP(s, v, ErrInvalidEventKind) }
-func (k EventKind) AppendText(b []byte) ([]byte, error)  { return eA(b, k, ErrInvalidEventKind) }
-func (k EventKind) MarshalText() ([]byte, error)         { return k.AppendText(nil) }
-func (k *EventKind) UnmarshalText(t []byte) error        { return eU(k, t, ErrInvalidEventKind) }
-func (c EventClass) IsValid() bool                       { return eOk(uint8(c), nmEventCls) }
-func (c EventClass) IsZero() bool                        { return c == EventClassInvalid }
-func (c EventClass) String() string                      { return eStr(uint8(c), nmEventCls) }
-func ParseEventClass(s string) (v EventClass, e error)   { return eP(s, v, ErrInvalidEventClass) }
-func (c EventClass) AppendText(b []byte) ([]byte, error) { return eA(b, c, ErrInvalidEventClass) }
-func (c EventClass) MarshalText() ([]byte, error)        { return c.AppendText(nil) }
-func (c *EventClass) UnmarshalText(t []byte) error       { return eU(c, t, ErrInvalidEventClass) }
-func (p BackpressurePolicy) IsValid() bool               { return eOk(uint8(p), nmBackpress) }
-func (p BackpressurePolicy) IsZero() bool                { return p == BackpressureInvalid }
-func (p BackpressurePolicy) String() string              { return eStr(uint8(p), nmBackpress) }
-func ParseBackpressurePolicy(s string) (v BackpressurePolicy, e error) {
-	return eP(s, v, ErrInvalidBackpressure)
+func (k EventKind) IsValid() bool  { return eOk(uint8(k), nmEventKind) }
+func (k EventKind) IsZero() bool   { return k == EventKindInvalid }
+func (k EventKind) String() string { return eStr(uint8(k), nmEventKind) }
+func ParseEventKind(s string) (EventKind, error) {
+	v, err := parseEventEnum(s, nmEventKind, ErrInvalidEventKind)
+	return EventKind(v), err
+}
+func (k EventKind) AppendText(b []byte) ([]byte, error) {
+	return appendEventEnum(b, uint8(k), nmEventKind, ErrInvalidEventKind)
+}
+func (k EventKind) MarshalText() ([]byte, error) { return k.AppendText(nil) }
+func (k *EventKind) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(k), t, nmEventKind, ErrInvalidEventKind)
+}
+func (c EventClass) IsValid() bool  { return eOk(uint8(c), nmEventCls) }
+func (c EventClass) IsZero() bool   { return c == EventClassInvalid }
+func (c EventClass) String() string { return eStr(uint8(c), nmEventCls) }
+func ParseEventClass(s string) (EventClass, error) {
+	v, err := parseEventEnum(s, nmEventCls, ErrInvalidEventClass)
+	return EventClass(v), err
+}
+func (c EventClass) AppendText(b []byte) ([]byte, error) {
+	return appendEventEnum(b, uint8(c), nmEventCls, ErrInvalidEventClass)
+}
+func (c EventClass) MarshalText() ([]byte, error) { return c.AppendText(nil) }
+func (c *EventClass) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(c), t, nmEventCls, ErrInvalidEventClass)
+}
+func (p BackpressurePolicy) IsValid() bool  { return eOk(uint8(p), nmBackpress) }
+func (p BackpressurePolicy) IsZero() bool   { return p == BackpressureInvalid }
+func (p BackpressurePolicy) String() string { return eStr(uint8(p), nmBackpress) }
+func ParseBackpressurePolicy(s string) (BackpressurePolicy, error) {
+	v, err := parseEventEnum(s, nmBackpress, ErrInvalidBackpressure)
+	return BackpressurePolicy(v), err
 }
 func (p BackpressurePolicy) AppendText(b []byte) ([]byte, error) {
-	return eA(b, p, ErrInvalidBackpressure)
+	return appendEventEnum(b, uint8(p), nmBackpress, ErrInvalidBackpressure)
 }
-func (p BackpressurePolicy) MarshalText() ([]byte, error)  { return p.AppendText(nil) }
-func (p *BackpressurePolicy) UnmarshalText(t []byte) error { return eU(p, t, ErrInvalidBackpressure) }
-func (s Severity) IsValid() bool                           { return eOk(uint8(s), nmSeverity) }
-func (s Severity) IsZero() bool                            { return s == SeverityInvalid }
-func (s Severity) String() string                          { return eStr(uint8(s), nmSeverity) }
-func ParseSeverity(s string) (v Severity, e error)         { return eP(s, v, ErrInvalidSeverity) }
-func (s Severity) AppendText(b []byte) ([]byte, error)     { return eA(b, s, ErrInvalidSeverity) }
-func (s Severity) MarshalText() ([]byte, error)            { return s.AppendText(nil) }
-func (s *Severity) UnmarshalText(t []byte) error           { return eU(s, t, ErrInvalidSeverity) }
-func (o OutputStreamKind) IsValid() bool                   { return eOk(uint8(o), nmOutStream) }
-func (o OutputStreamKind) IsZero() bool                    { return o == OutputStreamInvalid }
-func (o OutputStreamKind) String() string                  { return eStr(uint8(o), nmOutStream) }
-func ParseOutputStreamKind(s string) (v OutputStreamKind, e error) {
-	return eP(s, v, ErrInvalidOutputStream)
+func (p BackpressurePolicy) MarshalText() ([]byte, error) { return p.AppendText(nil) }
+func (p *BackpressurePolicy) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(p), t, nmBackpress, ErrInvalidBackpressure)
+}
+func (s Severity) IsValid() bool  { return eOk(uint8(s), nmSeverity) }
+func (s Severity) IsZero() bool   { return s == SeverityInvalid }
+func (s Severity) String() string { return eStr(uint8(s), nmSeverity) }
+func ParseSeverity(s string) (Severity, error) {
+	v, err := parseEventEnum(s, nmSeverity, ErrInvalidSeverity)
+	return Severity(v), err
+}
+func (s Severity) AppendText(b []byte) ([]byte, error) {
+	return appendEventEnum(b, uint8(s), nmSeverity, ErrInvalidSeverity)
+}
+func (s Severity) MarshalText() ([]byte, error) { return s.AppendText(nil) }
+func (s *Severity) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(s), t, nmSeverity, ErrInvalidSeverity)
+}
+func (o OutputStreamKind) IsValid() bool  { return eOk(uint8(o), nmOutStream) }
+func (o OutputStreamKind) IsZero() bool   { return o == OutputStreamInvalid }
+func (o OutputStreamKind) String() string { return eStr(uint8(o), nmOutStream) }
+func ParseOutputStreamKind(s string) (OutputStreamKind, error) {
+	v, err := parseEventEnum(s, nmOutStream, ErrInvalidOutputStream)
+	return OutputStreamKind(v), err
 }
 func (o OutputStreamKind) AppendText(b []byte) ([]byte, error) {
-	return eA(b, o, ErrInvalidOutputStream)
+	return appendEventEnum(b, uint8(o), nmOutStream, ErrInvalidOutputStream)
 }
-func (o OutputStreamKind) MarshalText() ([]byte, error)  { return o.AppendText(nil) }
-func (o *OutputStreamKind) UnmarshalText(t []byte) error { return eU(o, t, ErrInvalidOutputStream) }
-func (s AuditStage) IsValid() bool                       { return eOk(uint8(s), nmAuditStg) }
-func (s AuditStage) IsZero() bool                        { return s == AuditStageInvalid }
-func (s AuditStage) String() string                      { return eStr(uint8(s), nmAuditStg) }
-func ParseAuditStage(s string) (v AuditStage, e error)   { return eP(s, v, ErrInvalidAuditStage) }
-func (s AuditStage) AppendText(b []byte) ([]byte, error) { return eA(b, s, ErrInvalidAuditStage) }
-func (s AuditStage) MarshalText() ([]byte, error)        { return s.AppendText(nil) }
-func (s *AuditStage) UnmarshalText(t []byte) error       { return eU(s, t, ErrInvalidAuditStage) }
-func (a PoolEventAction) IsValid() bool                  { return eOk(uint8(a), nmPoolAct) }
-func (a PoolEventAction) IsZero() bool                   { return a == PoolActionInvalid }
-func (a PoolEventAction) String() string                 { return eStr(uint8(a), nmPoolAct) }
-func ParsePoolEventAction(s string) (v PoolEventAction, e error) {
-	return eP(s, v, ErrInvalidPoolAction)
+func (o OutputStreamKind) MarshalText() ([]byte, error) { return o.AppendText(nil) }
+func (o *OutputStreamKind) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(o), t, nmOutStream, ErrInvalidOutputStream)
 }
-func (a PoolEventAction) AppendText(b []byte) ([]byte, error) { return eA(b, a, ErrInvalidPoolAction) }
-func (a PoolEventAction) MarshalText() ([]byte, error)        { return a.AppendText(nil) }
-func (a *PoolEventAction) UnmarshalText(t []byte) error       { return eU(a, t, ErrInvalidPoolAction) }
-func (d DiagnosticScope) IsValid() bool                       { return eOk(uint8(d), nmDiagScope) }
-func (d DiagnosticScope) IsZero() bool                        { return d == DiagnosticScopeInvalid }
-func (d DiagnosticScope) String() string                      { return eStr(uint8(d), nmDiagScope) }
-func ParseDiagnosticScope(s string) (v DiagnosticScope, e error) {
-	return eP(s, v, ErrInvalidDiagnosticScope)
+func (s AuditStage) IsValid() bool  { return eOk(uint8(s), nmAuditStg) }
+func (s AuditStage) IsZero() bool   { return s == AuditStageInvalid }
+func (s AuditStage) String() string { return eStr(uint8(s), nmAuditStg) }
+func ParseAuditStage(s string) (AuditStage, error) {
+	v, err := parseEventEnum(s, nmAuditStg, ErrInvalidAuditStage)
+	return AuditStage(v), err
+}
+func (s AuditStage) AppendText(b []byte) ([]byte, error) {
+	return appendEventEnum(b, uint8(s), nmAuditStg, ErrInvalidAuditStage)
+}
+func (s AuditStage) MarshalText() ([]byte, error) { return s.AppendText(nil) }
+func (s *AuditStage) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(s), t, nmAuditStg, ErrInvalidAuditStage)
+}
+func (a PoolEventAction) IsValid() bool  { return eOk(uint8(a), nmPoolAct) }
+func (a PoolEventAction) IsZero() bool   { return a == PoolActionInvalid }
+func (a PoolEventAction) String() string { return eStr(uint8(a), nmPoolAct) }
+func ParsePoolEventAction(s string) (PoolEventAction, error) {
+	v, err := parseEventEnum(s, nmPoolAct, ErrInvalidPoolAction)
+	return PoolEventAction(v), err
+}
+func (a PoolEventAction) AppendText(b []byte) ([]byte, error) {
+	return appendEventEnum(b, uint8(a), nmPoolAct, ErrInvalidPoolAction)
+}
+func (a PoolEventAction) MarshalText() ([]byte, error) { return a.AppendText(nil) }
+func (a *PoolEventAction) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(a), t, nmPoolAct, ErrInvalidPoolAction)
+}
+func (d DiagnosticScope) IsValid() bool  { return eOk(uint8(d), nmDiagScope) }
+func (d DiagnosticScope) IsZero() bool   { return d == DiagnosticScopeInvalid }
+func (d DiagnosticScope) String() string { return eStr(uint8(d), nmDiagScope) }
+func ParseDiagnosticScope(s string) (DiagnosticScope, error) {
+	v, err := parseEventEnum(s, nmDiagScope, ErrInvalidDiagnosticScope)
+	return DiagnosticScope(v), err
 }
 func (d DiagnosticScope) AppendText(b []byte) ([]byte, error) {
-	return eA(b, d, ErrInvalidDiagnosticScope)
+	return appendEventEnum(b, uint8(d), nmDiagScope, ErrInvalidDiagnosticScope)
 }
-func (d DiagnosticScope) MarshalText() ([]byte, error)         { return d.AppendText(nil) }
-func (d *DiagnosticScope) UnmarshalText(t []byte) error        { return eU(d, t, ErrInvalidDiagnosticScope) }
-func (m FSMMachineKind) IsValid() bool                         { return eOk(uint8(m), nmFSMMach) }
-func (m FSMMachineKind) IsZero() bool                          { return m == FSMMachineInvalid }
-func (m FSMMachineKind) String() string                        { return eStr(uint8(m), nmFSMMach) }
-func ParseFSMMachineKind(s string) (v FSMMachineKind, e error) { return eP(s, v, ErrInvalidFSMMachine) }
-func (m FSMMachineKind) AppendText(b []byte) ([]byte, error)   { return eA(b, m, ErrInvalidFSMMachine) }
-func (m FSMMachineKind) MarshalText() ([]byte, error)          { return m.AppendText(nil) }
-func (m *FSMMachineKind) UnmarshalText(t []byte) error         { return eU(m, t, ErrInvalidFSMMachine) }
+func (d DiagnosticScope) MarshalText() ([]byte, error) { return d.AppendText(nil) }
+func (d *DiagnosticScope) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(d), t, nmDiagScope, ErrInvalidDiagnosticScope)
+}
+func (m FSMMachineKind) IsValid() bool  { return eOk(uint8(m), nmFSMMach) }
+func (m FSMMachineKind) IsZero() bool   { return m == FSMMachineInvalid }
+func (m FSMMachineKind) String() string { return eStr(uint8(m), nmFSMMach) }
+func ParseFSMMachineKind(s string) (FSMMachineKind, error) {
+	v, err := parseEventEnum(s, nmFSMMach, ErrInvalidFSMMachine)
+	return FSMMachineKind(v), err
+}
+func (m FSMMachineKind) AppendText(b []byte) ([]byte, error) {
+	return appendEventEnum(b, uint8(m), nmFSMMach, ErrInvalidFSMMachine)
+}
+func (m FSMMachineKind) MarshalText() ([]byte, error) { return m.AppendText(nil) }
+func (m *FSMMachineKind) UnmarshalText(t []byte) error {
+	return unmarshalEventEnum((*uint8)(m), t, nmFSMMach, ErrInvalidFSMMachine)
+}
 
 type EventMetaSpec struct {
 	TraceID     security.TraceID
@@ -297,16 +346,28 @@ func (m EventMeta) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !m.IsValid() {
 		return ErrInvalidEventMeta
 	}
+	t := m.occurredAt.UTC()
 	return jsonv2.MarshalEncode(enc, eventMetaWire{
-		TraceID: algebraic.Some(m.traceID), OperationID: m.opID,
-		OccurredAt: algebraic.Some(m.occurredAt.UTC()), Seq: m.seq, NodeID: m.nodeID,
+		TraceID: &m.traceID, OperationID: m.opID,
+		OccurredAt: &t, Seq: m.seq, NodeID: m.nodeID,
 	})
 }
 func (m *EventMeta) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(m, dec, ErrInvalidEventMeta, func(w eventMetaWire) (EventMeta, error) {
-		if w.TraceID.IsNone() || w.OccurredAt.IsNone() {
-			return EventMeta{}, missingFieldErr(ErrInvalidEventMeta, "trace_id/occurred_at")
-		}
-		return NewEventMeta(EventMetaSpec{optVal(w.TraceID), w.OperationID, optVal(w.OccurredAt), w.Seq, w.NodeID})
-	})
+	if m == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*m = EventMeta{}
+	var w eventMetaWire
+	if err := decodeJSONWireNoNull(dec, &w, ErrInvalidEventMeta); err != nil {
+		return err
+	}
+	if w.TraceID == nil || w.OccurredAt == nil {
+		return missingFieldErr(ErrInvalidEventMeta, "trace_id/occurred_at")
+	}
+	parsed, err := NewEventMeta(EventMetaSpec{*w.TraceID, w.OperationID, *w.OccurredAt, w.Seq, w.NodeID})
+	if err != nil {
+		return err
+	}
+	*m = parsed
+	return nil
 }

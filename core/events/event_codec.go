@@ -7,6 +7,9 @@ import (
 	"fmt"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
+	"github.com/wentf9/xops-cli/core/domain/fsm"
+	"github.com/wentf9/xops-cli/core/domain/playbook"
+	"github.com/wentf9/xops-cli/core/domain/security"
 )
 
 //xops:opaque
@@ -57,7 +60,7 @@ func MarshalEvent(ev Event) ([]byte, error) {
 }
 
 func UnmarshalEvent(data []byte) (Event, error) {
-	return decodeExactJSON(data, UnmarshalEventFrom, ErrInvalidEvent)
+	return decodeExactEventJSON(data)
 }
 
 func MarshalEventTo(enc *jsontext.Encoder, ev Event) error {
@@ -93,81 +96,85 @@ func UnmarshalEventFrom(dec *jsontext.Decoder) (Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeEventByKind(kind, raw)
+	ev, err := decodeEventByKind(kind, raw)
+	if err != nil {
+		return nil, err
+	}
+	return ev, nil
 }
 
 func encodeEventWire(ev Event) (any, error) {
 	switch v := ev.(type) {
 	case *OperationStartedEvent:
 		return opStartedWire{
-			Kind:       algebraic.Some(EventKindOperationStarted),
-			Meta:       algebraic.Some(v.meta),
-			Capability: algebraic.Some(v.capability),
-			Tool:       algebraic.Some(v.tool),
-			Action:     algebraic.Some(v.action),
+			Kind:       kindPtr(EventKindOperationStarted),
+			Meta:       &v.meta,
+			Capability: &v.capability,
+			Tool:       &v.tool,
+			Action:     &v.action,
 			PlanDigest: v.planDigest,
 			Summary:    v.sum,
 		}, nil
 	case *OperationCompletedEvent:
 		return opCompletedWire{
-			Kind:       algebraic.Some(EventKindOperationCompleted),
-			Meta:       algebraic.Some(v.meta),
-			Capability: algebraic.Some(v.capability),
+			Kind:       kindPtr(EventKindOperationCompleted),
+			Meta:       &v.meta,
+			Capability: &v.capability,
 			Duration:   algebraic.Some(v.duration),
 			Outcome:    optOutcomeToBox(v.outcome),
-			Succeeded:  algebraic.Some(v.succeeded),
+			Succeeded:  &v.succeeded,
 			Code:       v.code,
 			Message:    v.message,
 		}, nil
 	case *OutputChunkEvent:
-		dataOpt := algebraic.None[[]byte]()
+		var dataPtr *[]byte
 		if len(v.data) > 0 {
-			dataOpt = algebraic.Some(v.data)
+			dataPtr = &v.data
 		}
 		return outputChunkWire{
-			Kind:       algebraic.Some(EventKindOutputChunk),
-			Meta:       algebraic.Some(v.meta),
-			Stream:     algebraic.Some(v.stream),
-			ChunkIndex: algebraic.Some(v.chunkIndex),
-			Data:       dataOpt,
+			Kind:       kindPtr(EventKindOutputChunk),
+			Meta:       &v.meta,
+			Stream:     &v.stream,
+			ChunkIndex: &v.chunkIndex,
+			Data:       dataPtr,
 			Truncated:  v.truncated,
 		}, nil
 	case *StepEvent:
 		return stepEventWire{
-			Kind:       algebraic.Some(EventKindStep),
-			Meta:       algebraic.Some(v.meta),
+			Kind:       kindPtr(EventKindStep),
+			Meta:       &v.meta,
 			PlaybookID: v.playbookID,
-			StepID:     algebraic.Some(v.stepID),
-			Status:     algebraic.Some(v.status),
+			StepID:     &v.stepID,
+			Status:     &v.status,
 			Duration:   algebraic.Some(v.duration),
 			Outcome:    optOutcomeToBox(v.outcome),
 			Message:    v.message,
 		}, nil
 	case *FSMTransitionEvent:
 		return fsmTransitionWire{
-			Kind:      algebraic.Some(EventKindFSMTransition),
-			Meta:      algebraic.Some(v.meta),
-			Machine:   algebraic.Some(v.machine),
-			FromState: algebraic.Some(v.fromState),
-			ToState:   algebraic.Some(v.toState),
-			EventName: algebraic.Some(v.eventName),
+			Kind:      kindPtr(EventKindFSMTransition),
+			Meta:      &v.meta,
+			Machine:   &v.machine,
+			FromState: &v.fromState,
+			ToState:   &v.toState,
+			EventName: &v.eventName,
 			Detail:    v.detail,
 			Terminal:  v.terminal,
 		}, nil
 	case *ApprovalChallengeEvent:
 		return approvalChallengeWire{
-			Kind:      algebraic.Some(EventKindApprovalChallenge),
-			Meta:      algebraic.Some(v.meta),
-			Envelope:  algebraic.Some(v.envelope),
-			Phase:     algebraic.Some(v.phase),
+			Kind:      kindPtr(EventKindApprovalChallenge),
+			Meta:      &v.meta,
+			Envelope:  &v.envelope,
+			Phase:     &v.phase,
 			Escalated: v.escalated,
 			Reason:    v.reason,
 		}, nil
 	case *TransferProgressEvent:
 		return transferProgressWire{
-			Kind: algebraic.Some(EventKindTransferProgress), Meta: algebraic.Some(v.meta),
-			TransferID: algebraic.Some(v.transferID), Direction: algebraic.Some(v.direction),
-			BytesTransferred: algebraic.Some(v.bytesTransferred), TotalBytes: v.totalBytes,
+			Kind: kindPtr(EventKindTransferProgress), Meta: &v.meta,
+			TransferID: &v.transferID, Direction: &v.direction,
+			BytesTransferred: &v.bytesTransferred, TotalBytes: v.totalBytes,
 			ChunksCompleted: v.chunksCompleted, Elapsed: algebraic.Some(v.elapsed),
 			RateBytesPerSec: v.rateBytesPerSec, Stage: v.stage,
 			FilePath: v.filePath, FileBytesTransferred: v.fileBytesTransferred,
@@ -176,23 +183,23 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *MetricSampleEvent:
 		return metricSampleWire{
-			Kind:       algebraic.Some(EventKindMetricSample),
-			Meta:       algebraic.Some(v.meta),
-			MetricName: algebraic.Some(v.metricName),
+			Kind:       kindPtr(EventKindMetricSample),
+			Meta:       &v.meta,
+			MetricName: &v.metricName,
 			Unit:       v.unit,
-			Value:      algebraic.Some(v.value),
+			Value:      &v.value,
 			Interval:   algebraic.Some(v.interval),
 			Labels:     v.labels,
 		}, nil
 	case *AuditRecordEvent:
 		return auditRecordWire{
-			Kind:              algebraic.Some(EventKindAuditRecord),
-			Meta:              algebraic.Some(v.meta),
-			Stage:             algebraic.Some(v.stage),
-			ProcessInstanceID: algebraic.Some(v.processInstanceID),
-			Capability:        algebraic.Some(v.capability),
-			Decision:          algebraic.Some(decisionJSONBox{Value: v.decision}),
-			Risk:              algebraic.Some(v.risk),
+			Kind:              kindPtr(EventKindAuditRecord),
+			Meta:              &v.meta,
+			Stage:             &v.stage,
+			ProcessInstanceID: &v.processInstanceID,
+			Capability:        &v.capability,
+			Decision:          &decisionJSONBox{Value: v.decision},
+			Risk:              &v.risk,
 			Binding:           v.binding,
 			Outcome:           optOutcomeToBox(v.outcome),
 			Duration:          algebraic.Some(v.duration),
@@ -200,9 +207,9 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *PoolStateEvent:
 		return poolStateWire{
-			Kind:         algebraic.Some(EventKindPoolState),
-			Meta:         algebraic.Some(v.meta),
-			Action:       algebraic.Some(v.action),
+			Kind:         kindPtr(EventKindPoolState),
+			Meta:         &v.meta,
+			Action:       &v.action,
 			PlanDigest:   v.planDigest,
 			HopDigest:    v.hopDigest,
 			Endpoint:     v.endpoint,
@@ -215,21 +222,21 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *DiagnosticEvent:
 		return diagnosticWire{
-			Kind:     algebraic.Some(EventKindDiagnostic),
-			Meta:     algebraic.Some(v.meta),
-			Scope:    algebraic.Some(v.scope),
-			Severity: algebraic.Some(v.severity),
+			Kind:     kindPtr(EventKindDiagnostic),
+			Meta:     &v.meta,
+			Scope:    &v.scope,
+			Severity: &v.severity,
 			Code:     v.code,
-			Message:  algebraic.Some(v.message),
+			Message:  &v.message,
 			Attrs:    v.attrs,
 		}, nil
 	case *BusDroppedEvent:
 		return busDroppedWire{
-			Kind:         algebraic.Some(EventKindBusDropped),
-			Meta:         algebraic.Some(v.meta),
-			Scope:        algebraic.Some(v.scope),
-			DroppedTotal: algebraic.Some(v.droppedTotal),
-			DroppedDelta: algebraic.Some(v.droppedDelta),
+			Kind:         kindPtr(EventKindBusDropped),
+			Meta:         &v.meta,
+			Scope:        &v.scope,
+			DroppedTotal: &v.droppedTotal,
+			DroppedDelta: &v.droppedDelta,
 			Reason:       v.reason,
 		}, nil
 	default:
@@ -238,113 +245,211 @@ func encodeEventWire(ev Event) (any, error) {
 }
 
 func decodeEventByKind(kind EventKind, raw jsontext.Value) (Event, error) {
+	var (
+		ev  Event
+		err error
+	)
 	switch kind {
 	case EventKindOperationStarted:
-		return decodeStrictWire(raw, decodeOpStartedWire)
+		ev, err = decodeOpStartedWire(raw)
 	case EventKindOperationCompleted:
-		return decodeStrictWire(raw, decodeOpCompletedWire)
+		ev, err = decodeOpCompletedWire(raw)
 	case EventKindOutputChunk:
-		return decodeStrictWire(raw, decodeOutputChunkWire)
+		ev, err = decodeOutputChunkWire(raw)
 	case EventKindStep:
-		return decodeStrictWire(raw, decodeStepWire)
+		ev, err = decodeStepWire(raw)
 	case EventKindFSMTransition:
-		return decodeStrictWire(raw, decodeFSMTransitionWire)
+		ev, err = decodeFSMTransitionWire(raw)
 	case EventKindApprovalChallenge:
-		return decodeStrictWire(raw, decodeApprovalChallengeWire)
+		ev, err = decodeApprovalChallengeWire(raw)
 	case EventKindTransferProgress:
-		return decodeStrictWire(raw, decodeTransferProgressWire)
+		ev, err = decodeTransferProgressWire(raw)
 	case EventKindMetricSample:
-		return decodeStrictWire(raw, decodeMetricSampleWire)
+		ev, err = decodeMetricSampleWire(raw)
 	case EventKindAuditRecord:
-		return decodeStrictWire(raw, decodeAuditRecordWire)
+		ev, err = decodeAuditRecordWire(raw)
 	case EventKindPoolState:
-		return decodeStrictWire(raw, decodePoolStateWire)
+		ev, err = decodePoolStateWire(raw)
 	case EventKindDiagnostic:
-		return decodeStrictWire(raw, decodeDiagnosticWire)
+		ev, err = decodeDiagnosticWire(raw)
 	case EventKindBusDropped:
-		return decodeStrictWire(raw, decodeBusDroppedWire)
+		ev, err = decodeBusDroppedWire(raw)
 	default:
 		return nil, fmt.Errorf("%w: unknown event_kind: %d", ErrInvalidEventKind, uint64(kind))
 	}
-}
-
-func decodeStrictWire[W any, E Event](raw jsontext.Value, build func(W) (E, error)) (Event, error) {
-	w, err := unmarshalStrictWire[W](raw)
 	if err != nil {
 		return nil, err
 	}
-	return build(w)
+	return ev, nil
 }
 
-func decodeOpStartedWire(w opStartedWire) (*OperationStartedEvent, error) {
-	return NewOperationStartedEvent(OperationStartedSpec{optVal(w.Meta), optVal(w.Capability), optVal(w.Tool), optVal(w.Action), w.PlanDigest, w.Summary})
+func decodeOpStartedWire(raw jsontext.Value) (*OperationStartedEvent, error) {
+	var w opStartedWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	return NewOperationStartedEvent(OperationStartedSpec{derefEventMeta(w.Meta), derefCapKind(w.Capability), derefStr(w.Tool), derefStr(w.Action), w.PlanDigest, w.Summary})
 }
-func decodeOpCompletedWire(w opCompletedWire) (*OperationCompletedEvent, error) {
-	if w.Duration.IsNone() || w.Succeeded.IsNone() {
+func decodeOpCompletedWire(raw jsontext.Value) (*OperationCompletedEvent, error) {
+	var w opCompletedWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	dur, ok := w.Duration.Get()
+	if !ok || w.Succeeded == nil {
 		return nil, missingFieldErr(ErrInvalidEvent, "duration/succeeded")
 	}
-	return NewOperationCompletedEvent(OperationCompletedSpec{optVal(w.Meta), optVal(w.Capability), optVal(w.Duration), optOutcomeFromBox(w.Outcome), optVal(w.Succeeded), w.Code, w.Message})
+	return NewOperationCompletedEvent(OperationCompletedSpec{derefEventMeta(w.Meta), derefCapKind(w.Capability), dur, optOutcomeFromBox(w.Outcome), *w.Succeeded, w.Code, w.Message})
 }
-func decodeOutputChunkWire(w outputChunkWire) (*OutputChunkEvent, error) {
-	if w.ChunkIndex.IsNone() {
+func decodeOutputChunkWire(raw jsontext.Value) (*OutputChunkEvent, error) {
+	var w outputChunkWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	if w.ChunkIndex == nil {
 		return nil, missingFieldErr(ErrInvalidEvent, "chunk_index")
 	}
-	return NewOutputChunkEvent(OutputChunkSpec{optVal(w.Meta), optVal(w.Stream), optVal(w.ChunkIndex), optVal(w.Data), w.Truncated})
+	var stream OutputStreamKind
+	if w.Stream != nil {
+		stream = *w.Stream
+	}
+	var data []byte
+	if w.Data != nil {
+		data = *w.Data
+	}
+	return NewOutputChunkEvent(OutputChunkSpec{derefEventMeta(w.Meta), stream, *w.ChunkIndex, data, w.Truncated})
 }
-func decodeStepWire(w stepEventWire) (*StepEvent, error) {
-	if w.Duration.IsNone() {
+func decodeStepWire(raw jsontext.Value) (*StepEvent, error) {
+	var w stepEventWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	dur, ok := w.Duration.Get()
+	if !ok {
 		return nil, missingFieldErr(ErrInvalidEvent, "duration")
 	}
-	return NewStepEvent(StepEventSpec{optVal(w.Meta), w.PlaybookID, optVal(w.StepID), optVal(w.Status), optVal(w.Duration), optOutcomeFromBox(w.Outcome), w.Message})
+	var stepID playbook.StepID
+	if w.StepID != nil {
+		stepID = *w.StepID
+	}
+	var status playbook.StepStatus
+	if w.Status != nil {
+		status = *w.Status
+	}
+	return NewStepEvent(StepEventSpec{derefEventMeta(w.Meta), w.PlaybookID, stepID, status, dur, optOutcomeFromBox(w.Outcome), w.Message})
 }
-func decodeFSMTransitionWire(w fsmTransitionWire) (*FSMTransitionEvent, error) {
-	return NewFSMTransitionEvent(FSMTransitionSpec{optVal(w.Meta), optVal(w.Machine), optVal(w.FromState), optVal(w.ToState), optVal(w.EventName), w.Detail, w.Terminal})
+func decodeFSMTransitionWire(raw jsontext.Value) (*FSMTransitionEvent, error) {
+	var w fsmTransitionWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	var machine FSMMachineKind
+	if w.Machine != nil {
+		machine = *w.Machine
+	}
+	return NewFSMTransitionEvent(FSMTransitionSpec{derefEventMeta(w.Meta), machine, derefStr(w.FromState), derefStr(w.ToState), derefStr(w.EventName), w.Detail, w.Terminal})
 }
-func decodeApprovalChallengeWire(w approvalChallengeWire) (*ApprovalChallengeEvent, error) {
-	return NewApprovalChallengeEvent(ApprovalChallengeSpec{optVal(w.Meta), optVal(w.Envelope), optVal(w.Phase), w.Escalated, w.Reason})
+func decodeApprovalChallengeWire(raw jsontext.Value) (*ApprovalChallengeEvent, error) {
+	var w approvalChallengeWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	var env security.ApprovalEnvelope
+	if w.Envelope != nil {
+		env = *w.Envelope
+	}
+	var phase fsm.ApprovalPhase
+	if w.Phase != nil {
+		phase = *w.Phase
+	}
+	return NewApprovalChallengeEvent(ApprovalChallengeSpec{derefEventMeta(w.Meta), env, phase, w.Escalated, w.Reason})
 }
-func decodeTransferProgressWire(w transferProgressWire) (*TransferProgressEvent, error) {
-	if w.BytesTransferred.IsNone() || w.Elapsed.IsNone() {
+func decodeTransferProgressWire(raw jsontext.Value) (*TransferProgressEvent, error) {
+	var w transferProgressWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	elapsed, ok := w.Elapsed.Get()
+	if w.BytesTransferred == nil || !ok {
 		return nil, missingFieldErr(ErrInvalidEvent, "bytes_transferred/elapsed")
 	}
+	var tid security.OperationID
+	if w.TransferID != nil {
+		tid = *w.TransferID
+	}
+	var dir fsm.TransferDirection
+	if w.Direction != nil {
+		dir = *w.Direction
+	}
 	return NewTransferProgressEvent(TransferProgressSpec{
-		Meta: optVal(w.Meta), TransferID: optVal(w.TransferID), Direction: optVal(w.Direction),
-		BytesTransferred: optVal(w.BytesTransferred), TotalBytes: w.TotalBytes, ChunksCompleted: w.ChunksCompleted,
-		Elapsed: optVal(w.Elapsed), RateBytesPerSec: w.RateBytesPerSec, Stage: w.Stage,
+		Meta: derefEventMeta(w.Meta), TransferID: tid, Direction: dir,
+		BytesTransferred: *w.BytesTransferred, TotalBytes: w.TotalBytes, ChunksCompleted: w.ChunksCompleted,
+		Elapsed: elapsed, RateBytesPerSec: w.RateBytesPerSec, Stage: w.Stage,
 		FilePath: w.FilePath, FileBytesTransferred: w.FileBytesTransferred, FileTotalBytes: w.FileTotalBytes,
 		FilesCompleted: w.FilesCompleted, FilesTotal: w.FilesTotal,
 	})
 }
-func decodeMetricSampleWire(w metricSampleWire) (*MetricSampleEvent, error) {
-	if w.Value.IsNone() || w.Interval.IsNone() {
+func decodeMetricSampleWire(raw jsontext.Value) (*MetricSampleEvent, error) {
+	var w metricSampleWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	interval, ok := w.Interval.Get()
+	if w.Value == nil || !ok {
 		return nil, missingFieldErr(ErrInvalidEvent, "value/interval")
 	}
-	return NewMetricSampleEvent(MetricSampleSpec{optVal(w.Meta), optVal(w.MetricName), w.Unit, optVal(w.Value), optVal(w.Interval), w.Labels})
+	return NewMetricSampleEvent(MetricSampleSpec{derefEventMeta(w.Meta), derefStr(w.MetricName), w.Unit, *w.Value, interval, w.Labels})
 }
-func decodeAuditRecordWire(w auditRecordWire) (*AuditRecordEvent, error) {
-	if w.Duration.IsNone() {
+func decodeAuditRecordWire(raw jsontext.Value) (*AuditRecordEvent, error) {
+	var w auditRecordWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	dur, ok := w.Duration.Get()
+	if !ok {
 		return nil, missingFieldErr(ErrInvalidEvent, "duration")
 	}
+	var stage AuditStage
+	if w.Stage != nil {
+		stage = *w.Stage
+	}
+	var decision security.GuardrailDecision
+	if w.Decision != nil {
+		decision = w.Decision.Value
+	}
+	var risk security.RiskLevel
+	if w.Risk != nil {
+		risk = *w.Risk
+	}
 	return NewAuditRecordEvent(AuditRecordSpec{
-		optVal(w.Meta),
-		optVal(w.Stage),
-		optVal(w.ProcessInstanceID),
-		optVal(w.Capability),
-		optVal(w.Decision).Value,
-		optVal(w.Risk),
+		derefEventMeta(w.Meta),
+		stage,
+		derefStr(w.ProcessInstanceID),
+		derefCapKind(w.Capability),
+		decision,
+		risk,
 		w.Binding,
 		optOutcomeFromBox(w.Outcome),
-		optVal(w.Duration),
+		dur,
 		w.Reason,
 	})
 }
-func decodePoolStateWire(w poolStateWire) (*PoolStateEvent, error) {
-	if w.Latency.IsNone() {
+func decodePoolStateWire(raw jsontext.Value) (*PoolStateEvent, error) {
+	var w poolStateWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	latency, ok := w.Latency.Get()
+	if !ok {
 		return nil, missingFieldErr(ErrInvalidEvent, "latency")
 	}
+	var action PoolEventAction
+	if w.Action != nil {
+		action = *w.Action
+	}
 	return NewPoolStateEvent(PoolStateSpec{
-		optVal(w.Meta),
-		optVal(w.Action),
+		derefEventMeta(w.Meta),
+		action,
 		w.PlanDigest,
 		w.HopDigest,
 		w.Endpoint,
@@ -352,38 +457,38 @@ func decodePoolStateWire(w poolStateWire) (*PoolStateEvent, error) {
 		w.HandleID,
 		w.Generation,
 		w.ActiveLeases,
-		optVal(w.Latency),
+		latency,
 		w.Detail,
 	})
 }
-func decodeDiagnosticWire(w diagnosticWire) (*DiagnosticEvent, error) {
-	return NewDiagnosticEvent(DiagnosticSpec{optVal(w.Meta), optVal(w.Scope), optVal(w.Severity), w.Code, optVal(w.Message), w.Attrs})
+func decodeDiagnosticWire(raw jsontext.Value) (*DiagnosticEvent, error) {
+	var w diagnosticWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	var sev Severity
+	if w.Severity != nil {
+		sev = *w.Severity
+	}
+	return NewDiagnosticEvent(DiagnosticSpec{derefEventMeta(w.Meta), derefDiagScope(w.Scope), sev, w.Code, derefStr(w.Message), w.Attrs})
 }
-func decodeBusDroppedWire(w busDroppedWire) (*BusDroppedEvent, error) {
-	return NewBusDroppedEvent(BusDroppedSpec{optVal(w.Meta), optVal(w.Scope), optVal(w.DroppedTotal), optVal(w.DroppedDelta), w.Reason})
+func decodeBusDroppedWire(raw jsontext.Value) (*BusDroppedEvent, error) {
+	var w busDroppedWire
+	if err := unmarshalStrictWire(raw, &w); err != nil {
+		return nil, err
+	}
+	return NewBusDroppedEvent(BusDroppedSpec{derefEventMeta(w.Meta), derefDiagScope(w.Scope), derefUint64(w.DroppedTotal), derefUint64(w.DroppedDelta), w.Reason})
 }
 
-func uEv[T any, P interface {
-	*T
-	Event
-}](dst P, dec *jsontext.Decoder, want EventKind) error {
-	if dst == nil || dec == nil {
-		return ErrNilReceiver
-	}
-	*dst = algebraic.Zero[T]()
+func unmarshalEventKind(dec *jsontext.Decoder, want EventKind) (Event, error) {
 	ev, err := UnmarshalEventFrom(dec)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if ev.Kind() != want {
-		return fmt.Errorf("%w: kind mismatch: expected %s, got %s", ErrInvalidEventKind, want.String(), ev.Kind().String())
+		return nil, fmt.Errorf("%w: kind mismatch: expected %s, got %s", ErrInvalidEventKind, want.String(), ev.Kind().String())
 	}
-	typed, ok := ev.(P)
-	if !ok || typed == nil {
-		return ErrInvalidEvent
-	}
-	*dst = *typed
-	return nil
+	return ev, nil
 }
 
 func mEv(enc *jsontext.Encoder, ev Event) error { return MarshalEventTo(enc, ev) }
@@ -417,47 +522,205 @@ var (
 
 func (e OperationStartedEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *OperationStartedEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindOperationStarted)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = OperationStartedEvent{}
+	ev, err := unmarshalEventKind(d, EventKindOperationStarted)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*OperationStartedEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e OperationCompletedEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *OperationCompletedEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindOperationCompleted)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = OperationCompletedEvent{}
+	ev, err := unmarshalEventKind(d, EventKindOperationCompleted)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*OperationCompletedEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e OutputChunkEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *OutputChunkEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindOutputChunk)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = OutputChunkEvent{}
+	ev, err := unmarshalEventKind(d, EventKindOutputChunk)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*OutputChunkEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
-func (e StepEvent) MarshalJSONTo(enc *jsontext.Encoder) error          { return mEv(enc, &e) }
-func (e *StepEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error       { return uEv(e, d, EventKindStep) }
+func (e StepEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
+func (e *StepEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = StepEvent{}
+	ev, err := unmarshalEventKind(d, EventKindStep)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*StepEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
+}
 func (e FSMTransitionEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *FSMTransitionEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindFSMTransition)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = FSMTransitionEvent{}
+	ev, err := unmarshalEventKind(d, EventKindFSMTransition)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*FSMTransitionEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e ApprovalChallengeEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *ApprovalChallengeEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindApprovalChallenge)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = ApprovalChallengeEvent{}
+	ev, err := unmarshalEventKind(d, EventKindApprovalChallenge)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*ApprovalChallengeEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e TransferProgressEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *TransferProgressEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindTransferProgress)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = TransferProgressEvent{}
+	ev, err := unmarshalEventKind(d, EventKindTransferProgress)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*TransferProgressEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e MetricSampleEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *MetricSampleEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindMetricSample)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = MetricSampleEvent{}
+	ev, err := unmarshalEventKind(d, EventKindMetricSample)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*MetricSampleEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e AuditRecordEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *AuditRecordEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindAuditRecord)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = AuditRecordEvent{}
+	ev, err := unmarshalEventKind(d, EventKindAuditRecord)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*AuditRecordEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e PoolStateEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *PoolStateEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindPoolState)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = PoolStateEvent{}
+	ev, err := unmarshalEventKind(d, EventKindPoolState)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*PoolStateEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e DiagnosticEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *DiagnosticEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindDiagnostic)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = DiagnosticEvent{}
+	ev, err := unmarshalEventKind(d, EventKindDiagnostic)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*DiagnosticEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }
 func (e BusDroppedEvent) MarshalJSONTo(enc *jsontext.Encoder) error { return mEv(enc, &e) }
 func (e *BusDroppedEvent) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return uEv(e, d, EventKindBusDropped)
+	if e == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*e = BusDroppedEvent{}
+	ev, err := unmarshalEventKind(d, EventKindBusDropped)
+	if err != nil {
+		return err
+	}
+	typed, ok := ev.(*BusDroppedEvent)
+	if !ok || typed == nil {
+		return ErrInvalidEvent
+	}
+	*e = *typed
+	return nil
 }

@@ -62,8 +62,23 @@ func (i LocalIdentityInfo) ApplyToTokenContext(base option.TokenContext) option.
 	}
 	return base
 }
-func (i LocalIdentityInfo) MarshalJSONTo(e jEnc) error      { return enc(e, i.IsValid(), i.s) }
-func (i *LocalIdentityInfo) UnmarshalJSONFrom(c jDec) error { return dec(i, c, NewLocalIdentityInfo) }
+func (i LocalIdentityInfo) MarshalJSONTo(e jEnc) error { return enc(e, i.IsValid(), i.s) }
+func (i *LocalIdentityInfo) UnmarshalJSONFrom(c jDec) error {
+	if i == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*i = LocalIdentityInfo{}
+	var w LocalIdentityInfoSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewLocalIdentityInfo(w)
+	if err != nil {
+		return err
+	}
+	*i = v
+	return nil
+}
 
 type ProcessSpecInput struct {
 	Command        string                               `json:"command"`
@@ -121,10 +136,26 @@ func (p ProcessSpec) Equal(o ProcessSpec) bool {
 	) && p.maxOutputBytes == o.maxOutputBytes
 }
 func (p ProcessSpec) MarshalJSONTo(e jEnc) error {
-	return enc(e, p.IsValid(), ProcessSpecInput{p.command, p.args, p.workDir, p.Env(), p.timeout, someOpt(p.maxOutputBytes)})
+	return enc(e, p.IsValid(), ProcessSpecInput{p.command, p.args, p.workDir, p.Env(), p.timeout, algebraic.Some(p.maxOutputBytes)})
 }
 func (p *ProcessSpec) UnmarshalJSONFrom(c jDec) error {
-	return decReq(p, c, ErrInvalidArgument, "max_output_bytes", func(w ProcessSpecInput) bool { return w.MaxOutputBytes.IsSome() }, NewProcessSpec)
+	if p == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*p = ProcessSpec{}
+	var w ProcessSpecInput
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.MaxOutputBytes.IsNone() {
+		return missingField(ErrInvalidArgument, "max_output_bytes")
+	}
+	v, err := NewProcessSpec(w)
+	if err != nil {
+		return err
+	}
+	*p = v
+	return nil
 }
 
 type ProcessResultSpec struct {
@@ -198,7 +229,20 @@ func (s TerminalSize) MarshalJSONTo(e jEnc) error {
 	return encE(e, s.IsValid(), ErrInvalidTTYSize, termSizeWire{Cols: s.cols, Rows: s.rows})
 }
 func (s *TerminalSize) UnmarshalJSONFrom(c jDec) error {
-	return decE(s, c, ErrInvalidTTYSize, func(w termSizeWire) (TerminalSize, error) { return NewTerminalSize(w.Cols, w.Rows) })
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = TerminalSize{}
+	var w termSizeWire
+	if err := decodeJSONWireNoNull(c, &w, ErrInvalidTTYSize); err != nil {
+		return err
+	}
+	v, err := NewTerminalSize(w.Cols, w.Rows)
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
 }
 
 type DiagnosticRecordSpec struct {
@@ -245,8 +289,23 @@ func (r DiagnosticRecord) Equal(o DiagnosticRecord) bool {
 		optEqualFunc(r.s.TraceID, o.s.TraceID, security.TraceID.Equal) &&
 		r.s.HostLabel == o.s.HostLabel && r.s.Message == o.s.Message
 }
-func (r DiagnosticRecord) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *DiagnosticRecord) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewDiagnosticRecord) }
+func (r DiagnosticRecord) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *DiagnosticRecord) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = DiagnosticRecord{}
+	var w DiagnosticRecordSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewDiagnosticRecord(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type Timer interface {
 	C() <-chan time.Time

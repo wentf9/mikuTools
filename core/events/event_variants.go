@@ -355,7 +355,7 @@ type fsmStateToken interface {
 	String() string
 }
 
-func newTypedFSMTransition[S, K fsmStateToken](meta EventMeta, m FSMMachineKind, from, to S, evOk bool, evKind K, detail string, terminal bool) (*FSMTransitionEvent, error) {
+func newTypedFSMTransition(meta EventMeta, m FSMMachineKind, from, to fsmStateToken, evOk bool, evKind fsmStateToken, detail string, terminal bool) (*FSMTransitionEvent, error) {
 	if !from.IsValid() || !to.IsValid() || !evOk {
 		return nil, fieldErr(ErrInvalidEvent, m.String())
 	}

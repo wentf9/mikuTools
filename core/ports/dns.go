@@ -52,10 +52,25 @@ func (r SSHFPRecord) MarshalJSONTo(e jEnc) error {
 		Algorithm:       r.s.Algorithm,
 		FingerprintType: r.s.FingerprintType,
 		DigestB64:       base64.StdEncoding.EncodeToString(r.s.Digest),
-		Authenticated:   someOpt(r.s.Authenticated),
+		Authenticated:   &r.s.Authenticated,
 	})
 }
-func (r *SSHFPRecord) UnmarshalJSONFrom(c jDec) error { return dec(r, c, decodeSSHFPWire) }
+func (r *SSHFPRecord) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = SSHFPRecord{}
+	var w sshfpWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := decodeSSHFPWire(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type DNSLookupMetaSpec struct {
 	Source        domdns.DNSSourceKind

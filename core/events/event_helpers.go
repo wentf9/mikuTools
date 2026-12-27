@@ -24,108 +24,448 @@ func evKind(ev Event) EventKind   { k, _, _ := evBase(ev); return k }
 func evClass(ev Event) EventClass { _, c, _ := evBase(ev); return c }
 func evMeta(ev Event) EventMeta   { _, _, m := evBase(ev); return m }
 
-func snap[T any, P interface {
-	*T
-	IsValid() bool
-}](p P) T {
-	if p == nil || !p.IsValid() {
-		return algebraic.Zero[T]()
+func (e *OperationStartedEvent) Capability() (v security.CapabilityKind) {
+	if e.IsValid() {
+		v = e.capability
 	}
-	return *p
+	return v
 }
-
-func (e *OperationStartedEvent) Capability() security.CapabilityKind { return snap(e).capability }
-func (e *OperationStartedEvent) Tool() string                        { return snap(e).tool }
-func (e *OperationStartedEvent) Action() string                      { return snap(e).action }
-func (e *OperationStartedEvent) PlanDigest() algebraic.Option[plan.PlanDigest] {
-	return snap(e).planDigest
+func (e *OperationStartedEvent) Tool() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.tool
 }
-func (e *OperationStartedEvent) Summary() string                       { return snap(e).sum }
-func (e *OperationCompletedEvent) Capability() security.CapabilityKind { return snap(e).capability }
-func (e *OperationCompletedEvent) Duration() algebraic.Duration        { return snap(e).duration }
-func (e *OperationCompletedEvent) Outcome() algebraic.Option[execution.ExecutionOutcome] {
-	return snap(e).outcome
+func (e *OperationStartedEvent) Action() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.action
 }
-func (e *OperationCompletedEvent) Succeeded() bool                         { return e.IsValid() && e.succeeded }
-func (e *OperationCompletedEvent) Code() string                            { return snap(e).code }
-func (e *OperationCompletedEvent) Message() string                         { return snap(e).message }
-func (e *OutputChunkEvent) Stream() OutputStreamKind                       { return snap(e).stream }
-func (e *OutputChunkEvent) ChunkIndex() uint64                             { return snap(e).chunkIndex }
-func (e *OutputChunkEvent) Data() []byte                                   { return bytes.Clone(snap(e).data) }
-func (e *OutputChunkEvent) Truncated() bool                                { return e.IsValid() && e.truncated }
-func (e *StepEvent) PlaybookID() algebraic.Option[playbook.PlaybookID]     { return snap(e).playbookID }
-func (e *StepEvent) StepID() playbook.StepID                               { return snap(e).stepID }
-func (e *StepEvent) Status() playbook.StepStatus                           { return snap(e).status }
-func (e *StepEvent) Duration() algebraic.Duration                          { return snap(e).duration }
-func (e *StepEvent) Outcome() algebraic.Option[execution.ExecutionOutcome] { return snap(e).outcome }
-func (e *StepEvent) Message() string                                       { return snap(e).message }
-func (e *FSMTransitionEvent) Machine() FSMMachineKind                      { return snap(e).machine }
-func (e *FSMTransitionEvent) FromState() string                            { return snap(e).fromState }
-func (e *FSMTransitionEvent) ToState() string                              { return snap(e).toState }
-func (e *FSMTransitionEvent) EventName() string                            { return snap(e).eventName }
-func (e *FSMTransitionEvent) Detail() string                               { return snap(e).detail }
-func (e *FSMTransitionEvent) Terminal() bool                               { return e.IsValid() && e.terminal }
-func (e *ApprovalChallengeEvent) Envelope() security.ApprovalEnvelope      { return snap(e).envelope }
-func (e *ApprovalChallengeEvent) Phase() fsm.ApprovalPhase                 { return snap(e).phase }
-func (e *ApprovalChallengeEvent) Escalated() bool                          { return e.IsValid() && e.escalated }
-func (e *ApprovalChallengeEvent) Reason() string                           { return snap(e).reason }
-func (e *TransferProgressEvent) TransferID() security.OperationID          { return snap(e).transferID }
-func (e *TransferProgressEvent) Direction() fsm.TransferDirection          { return snap(e).direction }
-func (e *TransferProgressEvent) BytesTransferred() uint64                  { return snap(e).bytesTransferred }
-func (e *TransferProgressEvent) TotalBytes() uint64                        { return snap(e).totalBytes }
-func (e *TransferProgressEvent) ChunksCompleted() uint64                   { return snap(e).chunksCompleted }
-func (e *TransferProgressEvent) Elapsed() algebraic.Duration               { return snap(e).elapsed }
-func (e *TransferProgressEvent) RateBytesPerSec() uint64                   { return snap(e).rateBytesPerSec }
-func (e *TransferProgressEvent) Stage() string                             { return snap(e).stage }
-func (e *TransferProgressEvent) FilePath() string                          { return snap(e).filePath }
-func (e *TransferProgressEvent) FileBytesTransferred() uint64              { return snap(e).fileBytesTransferred }
-func (e *TransferProgressEvent) FileTotalBytes() uint64                    { return snap(e).fileTotalBytes }
-func (e *TransferProgressEvent) FilesCompleted() uint32                    { return snap(e).filesCompleted }
-func (e *TransferProgressEvent) FilesTotal() uint32                        { return snap(e).filesTotal }
-func (e *MetricSampleEvent) MetricName() string                            { return snap(e).metricName }
-func (e *MetricSampleEvent) Unit() string                                  { return snap(e).unit }
-func (e *MetricSampleEvent) Value() float64                                { return snap(e).value }
-func (e *MetricSampleEvent) Interval() algebraic.Duration                  { return snap(e).interval }
-func (e *MetricSampleEvent) Labels() map[string]string                     { return cloneStringMap(snap(e).labels) }
-func (e *AuditRecordEvent) Stage() AuditStage                              { return snap(e).stage }
-func (e *AuditRecordEvent) ProcessInstanceID() string                      { return snap(e).processInstanceID }
-func (e *AuditRecordEvent) Capability() security.CapabilityKind            { return snap(e).capability }
+func (e *OperationStartedEvent) PlanDigest() (v algebraic.Option[plan.PlanDigest]) {
+	if e.IsValid() {
+		v = e.planDigest
+	}
+	return v
+}
+func (e *OperationStartedEvent) Summary() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.sum
+}
+func (e *OperationCompletedEvent) Capability() (v security.CapabilityKind) {
+	if e.IsValid() {
+		v = e.capability
+	}
+	return v
+}
+func (e *OperationCompletedEvent) Duration() (v algebraic.Duration) {
+	if e.IsValid() {
+		v = e.duration
+	}
+	return v
+}
+func (e *OperationCompletedEvent) Outcome() (v algebraic.Option[execution.ExecutionOutcome]) {
+	if e.IsValid() {
+		v = e.outcome
+	}
+	return v
+}
+func (e *OperationCompletedEvent) Succeeded() bool { return e.IsValid() && e.succeeded }
+func (e *OperationCompletedEvent) Code() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.code
+}
+func (e *OperationCompletedEvent) Message() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.message
+}
+func (e *OutputChunkEvent) Stream() OutputStreamKind {
+	if !e.IsValid() {
+		return OutputStreamInvalid
+	}
+	return e.stream
+}
+func (e *OutputChunkEvent) ChunkIndex() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.chunkIndex
+}
+func (e *OutputChunkEvent) Data() []byte {
+	if !e.IsValid() {
+		return nil
+	}
+	return bytes.Clone(e.data)
+}
+func (e *OutputChunkEvent) Truncated() bool { return e.IsValid() && e.truncated }
+func (e *StepEvent) PlaybookID() (v algebraic.Option[playbook.PlaybookID]) {
+	if e.IsValid() {
+		v = e.playbookID
+	}
+	return v
+}
+func (e *StepEvent) StepID() (v playbook.StepID) {
+	if e.IsValid() {
+		v = e.stepID
+	}
+	return v
+}
+func (e *StepEvent) Status() (v playbook.StepStatus) {
+	if e.IsValid() {
+		v = e.status
+	}
+	return v
+}
+func (e *StepEvent) Duration() (v algebraic.Duration) {
+	if e.IsValid() {
+		v = e.duration
+	}
+	return v
+}
+func (e *StepEvent) Outcome() (v algebraic.Option[execution.ExecutionOutcome]) {
+	if e.IsValid() {
+		v = e.outcome
+	}
+	return v
+}
+func (e *StepEvent) Message() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.message
+}
+func (e *FSMTransitionEvent) Machine() FSMMachineKind {
+	if !e.IsValid() {
+		return FSMMachineInvalid
+	}
+	return e.machine
+}
+func (e *FSMTransitionEvent) FromState() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.fromState
+}
+func (e *FSMTransitionEvent) ToState() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.toState
+}
+func (e *FSMTransitionEvent) EventName() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.eventName
+}
+func (e *FSMTransitionEvent) Detail() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.detail
+}
+func (e *FSMTransitionEvent) Terminal() bool { return e.IsValid() && e.terminal }
+func (e *ApprovalChallengeEvent) Envelope() (v security.ApprovalEnvelope) {
+	if e.IsValid() {
+		v = e.envelope
+	}
+	return v
+}
+func (e *ApprovalChallengeEvent) Phase() (v fsm.ApprovalPhase) {
+	if e.IsValid() {
+		v = e.phase
+	}
+	return v
+}
+func (e *ApprovalChallengeEvent) Escalated() bool { return e.IsValid() && e.escalated }
+func (e *ApprovalChallengeEvent) Reason() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.reason
+}
+func (e *TransferProgressEvent) TransferID() (v security.OperationID) {
+	if e.IsValid() {
+		v = e.transferID
+	}
+	return v
+}
+func (e *TransferProgressEvent) Direction() (v fsm.TransferDirection) {
+	if e.IsValid() {
+		v = e.direction
+	}
+	return v
+}
+func (e *TransferProgressEvent) BytesTransferred() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.bytesTransferred
+}
+func (e *TransferProgressEvent) TotalBytes() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.totalBytes
+}
+func (e *TransferProgressEvent) ChunksCompleted() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.chunksCompleted
+}
+func (e *TransferProgressEvent) Elapsed() (v algebraic.Duration) {
+	if e.IsValid() {
+		v = e.elapsed
+	}
+	return v
+}
+func (e *TransferProgressEvent) RateBytesPerSec() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.rateBytesPerSec
+}
+func (e *TransferProgressEvent) Stage() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.stage
+}
+func (e *TransferProgressEvent) FilePath() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.filePath
+}
+func (e *TransferProgressEvent) FileBytesTransferred() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.fileBytesTransferred
+}
+func (e *TransferProgressEvent) FileTotalBytes() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.fileTotalBytes
+}
+func (e *TransferProgressEvent) FilesCompleted() uint32 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.filesCompleted
+}
+func (e *TransferProgressEvent) FilesTotal() uint32 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.filesTotal
+}
+func (e *MetricSampleEvent) MetricName() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.metricName
+}
+func (e *MetricSampleEvent) Unit() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.unit
+}
+func (e *MetricSampleEvent) Value() float64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.value
+}
+func (e *MetricSampleEvent) Interval() (v algebraic.Duration) {
+	if e.IsValid() {
+		v = e.interval
+	}
+	return v
+}
+func (e *MetricSampleEvent) Labels() map[string]string {
+	if !e.IsValid() {
+		return nil
+	}
+	return cloneStringMap(e.labels)
+}
+func (e *AuditRecordEvent) Stage() AuditStage {
+	if !e.IsValid() {
+		return AuditStageInvalid
+	}
+	return e.stage
+}
+func (e *AuditRecordEvent) ProcessInstanceID() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.processInstanceID
+}
+func (e *AuditRecordEvent) Capability() (v security.CapabilityKind) {
+	if e.IsValid() {
+		v = e.capability
+	}
+	return v
+}
 func (e *AuditRecordEvent) Decision() security.GuardrailDecision {
 	if !e.IsValid() {
 		return security.NewDecisionDenyWithCode("invalid_audit_event", "audit event is invalid")
 	}
 	return security.NormalizeDecision(e.decision)
 }
-func (e *AuditRecordEvent) Risk() security.RiskLevel { return snap(e).risk }
-func (e *AuditRecordEvent) Binding() algebraic.Option[security.OperationBinding] {
-	return snap(e).binding
+func (e *AuditRecordEvent) Risk() (v security.RiskLevel) {
+	if e.IsValid() {
+		v = e.risk
+	}
+	return v
 }
-func (e *AuditRecordEvent) Outcome() algebraic.Option[execution.ExecutionOutcome] {
-	return snap(e).outcome
+func (e *AuditRecordEvent) Binding() (v algebraic.Option[security.OperationBinding]) {
+	if e.IsValid() {
+		v = e.binding
+	}
+	return v
 }
-func (e *AuditRecordEvent) Duration() algebraic.Duration                { return snap(e).duration }
-func (e *AuditRecordEvent) Reason() string                              { return snap(e).reason }
-func (e *PoolStateEvent) Action() PoolEventAction                       { return snap(e).action }
-func (e *PoolStateEvent) PlanDigest() algebraic.Option[plan.PlanDigest] { return snap(e).planDigest }
-func (e *PoolStateEvent) HopDigest() algebraic.Option[plan.HopDigest]   { return snap(e).hopDigest }
-func (e *PoolStateEvent) Endpoint() algebraic.Option[netaddr.Endpoint]  { return snap(e).endpoint }
-func (e *PoolStateEvent) HandleKind() algebraic.Option[plan.HandleKindCode] {
-	return snap(e).handleKind
+func (e *AuditRecordEvent) Outcome() (v algebraic.Option[execution.ExecutionOutcome]) {
+	if e.IsValid() {
+		v = e.outcome
+	}
+	return v
 }
-func (e *PoolStateEvent) HandleID() algebraic.Option[plan.HandleID] { return snap(e).handleID }
-func (e *PoolStateEvent) Generation() uint64                        { return snap(e).generation }
-func (e *PoolStateEvent) ActiveLeases() uint32                      { return snap(e).activeLeases }
-func (e *PoolStateEvent) Latency() algebraic.Duration               { return snap(e).latency }
-func (e *PoolStateEvent) Detail() string                            { return snap(e).detail }
-func (e *DiagnosticEvent) Scope() DiagnosticScope                   { return snap(e).scope }
-func (e *DiagnosticEvent) Severity() Severity                       { return snap(e).severity }
-func (e *DiagnosticEvent) Code() string                             { return snap(e).code }
-func (e *DiagnosticEvent) Message() string                          { return snap(e).message }
-func (e *DiagnosticEvent) Attrs() map[string]string                 { return cloneStringMap(snap(e).attrs) }
-func (e *BusDroppedEvent) Scope() DiagnosticScope                   { return snap(e).scope }
-func (e *BusDroppedEvent) DroppedTotal() uint64                     { return snap(e).droppedTotal }
-func (e *BusDroppedEvent) DroppedDelta() uint64                     { return snap(e).droppedDelta }
-func (e *BusDroppedEvent) Reason() string                           { return snap(e).reason }
+func (e *AuditRecordEvent) Duration() (v algebraic.Duration) {
+	if e.IsValid() {
+		v = e.duration
+	}
+	return v
+}
+func (e *AuditRecordEvent) Reason() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.reason
+}
+func (e *PoolStateEvent) Action() PoolEventAction {
+	if !e.IsValid() {
+		return PoolActionInvalid
+	}
+	return e.action
+}
+func (e *PoolStateEvent) PlanDigest() (v algebraic.Option[plan.PlanDigest]) {
+	if e.IsValid() {
+		v = e.planDigest
+	}
+	return v
+}
+func (e *PoolStateEvent) HopDigest() (v algebraic.Option[plan.HopDigest]) {
+	if e.IsValid() {
+		v = e.hopDigest
+	}
+	return v
+}
+func (e *PoolStateEvent) Endpoint() (v algebraic.Option[netaddr.Endpoint]) {
+	if e.IsValid() {
+		v = e.endpoint
+	}
+	return v
+}
+func (e *PoolStateEvent) HandleKind() (v algebraic.Option[plan.HandleKindCode]) {
+	if e.IsValid() {
+		v = e.handleKind
+	}
+	return v
+}
+func (e *PoolStateEvent) HandleID() (v algebraic.Option[plan.HandleID]) {
+	if e.IsValid() {
+		v = e.handleID
+	}
+	return v
+}
+func (e *PoolStateEvent) Generation() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.generation
+}
+func (e *PoolStateEvent) ActiveLeases() uint32 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.activeLeases
+}
+func (e *PoolStateEvent) Latency() (v algebraic.Duration) {
+	if e.IsValid() {
+		v = e.latency
+	}
+	return v
+}
+func (e *PoolStateEvent) Detail() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.detail
+}
+func (e *DiagnosticEvent) Scope() DiagnosticScope {
+	if !e.IsValid() {
+		return DiagnosticScopeInvalid
+	}
+	return e.scope
+}
+func (e *DiagnosticEvent) Severity() Severity {
+	if !e.IsValid() {
+		return SeverityInvalid
+	}
+	return e.severity
+}
+func (e *DiagnosticEvent) Code() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.code
+}
+func (e *DiagnosticEvent) Message() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.message
+}
+func (e *DiagnosticEvent) Attrs() map[string]string {
+	if !e.IsValid() {
+		return nil
+	}
+	return cloneStringMap(e.attrs)
+}
+func (e *BusDroppedEvent) Scope() DiagnosticScope {
+	if !e.IsValid() {
+		return DiagnosticScopeInvalid
+	}
+	return e.scope
+}
+func (e *BusDroppedEvent) DroppedTotal() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.droppedTotal
+}
+func (e *BusDroppedEvent) DroppedDelta() uint64 {
+	if !e.IsValid() {
+		return 0
+	}
+	return e.droppedDelta
+}
+func (e *BusDroppedEvent) Reason() string {
+	if !e.IsValid() {
+		return ""
+	}
+	return e.reason
+}
 
 func EqualEvent(a, b Event) bool {
 	if a == nil || b == nil || !a.IsValid() || !b.IsValid() || !a.Meta().Equal(b.Meta()) {

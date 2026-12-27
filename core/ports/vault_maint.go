@@ -37,8 +37,23 @@ func (p VaultKDFParams) Threads() uint8    { return algebraic.OrZero(p.IsValid()
 func (p VaultKDFParams) Equal(o VaultKDFParams) bool {
 	return p.IsValid() && o.IsValid() && p.s == o.s
 }
-func (p VaultKDFParams) MarshalJSONTo(e jEnc) error      { return enc(e, p.IsValid(), p.s) }
-func (p *VaultKDFParams) UnmarshalJSONFrom(c jDec) error { return dec(p, c, NewVaultKDFParams) }
+func (p VaultKDFParams) MarshalJSONTo(e jEnc) error { return enc(e, p.IsValid(), p.s) }
+func (p *VaultKDFParams) UnmarshalJSONFrom(c jDec) error {
+	if p == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*p = VaultKDFParams{}
+	var w VaultKDFParamsSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultKDFParams(w)
+	if err != nil {
+		return err
+	}
+	*p = v
+	return nil
+}
 
 type VaultInspectReportSpec struct {
 	FormatVersion      uint32                           `json:"format_version"`
@@ -153,7 +168,20 @@ func (r VaultInspectReport) Equal(o VaultInspectReport) bool {
 }
 func (r VaultInspectReport) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
 func (r *VaultInspectReport) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewVaultInspectReport)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultInspectReport{}
+	var w VaultInspectReportSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultInspectReport(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type VaultRewrapRequestSpec struct {
@@ -223,7 +251,20 @@ func (r VaultRewrapRequest) Equal(o VaultRewrapRequest) bool {
 }
 func (r VaultRewrapRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
 func (r *VaultRewrapRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewVaultRewrapRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultRewrapRequest{}
+	var w VaultRewrapRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultRewrapRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type VaultRewrapReportSpec struct {
@@ -292,5 +333,20 @@ func (r VaultRewrapReport) Equal(o VaultRewrapReport) bool {
 		r.s.Generation == o.s.Generation &&
 		r.s.KeyFilePath == o.s.KeyFilePath
 }
-func (r VaultRewrapReport) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *VaultRewrapReport) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewVaultRewrapReport) }
+func (r VaultRewrapReport) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *VaultRewrapReport) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultRewrapReport{}
+	var w VaultRewrapReportSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultRewrapReport(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}

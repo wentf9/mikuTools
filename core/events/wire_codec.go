@@ -53,127 +53,164 @@ func (b *decisionJSONBox) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-func optOutcomeToBox(opt algebraic.Option[execution.ExecutionOutcome]) algebraic.Option[outcomeJSONBox] {
+func optOutcomeToBox(opt algebraic.Option[execution.ExecutionOutcome]) *outcomeJSONBox {
 	if v, ok := opt.Get(); ok {
-		return algebraic.Some(outcomeJSONBox{Value: v})
+		return &outcomeJSONBox{Value: v}
 	}
-	return algebraic.None[outcomeJSONBox]()
+	return nil
 }
 
-func optOutcomeFromBox(opt algebraic.Option[outcomeJSONBox]) algebraic.Option[execution.ExecutionOutcome] {
-	if v, ok := opt.Get(); ok {
-		return algebraic.Some(v.Value)
+func optOutcomeFromBox(box *outcomeJSONBox) algebraic.Option[execution.ExecutionOutcome] {
+	if box != nil {
+		return algebraic.Some(box.Value)
 	}
 	return algebraic.None[execution.ExecutionOutcome]()
 }
 
+func kindPtr(k EventKind) *EventKind { return &k }
+
+func derefEventMeta(p *EventMeta) EventMeta {
+	if p == nil {
+		return EventMeta{}
+	}
+	return *p
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func derefUint64(p *uint64) uint64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func derefCapKind(p *security.CapabilityKind) (v security.CapabilityKind) {
+	if p != nil {
+		v = *p
+	}
+	return v
+}
+
+func derefDiagScope(p *DiagnosticScope) DiagnosticScope {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 type eventMetaWire struct {
-	TraceID     algebraic.Option[security.TraceID]     `json:"trace_id"`
+	TraceID     *security.TraceID                      `json:"trace_id"`
 	OperationID algebraic.Option[security.OperationID] `json:"operation_id,omitzero"`
-	OccurredAt  algebraic.Option[time.Time]            `json:"occurred_at"`
+	OccurredAt  *time.Time                             `json:"occurred_at"`
 	Seq         uint64                                 `json:"seq,omitzero"`
 	NodeID      algebraic.Option[inventory.NodeID]     `json:"node_id,omitzero"`
 }
 
 type (
 	opStartedWire struct {
-		Kind       algebraic.Option[EventKind]               `json:"kind"`
-		Meta       algebraic.Option[EventMeta]               `json:"meta"`
-		Capability algebraic.Option[security.CapabilityKind] `json:"capability"`
-		Tool       algebraic.Option[string]                  `json:"tool"`
-		Action     algebraic.Option[string]                  `json:"action"`
-		PlanDigest algebraic.Option[plan.PlanDigest]         `json:"plan_digest,omitzero"`
-		Summary    string                                    `json:"summary,omitzero"`
+		Kind       *EventKind                        `json:"kind"`
+		Meta       *EventMeta                        `json:"meta"`
+		Capability *security.CapabilityKind          `json:"capability"`
+		Tool       *string                           `json:"tool"`
+		Action     *string                           `json:"action"`
+		PlanDigest algebraic.Option[plan.PlanDigest] `json:"plan_digest,omitzero"`
+		Summary    string                            `json:"summary,omitzero"`
 	}
 	opCompletedWire struct {
-		Kind       algebraic.Option[EventKind]               `json:"kind"`
-		Meta       algebraic.Option[EventMeta]               `json:"meta"`
-		Capability algebraic.Option[security.CapabilityKind] `json:"capability"`
-		Duration   algebraic.Option[algebraic.Duration]      `json:"duration"`
-		Outcome    algebraic.Option[outcomeJSONBox]          `json:"outcome,omitzero"`
-		Succeeded  algebraic.Option[bool]                    `json:"succeeded"`
-		Code       string                                    `json:"code,omitzero"`
-		Message    string                                    `json:"message,omitzero"`
+		Kind       *EventKind                           `json:"kind"`
+		Meta       *EventMeta                           `json:"meta"`
+		Capability *security.CapabilityKind             `json:"capability"`
+		Duration   algebraic.Option[algebraic.Duration] `json:"duration"`
+		Outcome    *outcomeJSONBox                      `json:"outcome,omitzero"`
+		Succeeded  *bool                                `json:"succeeded"`
+		Code       string                               `json:"code,omitzero"`
+		Message    string                               `json:"message,omitzero"`
 	}
 	outputChunkWire struct {
-		Kind       algebraic.Option[EventKind]        `json:"kind"`
-		Meta       algebraic.Option[EventMeta]        `json:"meta"`
-		Stream     algebraic.Option[OutputStreamKind] `json:"stream"`
-		ChunkIndex algebraic.Option[uint64]           `json:"chunk_index"`
-		Data       algebraic.Option[[]byte]           `json:"data,omitzero"`
-		Truncated  bool                               `json:"truncated,omitzero"`
+		Kind       *EventKind        `json:"kind"`
+		Meta       *EventMeta        `json:"meta"`
+		Stream     *OutputStreamKind `json:"stream"`
+		ChunkIndex *uint64           `json:"chunk_index"`
+		Data       *[]byte           `json:"data,omitzero"`
+		Truncated  bool              `json:"truncated,omitzero"`
 	}
 	stepEventWire struct {
-		Kind       algebraic.Option[EventKind]           `json:"kind"`
-		Meta       algebraic.Option[EventMeta]           `json:"meta"`
+		Kind       *EventKind                            `json:"kind"`
+		Meta       *EventMeta                            `json:"meta"`
 		PlaybookID algebraic.Option[playbook.PlaybookID] `json:"playbook_id,omitzero"`
-		StepID     algebraic.Option[playbook.StepID]     `json:"step_id"`
-		Status     algebraic.Option[playbook.StepStatus] `json:"status"`
+		StepID     *playbook.StepID                      `json:"step_id"`
+		Status     *playbook.StepStatus                  `json:"status"`
 		Duration   algebraic.Option[algebraic.Duration]  `json:"duration"`
-		Outcome    algebraic.Option[outcomeJSONBox]      `json:"outcome,omitzero"`
+		Outcome    *outcomeJSONBox                       `json:"outcome,omitzero"`
 		Message    string                                `json:"message,omitzero"`
 	}
 	fsmTransitionWire struct {
-		Kind      algebraic.Option[EventKind]      `json:"kind"`
-		Meta      algebraic.Option[EventMeta]      `json:"meta"`
-		Machine   algebraic.Option[FSMMachineKind] `json:"machine"`
-		FromState algebraic.Option[string]         `json:"from_state"`
-		ToState   algebraic.Option[string]         `json:"to_state"`
-		EventName algebraic.Option[string]         `json:"event_name"`
-		Detail    string                           `json:"detail,omitzero"`
-		Terminal  bool                             `json:"terminal,omitzero"`
+		Kind      *EventKind      `json:"kind"`
+		Meta      *EventMeta      `json:"meta"`
+		Machine   *FSMMachineKind `json:"machine"`
+		FromState *string         `json:"from_state"`
+		ToState   *string         `json:"to_state"`
+		EventName *string         `json:"event_name"`
+		Detail    string          `json:"detail,omitzero"`
+		Terminal  bool            `json:"terminal,omitzero"`
 	}
 	approvalChallengeWire struct {
-		Kind      algebraic.Option[EventKind]                 `json:"kind"`
-		Meta      algebraic.Option[EventMeta]                 `json:"meta"`
-		Envelope  algebraic.Option[security.ApprovalEnvelope] `json:"envelope"`
-		Phase     algebraic.Option[fsm.ApprovalPhase]         `json:"phase"`
-		Escalated bool                                        `json:"escalated,omitzero"`
-		Reason    string                                      `json:"reason,omitzero"`
+		Kind      *EventKind                 `json:"kind"`
+		Meta      *EventMeta                 `json:"meta"`
+		Envelope  *security.ApprovalEnvelope `json:"envelope"`
+		Phase     *fsm.ApprovalPhase         `json:"phase"`
+		Escalated bool                       `json:"escalated,omitzero"`
+		Reason    string                     `json:"reason,omitzero"`
 	}
 	transferProgressWire struct {
-		Kind                 algebraic.Option[EventKind]             `json:"kind"`
-		Meta                 algebraic.Option[EventMeta]             `json:"meta"`
-		TransferID           algebraic.Option[security.OperationID]  `json:"transfer_id"`
-		Direction            algebraic.Option[fsm.TransferDirection] `json:"direction"`
-		BytesTransferred     algebraic.Option[uint64]                `json:"bytes_transferred"`
-		TotalBytes           uint64                                  `json:"total_bytes,omitzero"`
-		ChunksCompleted      uint64                                  `json:"chunks_completed,omitzero"`
-		Elapsed              algebraic.Option[algebraic.Duration]    `json:"elapsed"`
-		RateBytesPerSec      uint64                                  `json:"rate_bytes_per_sec,omitzero"`
-		Stage                string                                  `json:"stage,omitzero"`
-		FilePath             string                                  `json:"file_path,omitzero"`
-		FileBytesTransferred uint64                                  `json:"file_bytes_transferred,omitzero"`
-		FileTotalBytes       uint64                                  `json:"file_total_bytes,omitzero"`
-		FilesCompleted       uint32                                  `json:"files_completed,omitzero"`
-		FilesTotal           uint32                                  `json:"files_total,omitzero"`
+		Kind                 *EventKind                           `json:"kind"`
+		Meta                 *EventMeta                           `json:"meta"`
+		TransferID           *security.OperationID                `json:"transfer_id"`
+		Direction            *fsm.TransferDirection               `json:"direction"`
+		BytesTransferred     *uint64                              `json:"bytes_transferred"`
+		TotalBytes           uint64                               `json:"total_bytes,omitzero"`
+		ChunksCompleted      uint64                               `json:"chunks_completed,omitzero"`
+		Elapsed              algebraic.Option[algebraic.Duration] `json:"elapsed"`
+		RateBytesPerSec      uint64                               `json:"rate_bytes_per_sec,omitzero"`
+		Stage                string                               `json:"stage,omitzero"`
+		FilePath             string                               `json:"file_path,omitzero"`
+		FileBytesTransferred uint64                               `json:"file_bytes_transferred,omitzero"`
+		FileTotalBytes       uint64                               `json:"file_total_bytes,omitzero"`
+		FilesCompleted       uint32                               `json:"files_completed,omitzero"`
+		FilesTotal           uint32                               `json:"files_total,omitzero"`
 	}
 	metricSampleWire struct {
-		Kind       algebraic.Option[EventKind]          `json:"kind"`
-		Meta       algebraic.Option[EventMeta]          `json:"meta"`
-		MetricName algebraic.Option[string]             `json:"metric_name"`
+		Kind       *EventKind                           `json:"kind"`
+		Meta       *EventMeta                           `json:"meta"`
+		MetricName *string                              `json:"metric_name"`
 		Unit       string                               `json:"unit,omitzero"`
-		Value      algebraic.Option[float64]            `json:"value"`
+		Value      *float64                             `json:"value"`
 		Interval   algebraic.Option[algebraic.Duration] `json:"interval"`
 		Labels     map[string]string                    `json:"labels,omitzero"`
 	}
 	auditRecordWire struct {
-		Kind              algebraic.Option[EventKind]                 `json:"kind"`
-		Meta              algebraic.Option[EventMeta]                 `json:"meta"`
-		Stage             algebraic.Option[AuditStage]                `json:"stage"`
-		ProcessInstanceID algebraic.Option[string]                    `json:"process_instance_id"`
-		Capability        algebraic.Option[security.CapabilityKind]   `json:"capability"`
-		Decision          algebraic.Option[decisionJSONBox]           `json:"decision"`
-		Risk              algebraic.Option[security.RiskLevel]        `json:"risk"`
+		Kind              *EventKind                                  `json:"kind"`
+		Meta              *EventMeta                                  `json:"meta"`
+		Stage             *AuditStage                                 `json:"stage"`
+		ProcessInstanceID *string                                     `json:"process_instance_id"`
+		Capability        *security.CapabilityKind                    `json:"capability"`
+		Decision          *decisionJSONBox                            `json:"decision"`
+		Risk              *security.RiskLevel                         `json:"risk"`
 		Binding           algebraic.Option[security.OperationBinding] `json:"binding,omitzero"`
-		Outcome           algebraic.Option[outcomeJSONBox]            `json:"outcome,omitzero"`
+		Outcome           *outcomeJSONBox                             `json:"outcome,omitzero"`
 		Duration          algebraic.Option[algebraic.Duration]        `json:"duration"`
 		Reason            string                                      `json:"reason,omitzero"`
 	}
 	poolStateWire struct {
-		Kind         algebraic.Option[EventKind]           `json:"kind"`
-		Meta         algebraic.Option[EventMeta]           `json:"meta"`
-		Action       algebraic.Option[PoolEventAction]     `json:"action"`
+		Kind         *EventKind                            `json:"kind"`
+		Meta         *EventMeta                            `json:"meta"`
+		Action       *PoolEventAction                      `json:"action"`
 		PlanDigest   algebraic.Option[plan.PlanDigest]     `json:"plan_digest,omitzero"`
 		HopDigest    algebraic.Option[plan.HopDigest]      `json:"hop_digest,omitzero"`
 		Endpoint     algebraic.Option[netaddr.Endpoint]    `json:"endpoint,omitzero"`
@@ -185,20 +222,20 @@ type (
 		Detail       string                                `json:"detail,omitzero"`
 	}
 	diagnosticWire struct {
-		Kind     algebraic.Option[EventKind]       `json:"kind"`
-		Meta     algebraic.Option[EventMeta]       `json:"meta"`
-		Scope    algebraic.Option[DiagnosticScope] `json:"scope"`
-		Severity algebraic.Option[Severity]        `json:"severity"`
-		Code     string                            `json:"code,omitzero"`
-		Message  algebraic.Option[string]          `json:"message"`
-		Attrs    map[string]string                 `json:"attrs,omitzero"`
+		Kind     *EventKind        `json:"kind"`
+		Meta     *EventMeta        `json:"meta"`
+		Scope    *DiagnosticScope  `json:"scope"`
+		Severity *Severity         `json:"severity"`
+		Code     string            `json:"code,omitzero"`
+		Message  *string           `json:"message"`
+		Attrs    map[string]string `json:"attrs,omitzero"`
 	}
 	busDroppedWire struct {
-		Kind         algebraic.Option[EventKind]       `json:"kind"`
-		Meta         algebraic.Option[EventMeta]       `json:"meta"`
-		Scope        algebraic.Option[DiagnosticScope] `json:"scope"`
-		DroppedTotal algebraic.Option[uint64]          `json:"dropped_total"`
-		DroppedDelta algebraic.Option[uint64]          `json:"dropped_delta"`
-		Reason       string                            `json:"reason,omitzero"`
+		Kind         *EventKind       `json:"kind"`
+		Meta         *EventMeta       `json:"meta"`
+		Scope        *DiagnosticScope `json:"scope"`
+		DroppedTotal *uint64          `json:"dropped_total"`
+		DroppedDelta *uint64          `json:"dropped_delta"`
+		Reason       string           `json:"reason,omitzero"`
 	}
 )

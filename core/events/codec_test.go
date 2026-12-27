@@ -1007,3 +1007,169 @@ func assertPositiveFSMTransitions(t *testing.T, f testFixture) {
 		t.Fatalf("unexpected pending_enroll transition: %+v", trP)
 	}
 }
+
+func TestUnmarshalEventNoTypedNilOnConstructorError(t *testing.T) {
+	f := makeFixture(t)
+	all := buildAll12Events(t, f)
+	truncChunk, err := NewOutputChunkEvent(OutputChunkSpec{
+		Meta: f.opMeta, Stream: OutputStreamStdout, ChunkIndex: 1, Truncated: true,
+	})
+	mustNoErr(t, err)
+
+	mutate := func(ev Event, oldSub, newSub string) []byte {
+		t.Helper()
+		raw, mErr := MarshalEvent(ev)
+		mustNoErr(t, mErr)
+		s := string(raw)
+		if !strings.Contains(s, oldSub) {
+			t.Fatalf("expected %q in marshaled %s JSON: %s", oldSub, ev.Kind(), s)
+		}
+		return []byte(strings.Replace(s, oldSub, newSub, 1))
+	}
+
+	cases := []struct {
+		name    string
+		kind    EventKind
+		payload []byte
+		wantErr error
+	}{
+		{"operation_started", EventKindOperationStarted, mutate(all.OperationStarted, `"tool":"terminal_exec"`, `"tool":""`), ErrInvalidEvent},
+		{"operation_completed", EventKindOperationCompleted, mutate(all.OperationCompleted, `"duration":"150ms"`, `"duration":"-1ms"`), ErrInvalidEvent},
+		{"output_chunk", EventKindOutputChunk, mutate(truncChunk, `"truncated":true`, `"truncated":false`), ErrInvalidEvent},
+		{"step", EventKindStep, mutate(all.Step, `"duration":"3s"`, `"duration":"-1s"`), ErrInvalidEvent},
+		{"fsm_transition", EventKindFSMTransition, mutate(all.FSMTransition, `"from_state":"streaming"`, `"from_state":""`), ErrInvalidEvent},
+		{"approval_challenge", EventKindApprovalChallenge, mutate(all.ApprovalChallenge, `"operation_id":"`+f.opID.String()+`"`, `"operation_id":"`+f.opID2.String()+`"`), ErrOperationMismatch},
+		{"transfer_progress", EventKindTransferProgress, mutate(all.TransferProgress, `"elapsed":"2s"`, `"elapsed":"-1s"`), ErrInvalidEvent},
+		{"metric_sample", EventKindMetricSample, mutate(all.MetricSample, `"interval":"1s"`, `"interval":"-1s"`), ErrInvalidEvent},
+		{"audit_record", EventKindAuditRecord, mutate(all.AuditRecord, `"duration":"250ms"`, `"duration":"-1ms"`), ErrInvalidEvent},
+		{"pool_state", EventKindPoolState, mutate(all.PoolState, `"latency":"12ms"`, `"latency":"-1ms"`), ErrInvalidEvent},
+		{"diagnostic", EventKindDiagnostic, mutate(all.Diagnostic, `"message":"keepalive delayed"`, `"message":""`), ErrInvalidEvent},
+		{"bus_dropped", EventKindBusDropped, mutate(all.BusDropped, `"dropped_delta":5`, `"dropped_delta":99`), ErrInvalidEvent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, uErr := UnmarshalEvent(tc.payload)
+			if !errors.Is(uErr, tc.wantErr) {
+				t.Fatalf("UnmarshalEvent err = %v, want %v", uErr, tc.wantErr)
+			}
+			if got != nil {
+				t.Fatalf("UnmarshalEvent returned non-nil Event (%T) on error: %v", got, uErr)
+			}
+
+			gotFrom, fErr := UnmarshalEventFrom(jsontext.NewDecoder(bytes.NewReader(tc.payload)))
+			if !errors.Is(fErr, tc.wantErr) {
+				t.Fatalf("UnmarshalEventFrom err = %v, want %v", fErr, tc.wantErr)
+			}
+			if gotFrom != nil {
+				t.Fatalf("UnmarshalEventFrom returned non-nil Event (%T) on error: %v", gotFrom, fErr)
+			}
+
+			gotKind, kErr := decodeEventByKind(tc.kind, jsontext.Value(tc.payload))
+			if !errors.Is(kErr, tc.wantErr) {
+				t.Fatalf("decodeEventByKind err = %v, want %v", kErr, tc.wantErr)
+			}
+			if gotKind != nil {
+				t.Fatalf("decodeEventByKind returned non-nil Event (%T) on error: %v", gotKind, kErr)
+			}
+		})
+	}
+}
+
+func TestEventsZeroDurationPreservedUnderOmitZeroStructFields(t *testing.T) {
+	f := makeFixture(t)
+	outCompleted, err := execution.NewOutcomeCompleted(execution.NewExitCode(0), false)
+	mustNoErr(t, err)
+	stepID, err := playbook.ParseStepID("zero-dur-step")
+	mustNoErr(t, err)
+
+	evCompleted, err := NewOperationCompletedEvent(OperationCompletedSpec{
+		Meta: f.opMeta, Capability: security.CapabilityExecute,
+		Duration: algebraic.ZeroDuration(),
+		Outcome:  algebraic.Some[execution.ExecutionOutcome](outCompleted), Succeeded: true,
+	})
+	mustNoErr(t, err)
+	evStep, err := NewStepEvent(StepEventSpec{
+		Meta: f.opMeta, StepID: stepID, Status: playbook.StepStatusSucceeded,
+		Duration: algebraic.ZeroDuration(),
+		Outcome:  algebraic.Some[execution.ExecutionOutcome](outCompleted),
+	})
+	mustNoErr(t, err)
+	evTransfer, err := NewTransferProgressEvent(TransferProgressSpec{
+		Meta: f.opMeta, TransferID: f.opID2, Direction: fsm.TransferDirectionUpload,
+		BytesTransferred: 0, Elapsed: algebraic.ZeroDuration(),
+	})
+	mustNoErr(t, err)
+	evMetric, err := NewMetricSampleEvent(MetricSampleSpec{
+		Meta: f.opMeta, MetricName: "latency_ms", Value: 0, Interval: algebraic.ZeroDuration(),
+	})
+	mustNoErr(t, err)
+	evAudit, err := NewAuditRecordEvent(AuditRecordSpec{
+		Meta: f.opMeta, Stage: AuditStageAuthorized, ProcessInstanceID: "xops-proc-0",
+		Capability: security.CapabilityExecute, Decision: security.NewDecisionAllow("ok"),
+		Risk: security.RiskSafe, Binding: algebraic.Some(f.binding), Duration: algebraic.ZeroDuration(),
+	})
+	mustNoErr(t, err)
+	evPool, err := NewPoolStateEvent(PoolStateSpec{
+		Meta: f.sysMeta, Action: PoolActionLeaseAcquired, Latency: algebraic.ZeroDuration(),
+	})
+	mustNoErr(t, err)
+
+	cases := []struct {
+		name  string
+		ev    Event
+		field string
+	}{
+		{"operation_completed", evCompleted, "duration"},
+		{"step", evStep, "duration"},
+		{"transfer_progress", evTransfer, "elapsed"},
+		{"metric_sample", evMetric, "interval"},
+		{"audit_record", evAudit, "duration"},
+		{"pool_state", evPool, "latency"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantToken := `"` + tc.field + `":"0s"`
+
+			rawEv, mErr := jsonv2.Marshal(tc.ev, jsonv2.OmitZeroStructFields(true))
+			mustNoErr(t, mErr)
+			if !strings.Contains(string(rawEv), wantToken) {
+				t.Fatalf("event Marshal with OmitZeroStructFields(true) dropped %s: %s", wantToken, rawEv)
+			}
+			gotEv, uErr := UnmarshalEvent(rawEv)
+			mustNoErr(t, uErr)
+			if !EqualEvent(tc.ev, gotEv) {
+				t.Fatalf("event round-trip mismatch under OmitZeroStructFields(true): raw=%s", rawEv)
+			}
+
+			env, envErr := NewEventEnvelope(tc.ev)
+			mustNoErr(t, envErr)
+			rawEnv, mErr := jsonv2.Marshal(env, jsonv2.OmitZeroStructFields(true))
+			mustNoErr(t, mErr)
+			if !strings.Contains(string(rawEnv), wantToken) {
+				t.Fatalf("EventEnvelope Marshal with OmitZeroStructFields(true) dropped %s: %s", wantToken, rawEnv)
+			}
+			var gotEnv EventEnvelope
+			mustNoErr(t, jsonv2.Unmarshal(rawEnv, &gotEnv))
+			if !env.Equal(gotEnv) {
+				t.Fatalf("EventEnvelope round-trip mismatch under OmitZeroStructFields(true): raw=%s", rawEnv)
+			}
+
+			// Verify missing or null required duration still fails closed with nil Event.
+			var obj map[string]jsontext.Value
+			mustNoErr(t, jsonv2.Unmarshal(rawEv, &obj))
+			delete(obj, tc.field)
+			missingRaw, mErr := jsonv2.Marshal(obj, jsonv2.Deterministic(true))
+			mustNoErr(t, mErr)
+			if badEv, badErr := UnmarshalEvent(missingRaw); !errors.Is(badErr, ErrInvalidEvent) || badEv != nil {
+				t.Fatalf("missing %s expected (nil, ErrInvalidEvent), got (%T, %v)", tc.field, badEv, badErr)
+			}
+
+			obj[tc.field] = jsontext.Value("null")
+			nullRaw, mErr := jsonv2.Marshal(obj, jsonv2.Deterministic(true))
+			mustNoErr(t, mErr)
+			if badEv, badErr := UnmarshalEvent(nullRaw); !errors.Is(badErr, ErrInvalidEvent) || badEv != nil {
+				t.Fatalf("null %s expected (nil, ErrInvalidEvent), got (%T, %v)", tc.field, badEv, badErr)
+			}
+		})
+	}
+}

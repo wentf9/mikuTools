@@ -207,5 +207,18 @@ func (r PrivilegeStreamRequest) Equal(o PrivilegeStreamRequest) bool {
 }
 func (r PrivilegeStreamRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
 func (r *PrivilegeStreamRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewPrivilegeStreamRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = PrivilegeStreamRequest{}
+	var w PrivilegeStreamRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewPrivilegeStreamRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }

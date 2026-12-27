@@ -468,3 +468,64 @@ func verifyMuxAndConnQueryHelpers(t *testing.T) {
 		t.Fatalf("QueryConnActiveChannels 委托失败: (%+v, %v)", gotConnCh, err)
 	}
 }
+
+func TestMuxConnInfoZeroDurationPreservedUnderOmitZeroStructFields(t *testing.T) {
+	ep, err := netaddr.ParseEndpoint("192.0.2.25:22")
+	if err != nil {
+		t.Fatalf("ParseEndpoint: %v", err)
+	}
+	dig := plan.HopDigestFromSHA256(sha256.Sum256([]byte("mux-zero-dur")))
+
+	for _, tc := range []struct {
+		name       string
+		uptime     algebraic.Duration
+		idle       algebraic.Duration
+		wantTokens []string
+	}{
+		{"both_zero", algebraic.ZeroDuration(), algebraic.ZeroDuration(), []string{`"uptime":"0s"`, `"idle":"0s"`}},
+		{"idle_zero", algebraic.FromStdDuration(5 * time.Second), algebraic.ZeroDuration(), []string{`"uptime":"5s"`, `"idle":"0s"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertMuxConnInfoOmitZeroRoundTrip(t, ep, dig, tc.uptime, tc.idle, tc.wantTokens)
+		})
+	}
+
+	// Verify missing or null uptime/idle still fails closed with ErrInvalidArgument.
+	for _, bad := range []string{
+		`{"master_pid":51,"endpoint":"192.0.2.25:22","hop_count":1,"hop_digest":"` + dig.String() + `","idle":"0s"}`,
+		`{"master_pid":51,"endpoint":"192.0.2.25:22","hop_count":1,"hop_digest":"` + dig.String() + `","uptime":"0s"}`,
+		`{"master_pid":51,"endpoint":"192.0.2.25:22","hop_count":1,"hop_digest":"` + dig.String() + `","uptime":null,"idle":"0s"}`,
+		`{"master_pid":51,"endpoint":"192.0.2.25:22","hop_count":1,"hop_digest":"` + dig.String() + `","uptime":"0s","idle":null}`,
+	} {
+		var dst ports.MuxConnInfo
+		if uErr := jsonv2.Unmarshal([]byte(bad), &dst); !errors.Is(uErr, ports.ErrInvalidArgument) || dst.IsValid() {
+			t.Fatalf("MuxConnInfo should reject %s with ErrInvalidArgument, got err=%v valid=%v", bad, uErr, dst.IsValid())
+		}
+	}
+}
+
+func assertMuxConnInfoOmitZeroRoundTrip(t *testing.T, ep netaddr.Endpoint, dig plan.HopDigest, uptime, idle algebraic.Duration, wantTokens []string) {
+	t.Helper()
+	info, err := ports.NewMuxConnInfo(ports.MuxConnInfoSpec{
+		MasterPID: 51, Endpoint: ep, HopCount: 1, HopDigest: dig, Uptime: uptime, Idle: idle,
+	})
+	if err != nil {
+		t.Fatalf("NewMuxConnInfo: %v", err)
+	}
+	raw, err := jsonv2.Marshal(info, jsonv2.OmitZeroStructFields(true))
+	if err != nil {
+		t.Fatalf("Marshal(OmitZeroStructFields(true)): %v", err)
+	}
+	for _, tok := range wantTokens {
+		if !strings.Contains(string(raw), tok) {
+			t.Fatalf("MuxConnInfo Marshal with OmitZeroStructFields(true) dropped %s: %s", tok, raw)
+		}
+	}
+	var got ports.MuxConnInfo
+	if err := jsonv2.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("Unmarshal(raw=%s): %v", raw, err)
+	}
+	if !got.IsValid() || !got.Equal(info) {
+		t.Fatalf("MuxConnInfo round-trip mismatch: got=%+v want=%+v (raw=%s)", got, info, raw)
+	}
+}

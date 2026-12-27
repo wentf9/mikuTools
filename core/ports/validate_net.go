@@ -137,7 +137,7 @@ func validateRemoteAnchorFields(typeValid, hasDevIno bool, dev, ino uint64) erro
 	return nil
 }
 
-func validateRemotePrecond[A interface{ IsValid() bool }](noClobber bool, anc algebraic.Option[A]) bool {
+func validateRemotePrecond(noClobber bool, anc algebraic.Option[RemoteFileAnchor]) bool {
 	a, ok := anc.Get()
 	return !ok || (a.IsValid() && !noClobber)
 }

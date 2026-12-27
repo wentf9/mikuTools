@@ -154,29 +154,46 @@ func (m MuxConnInfo) Equal(o MuxConnInfo) bool {
 		optEqualFunc(m.s.PersistRemaining, o.s.PersistRemaining, algebraic.Duration.Equal)
 }
 func (m MuxConnInfo) MarshalJSONTo(e jEnc) error {
-	persistOpt := algebraic.None[option.ControlPersistSpec]()
+	var persist *option.ControlPersistSpec
 	if !m.s.Persist.IsUnset() {
-		persistOpt = algebraic.Some(m.s.Persist)
+		persist = &m.s.Persist
 	}
 	return enc(e, m.IsValid(), muxConnInfoWire{
 		MasterPID: m.s.MasterPID, Endpoint: m.s.Endpoint, User: m.s.User,
 		HopCount: m.s.HopCount, HopDigest: m.s.HopDigest,
-		Uptime: someOpt(m.s.Uptime), Idle: someOpt(m.s.Idle),
-		Persist: persistOpt, PersistRemaining: m.s.PersistRemaining,
+		Uptime: algebraic.Some(m.s.Uptime), Idle: algebraic.Some(m.s.Idle),
+		Persist: persist, PersistRemaining: m.s.PersistRemaining,
 	})
 }
 func (m *MuxConnInfo) UnmarshalJSONFrom(c jDec) error {
-	return decReq(m, c, ErrInvalidArgument, "uptime/idle",
-		func(w muxConnInfoWire) bool { return w.Uptime.IsSome() && w.Idle.IsSome() },
-		func(w muxConnInfoWire) (MuxConnInfo, error) {
-			return NewMuxConnInfo(MuxConnInfoSpec{
-				MasterPID: w.MasterPID, Endpoint: w.Endpoint, User: w.User,
-				HopCount: w.HopCount, HopDigest: w.HopDigest,
-				Uptime: unwrapOpt(w.Uptime), Idle: unwrapOpt(w.Idle),
-				Persist: w.Persist.OrElse(option.UnsetControlPersist()), PersistRemaining: w.PersistRemaining,
-			})
-		},
-	)
+	if m == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*m = MuxConnInfo{}
+	var w muxConnInfoWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	uptime, okU := w.Uptime.Get()
+	idle, okI := w.Idle.Get()
+	if !okU || !okI {
+		return missingField(ErrInvalidArgument, "uptime/idle")
+	}
+	persist := option.UnsetControlPersist()
+	if w.Persist != nil {
+		persist = *w.Persist
+	}
+	v, err := NewMuxConnInfo(MuxConnInfoSpec{
+		MasterPID: w.MasterPID, Endpoint: w.Endpoint, User: w.User,
+		HopCount: w.HopCount, HopDigest: w.HopDigest,
+		Uptime: uptime, Idle: idle,
+		Persist: persist, PersistRemaining: w.PersistRemaining,
+	})
+	if err != nil {
+		return err
+	}
+	*m = v
+	return nil
 }
 
 type ActiveForwardSnapshotSpec struct {
@@ -238,7 +255,20 @@ func (f ActiveForwardSnapshot) Equal(o ActiveForwardSnapshot) bool {
 }
 func (f ActiveForwardSnapshot) MarshalJSONTo(e jEnc) error { return enc(e, f.IsValid(), f.s) }
 func (f *ActiveForwardSnapshot) UnmarshalJSONFrom(c jDec) error {
-	return dec(f, c, NewActiveForwardSnapshot)
+	if f == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*f = ActiveForwardSnapshot{}
+	var w ActiveForwardSnapshotSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewActiveForwardSnapshot(w)
+	if err != nil {
+		return err
+	}
+	*f = v
+	return nil
 }
 
 type ActiveChannelSnapshotSpec struct {
@@ -303,20 +333,31 @@ func (s ActiveChannelSnapshot) Equal(o ActiveChannelSnapshot) bool {
 }
 func (s ActiveChannelSnapshot) MarshalJSONTo(e jEnc) error {
 	return enc(e, s.IsValid(), activeChannelWire{
-		ActiveSessions: someOpt(s.activeSessions),
+		ActiveSessions: &s.activeSessions,
 		Forwards:       s.forwards,
 	})
 }
 func (s *ActiveChannelSnapshot) UnmarshalJSONFrom(c jDec) error {
-	return decReq(s, c, ErrInvalidArgument, "active_sessions",
-		func(w activeChannelWire) bool { return w.ActiveSessions.IsSome() },
-		func(w activeChannelWire) (ActiveChannelSnapshot, error) {
-			return NewActiveChannelSnapshot(ActiveChannelSnapshotSpec{
-				ActiveSessions: unwrapOpt(w.ActiveSessions),
-				Forwards:       w.Forwards,
-			})
-		},
-	)
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = ActiveChannelSnapshot{}
+	var w activeChannelWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.ActiveSessions == nil {
+		return missingField(ErrInvalidArgument, "active_sessions")
+	}
+	v, err := NewActiveChannelSnapshot(ActiveChannelSnapshotSpec{
+		ActiveSessions: *w.ActiveSessions,
+		Forwards:       w.Forwards,
+	})
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
 }
 
 type MuxSocketPort interface {

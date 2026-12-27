@@ -33,7 +33,20 @@ func (r VaultReencryptRequest) Equal(o VaultReencryptRequest) bool {
 }
 func (r VaultReencryptRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
 func (r *VaultReencryptRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewVaultReencryptRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultReencryptRequest{}
+	var w VaultReencryptRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultReencryptRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type VaultReencryptReportSpec struct {
@@ -81,7 +94,20 @@ func (r VaultReencryptReport) Equal(o VaultReencryptReport) bool {
 }
 func (r VaultReencryptReport) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
 func (r *VaultReencryptReport) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewVaultReencryptReport)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultReencryptReport{}
+	var w VaultReencryptReportSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultReencryptReport(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type VaultCloneRequestSpec struct {
@@ -113,8 +139,23 @@ func (r VaultCloneRequest) Overwrite() bool { return r.IsValid() && r.s.Overwrit
 func (r VaultCloneRequest) Equal(o VaultCloneRequest) bool {
 	return r.IsValid() && o.IsValid() && r.s.DestDir.Equal(o.s.DestDir) && r.s.Overwrite == o.s.Overwrite
 }
-func (r VaultCloneRequest) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *VaultCloneRequest) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewVaultCloneRequest) }
+func (r VaultCloneRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *VaultCloneRequest) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultCloneRequest{}
+	var w VaultCloneRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultCloneRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type VaultCloneReportSpec struct {
 	DestDir       pathalg.LocalDir `json:"dest_dir"`
@@ -152,8 +193,23 @@ func (r VaultCloneReport) Equal(o VaultCloneReport) bool {
 	return r.IsValid() && o.IsValid() && r.s.DestDir.Equal(o.s.DestDir) &&
 		r.s.Generation == o.s.Generation && r.s.CopiedItems == o.s.CopiedItems && r.s.VerifiedFiles == o.s.VerifiedFiles
 }
-func (r VaultCloneReport) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *VaultCloneReport) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewVaultCloneReport) }
+func (r VaultCloneReport) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *VaultCloneReport) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultCloneReport{}
+	var w VaultCloneReportSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultCloneReport(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type VaultRestoreRequestSpec struct {
 	SourceDir pathalg.LocalDir `json:"source_dir"`
@@ -186,7 +242,20 @@ func (r VaultRestoreRequest) Equal(o VaultRestoreRequest) bool {
 }
 func (r VaultRestoreRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
 func (r *VaultRestoreRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewVaultRestoreRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultRestoreRequest{}
+	var w VaultRestoreRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultRestoreRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type VaultRestoreReportSpec struct {
@@ -227,8 +296,23 @@ func (r VaultRestoreReport) Equal(o VaultRestoreReport) bool {
 	return r.IsValid() && o.IsValid() && r.s.SourceDir.Equal(o.s.SourceDir) &&
 		r.s.Generation == o.s.Generation && r.s.RestoredItems == o.s.RestoredItems && r.s.VerifiedFiles == o.s.VerifiedFiles
 }
-func (r VaultRestoreReport) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *VaultRestoreReport) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewVaultRestoreReport) }
+func (r VaultRestoreReport) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *VaultRestoreReport) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultRestoreReport{}
+	var w VaultRestoreReportSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultRestoreReport(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type VaultPruneRequestSpec struct {
 	DryRun bool `json:"dry_run,omitzero"`
@@ -250,8 +334,23 @@ func (r VaultPruneRequest) DryRun() bool  { return r.IsValid() && r.s.DryRun }
 func (r VaultPruneRequest) Equal(o VaultPruneRequest) bool {
 	return r.IsValid() && o.IsValid() && r.s == o.s
 }
-func (r VaultPruneRequest) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *VaultPruneRequest) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewVaultPruneRequest) }
+func (r VaultPruneRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *VaultPruneRequest) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultPruneRequest{}
+	var w VaultPruneRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultPruneRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type VaultPruneReportSpec struct {
 	DryRun               bool   `json:"dry_run,omitzero"`
@@ -289,5 +388,20 @@ func (r VaultPruneReport) ReclaimedBytes() uint64 {
 func (r VaultPruneReport) Equal(o VaultPruneReport) bool {
 	return r.IsValid() && o.IsValid() && r.s == o.s
 }
-func (r VaultPruneReport) MarshalJSONTo(e jEnc) error      { return enc(e, r.IsValid(), r.s) }
-func (r *VaultPruneReport) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewVaultPruneReport) }
+func (r VaultPruneReport) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *VaultPruneReport) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = VaultPruneReport{}
+	var w VaultPruneReportSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultPruneReport(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}

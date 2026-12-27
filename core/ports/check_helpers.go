@@ -28,15 +28,19 @@ func missingField(baseErr error, field string) error {
 	return domi18n.EF(baseErr, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", field))
 }
 
-func someOpt[T any](v T) algebraic.Option[T] { return algebraic.Some(v) }
-
-func unwrapOpt[T any](o algebraic.Option[T]) T { return o.OrElse(algebraic.Zero[T]()) }
-
-func optModTime(t time.Time) algebraic.Option[time.Time] {
+func ptrModTime(t time.Time) *time.Time {
 	if t.IsZero() {
-		return algebraic.None[time.Time]()
+		return nil
 	}
-	return algebraic.Some(t.UTC())
+	u := t.UTC()
+	return &u
+}
+
+func derefModTime(p *time.Time) time.Time {
+	if p == nil {
+		return time.Time{}
+	}
+	return *p
 }
 
 func cloneSliceNilIfEmpty[S ~[]E, E any](s S) S {
@@ -50,13 +54,6 @@ func optEqualFunc[T any](a, b algebraic.Option[T], eq func(T, T) bool) bool {
 	va, okA := a.Get()
 	vb, okB := b.Get()
 	return okA == okB && (!okA || eq(va, vb))
-}
-
-func needField[T any](ok bool, err error, field string, fn func() (T, error)) (T, error) {
-	if !ok {
-		return algebraic.Zero[T](), missingField(err, field)
-	}
-	return fn()
 }
 
 func parseEnum[T portEnum](raw string, err error) (T, error) {
@@ -96,35 +93,18 @@ func unmarshalEnumText[T portEnum](dst *T, t []byte, nilErr, baseErr error) erro
 	return unmarshalTextWithReset(dst, 0, t, nilErr, func(s string) (T, error) { return parseEnum[T](s, baseErr) })
 }
 
-func unmarshalJSONWithNullReject[T, W any](dst *T, dec *jsontext.Decoder, nilErr, baseErr error, build func(W) (T, error)) error {
-	if dst == nil || dec == nil {
-		return nilErr
+func decodeJSONWireNoNull(dec *jsontext.Decoder, wire any, baseErr error) error {
+	if dec == nil {
+		return ErrNilReceiver
 	}
-	*dst = algebraic.Zero[T]()
 	if dec.PeekKind() == 'n' {
 		_, err := dec.ReadToken()
 		return cmp.Or(err, domi18n.EF(baseErr, domi18n.KeyCommonJSONNullForbidden))
 	}
-	var wire W
-	if err := jsonv2.UnmarshalDecode(dec, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return err
-	}
-	parsed, err := build(wire)
-	if err != nil {
-		*dst = algebraic.Zero[T]()
-		return err
-	}
-	*dst = parsed
-	return nil
+	return jsonv2.UnmarshalDecode(dec, wire, jsonv2.RejectUnknownMembers(true))
 }
 
-func unmarshalJSONReq[T, W any](dst *T, dec *jsontext.Decoder, nilErr, baseErr error, field string, ok func(W) bool, fn func(W) (T, error)) error {
-	return unmarshalJSONWithNullReject(dst, dec, nilErr, baseErr, func(w W) (T, error) {
-		return needField(ok(w), baseErr, field, func() (T, error) { return fn(w) })
-	})
-}
-
-func marshalValidJSON[W any](enc *jsontext.Encoder, valid bool, nilEncErr, badErr error, wire W) error {
+func marshalValidJSON(enc *jsontext.Encoder, valid bool, nilEncErr, badErr error, wire any) error {
 	if enc == nil {
 		return domi18n.EF(nilEncErr, domi18n.KeyCommonFieldNil, domi18n.Str("field", "encoder"))
 	}

@@ -58,7 +58,20 @@ func (r SecretPromptRequest) MarshalJSONTo(e jEnc) error {
 	})
 }
 func (r *SecretPromptRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewSecretPromptRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = SecretPromptRequest{}
+	var w SecretPromptRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewSecretPromptRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type ConfirmRequestSpec struct {
@@ -113,7 +126,22 @@ func (r ConfirmRequest) MarshalJSONTo(e jEnc) error {
 		BodyMessage:  r.core.bodyMsg,
 	})
 }
-func (r *ConfirmRequest) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewConfirmRequest) }
+func (r *ConfirmRequest) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = ConfirmRequest{}
+	var w ConfirmRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewConfirmRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type TextPromptRequestSpec struct {
 	Title        string                            `json:"title,omitzero"`
@@ -155,7 +183,22 @@ func (r TextPromptRequest) MarshalJSONTo(e jEnc) error {
 		BodyMessage:  r.core.bodyMsg,
 	})
 }
-func (r *TextPromptRequest) UnmarshalJSONFrom(c jDec) error { return dec(r, c, NewTextPromptRequest) }
+func (r *TextPromptRequest) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = TextPromptRequest{}
+	var w TextPromptRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewTextPromptRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 
 type InteractionPort interface {
 	CanInteract() bool

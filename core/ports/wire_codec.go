@@ -24,10 +24,10 @@ type (
 		MaxBytes int64 `json:"max_bytes"`
 	}
 	sshfpWire struct {
-		Algorithm       uint8                  `json:"algorithm"`
-		FingerprintType uint8                  `json:"fingerprint_type"`
-		DigestB64       string                 `json:"digest_b64"`
-		Authenticated   algebraic.Option[bool] `json:"authenticated"`
+		Algorithm       uint8  `json:"algorithm"`
+		FingerprintType uint8  `json:"fingerprint_type"`
+		DigestB64       string `json:"digest_b64"`
+		Authenticated   *bool  `json:"authenticated"`
 	}
 	pubKeyWire struct {
 		Algorithm   string                   `json:"algorithm"`
@@ -48,14 +48,14 @@ type (
 		TUN        algebraic.Option[TUNSpec] `json:"tun,omitzero"`
 	}
 	tunWire struct {
-		Mode       TUNMode                  `json:"mode"`
-		LocalUnit  algebraic.Option[uint32] `json:"local_unit"`
-		RemoteUnit algebraic.Option[uint32] `json:"remote_unit"`
+		Mode       TUNMode `json:"mode"`
+		LocalUnit  *uint32 `json:"local_unit"`
+		RemoteUnit *uint32 `json:"remote_unit"`
 	}
 	muxRespWire struct {
-		Alive     algebraic.Option[bool] `json:"alive"`
-		MasterPID uint32                 `json:"master_pid,omitzero"`
-		Detail    string                 `json:"detail,omitzero"`
+		Alive     *bool  `json:"alive"`
+		MasterPID uint32 `json:"master_pid,omitzero"`
+		Detail    string `json:"detail,omitzero"`
 	}
 	anchorWire struct {
 		FileType  RemoteFileType `json:"file_type"`
@@ -64,43 +64,43 @@ type (
 		Ino       uint64         `json:"ino,omitzero"`
 	}
 	remoteStatWire struct {
-		Path    pathalg.RemotePath          `json:"path"`
-		Size    algebraic.Option[int64]     `json:"size"`
-		Mode    algebraic.Option[uint32]    `json:"mode"`
-		ModTime algebraic.Option[time.Time] `json:"mod_time,omitzero"`
-		Anchor  RemoteFileAnchor            `json:"anchor"`
+		Path    pathalg.RemotePath `json:"path"`
+		Size    *int64             `json:"size"`
+		Mode    *uint32            `json:"mode"`
+		ModTime *time.Time         `json:"mod_time,omitzero"`
+		Anchor  RemoteFileAnchor   `json:"anchor"`
 	}
 	remoteDirWire struct {
-		Name     pathalg.RemoteName          `json:"name"`
-		FileType RemoteFileType              `json:"file_type"`
-		Size     algebraic.Option[int64]     `json:"size"`
-		Mode     algebraic.Option[uint32]    `json:"mode"`
-		ModTime  algebraic.Option[time.Time] `json:"mod_time,omitzero"`
+		Name     pathalg.RemoteName `json:"name"`
+		FileType RemoteFileType     `json:"file_type"`
+		Size     *int64             `json:"size"`
+		Mode     *uint32            `json:"mode"`
+		ModTime  *time.Time         `json:"mod_time,omitzero"`
 	}
 	remoteRenameWire struct {
 		ExpectedAnchor algebraic.Option[RemoteFileAnchor] `json:"expected_anchor,omitzero"`
-		NoClobber      algebraic.Option[bool]             `json:"no_clobber"`
+		NoClobber      *bool                              `json:"no_clobber"`
 	}
 	auditWire struct {
-		ProcessID   ProcessInstanceID                       `json:"process_id"`
-		TraceID     security.TraceID                        `json:"trace_id"`
-		OperationID security.OperationID                    `json:"operation_id"`
-		Phase       AuditPhase                              `json:"phase"`
-		Outcome     AuditOutcome                            `json:"outcome"`
-		Risk        security.RiskLevel                      `json:"risk"`
-		Decision    algebraic.Option[security.DecisionKind] `json:"decision"`
-		Binding     security.OperationBinding               `json:"binding"`
-		Timestamp   time.Time                               `json:"timestamp"`
-		Duration    algebraic.Option[algebraic.Duration]    `json:"duration,omitzero"`
-		ErrorCode   string                                  `json:"error_code,omitzero"`
-		Reason      string                                  `json:"reason,omitzero"`
-		Summary     string                                  `json:"summary,omitzero"`
-		Command     string                                  `json:"command,omitzero"`
+		ProcessID   ProcessInstanceID                    `json:"process_id"`
+		TraceID     security.TraceID                     `json:"trace_id"`
+		OperationID security.OperationID                 `json:"operation_id"`
+		Phase       AuditPhase                           `json:"phase"`
+		Outcome     AuditOutcome                         `json:"outcome"`
+		Risk        security.RiskLevel                   `json:"risk"`
+		Decision    *security.DecisionKind               `json:"decision"`
+		Binding     security.OperationBinding            `json:"binding"`
+		Timestamp   time.Time                            `json:"timestamp"`
+		Duration    algebraic.Option[algebraic.Duration] `json:"duration,omitzero"`
+		ErrorCode   string                               `json:"error_code,omitzero"`
+		Reason      string                               `json:"reason,omitzero"`
+		Summary     string                               `json:"summary,omitzero"`
+		Command     string                               `json:"command,omitzero"`
 	}
 	crashRepWire struct {
-		ScannedLocks      algebraic.Option[int]  `json:"scanned_locks"`
-		LiveLocksSkipped  algebraic.Option[int]  `json:"live_locks_skipped"`
-		DeadLocksClaimed  algebraic.Option[int]  `json:"dead_locks_claimed"`
+		ScannedLocks      *int                   `json:"scanned_locks"`
+		LiveLocksSkipped  *int                   `json:"live_locks_skipped"`
+		DeadLocksClaimed  *int                   `json:"dead_locks_claimed"`
 		AbortedOperations []security.OperationID `json:"aborted_operations,omitzero"`
 	}
 	termSizeWire struct {
@@ -108,30 +108,30 @@ type (
 		Rows uint16 `json:"rows"`
 	}
 	approvalRespWire struct {
-		Decision       algebraic.Option[ApprovalDecisionKind] `json:"decision"`
-		EnvelopeDigest security.Digest                        `json:"envelope_digest"`
-		Channel        algebraic.Option[ApprovalChannel]      `json:"channel"`
-		Comment        string                                 `json:"comment,omitzero"`
+		Decision       *ApprovalDecisionKind `json:"decision"`
+		EnvelopeDigest security.Digest       `json:"envelope_digest"`
+		Channel        *ApprovalChannel      `json:"channel"`
+		Comment        string                `json:"comment,omitzero"`
 	}
 	muxConnInfoWire struct {
-		MasterPID        uint32                                      `json:"master_pid"`
-		Endpoint         netaddr.Endpoint                            `json:"endpoint"`
-		User             algebraic.Option[option.Username]           `json:"user,omitzero"`
-		HopCount         uint32                                      `json:"hop_count"`
-		HopDigest        plan.HopDigest                              `json:"hop_digest"`
-		Uptime           algebraic.Option[algebraic.Duration]        `json:"uptime"`
-		Idle             algebraic.Option[algebraic.Duration]        `json:"idle"`
-		Persist          algebraic.Option[option.ControlPersistSpec] `json:"persist,omitzero"`
-		PersistRemaining algebraic.Option[algebraic.Duration]        `json:"persist_remaining,omitzero"`
+		MasterPID        uint32                               `json:"master_pid"`
+		Endpoint         netaddr.Endpoint                     `json:"endpoint"`
+		User             algebraic.Option[option.Username]    `json:"user,omitzero"`
+		HopCount         uint32                               `json:"hop_count"`
+		HopDigest        plan.HopDigest                       `json:"hop_digest"`
+		Uptime           algebraic.Option[algebraic.Duration] `json:"uptime"`
+		Idle             algebraic.Option[algebraic.Duration] `json:"idle"`
+		Persist          *option.ControlPersistSpec           `json:"persist,omitzero"`
+		PersistRemaining algebraic.Option[algebraic.Duration] `json:"persist_remaining,omitzero"`
 	}
 	activeChannelWire struct {
-		ActiveSessions algebraic.Option[uint32] `json:"active_sessions"`
-		Forwards       []ActiveForwardSnapshot  `json:"forwards,omitzero"`
+		ActiveSessions *uint32                 `json:"active_sessions"`
+		Forwards       []ActiveForwardSnapshot `json:"forwards,omitzero"`
 	}
 )
 
 func decodeSSHFPWire(w sshfpWire) (SSHFPRecord, error) {
-	if !w.Authenticated.IsSome() {
+	if w.Authenticated == nil {
 		return SSHFPRecord{}, missingField(ErrInvalidArgument, "authenticated")
 	}
 	dig, err := decodeB64Strict(w.DigestB64, ErrInvalidArgument)
@@ -142,7 +142,7 @@ func decodeSSHFPWire(w sshfpWire) (SSHFPRecord, error) {
 		Algorithm:       w.Algorithm,
 		FingerprintType: w.FingerprintType,
 		Digest:          dig,
-		Authenticated:   unwrapOpt(w.Authenticated),
+		Authenticated:   *w.Authenticated,
 	})
 }
 
@@ -178,9 +178,10 @@ func decodeDurabilityWire(w durWire) (DurabilityOutcome, error) {
 
 func decodeForwardWire(w fwdWire) (ForwardSpec, error) {
 	if w.Direction != ForwardTUN {
-		return needField(!w.TUN.IsSome(), ErrInvalidArgument, "direction", func() (ForwardSpec, error) {
-			return NewTypedForwardSpec(w.Direction, w.BindKind, w.BindAddr, w.TargetKind, w.TargetAddr)
-		})
+		if w.TUN.IsSome() {
+			return ForwardSpec{}, missingField(ErrInvalidArgument, "direction")
+		}
+		return NewTypedForwardSpec(w.Direction, w.BindKind, w.BindAddr, w.TargetKind, w.TargetAddr)
 	}
 	tun, ok := w.TUN.Get()
 	if !ok || w.BindKind != ForwardEndpointInvalid || w.TargetKind != ForwardEndpointInvalid {

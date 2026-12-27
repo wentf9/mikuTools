@@ -123,7 +123,20 @@ func (d DurabilityOutcome) MarshalJSONTo(e jEnc) error {
 	return encE(e, d.IsValid(), ErrInvalidDurability, durWire{Status: d.status, Revision: d.revision, Detail: d.detail})
 }
 func (d *DurabilityOutcome) UnmarshalJSONFrom(c jDec) error {
-	return decE(d, c, ErrInvalidDurability, decodeDurabilityWire)
+	if d == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*d = DurabilityOutcome{}
+	var w durWire
+	if err := decodeJSONWireNoNull(c, &w, ErrInvalidDurability); err != nil {
+		return err
+	}
+	v, err := decodeDurabilityWire(w)
+	if err != nil {
+		return err
+	}
+	*d = v
+	return nil
 }
 
 //xops:opaque
@@ -227,8 +240,23 @@ func (o FileImportOptions) SymlinkPolicy() pathalg.SymlinkPolicy {
 func (o FileImportOptions) Equal(other FileImportOptions) bool {
 	return o.IsValid() && other.IsValid() && o.s == other.s
 }
-func (o FileImportOptions) MarshalJSONTo(e jEnc) error      { return enc(e, o.IsValid(), o.s) }
-func (o *FileImportOptions) UnmarshalJSONFrom(c jDec) error { return dec(o, c, NewFileImportOptions) }
+func (o FileImportOptions) MarshalJSONTo(e jEnc) error { return enc(e, o.IsValid(), o.s) }
+func (o *FileImportOptions) UnmarshalJSONFrom(c jDec) error {
+	if o == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*o = FileImportOptions{}
+	var w FileImportOptionsSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewFileImportOptions(w)
+	if err != nil {
+		return err
+	}
+	*o = v
+	return nil
+}
 
 type TabularImportOptionsSpec struct {
 	IgnoreUnknownColumns bool                                   `json:"ignore_unknown_columns,omitzero"`

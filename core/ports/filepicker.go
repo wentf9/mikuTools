@@ -194,7 +194,20 @@ func (r FilePickerRequest) MarshalJSONTo(e jEnc) error {
 }
 
 func (r *FilePickerRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewFilePickerRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = FilePickerRequest{}
+	var w FilePickerRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewFilePickerRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 type FilePickerResultSpec struct {
@@ -291,7 +304,20 @@ func (r FilePickerResult) MarshalJSONTo(e jEnc) error {
 }
 
 func (r *FilePickerResult) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewFilePickerResult)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = FilePickerResult{}
+	var w FilePickerResultSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewFilePickerResult(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 // FilePickerPort provides progressive local file selection (native desktop -> TUI -> prompt)

@@ -92,8 +92,23 @@ func (s RemoteStatVFS) AvailableBytes() uint64 {
 func (s RemoteStatVFS) Equal(o RemoteStatVFS) bool {
 	return s.IsValid() && o.IsValid() && s.s == o.s
 }
-func (s RemoteStatVFS) MarshalJSONTo(e jEnc) error      { return enc(e, s.IsValid(), s.s) }
-func (s *RemoteStatVFS) UnmarshalJSONFrom(c jDec) error { return dec(s, c, NewRemoteStatVFS) }
+func (s RemoteStatVFS) MarshalJSONTo(e jEnc) error { return enc(e, s.IsValid(), s.s) }
+func (s *RemoteStatVFS) UnmarshalJSONFrom(c jDec) error {
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = RemoteStatVFS{}
+	var w RemoteStatVFSSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewRemoteStatVFS(w)
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
 
 //xops:opaque
 //xops:failclosed

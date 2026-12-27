@@ -22,20 +22,14 @@ func ep[T portEnum](s string) (T, error)           { return epErr[T](s, ErrInval
 func epA[T portEnum](s string) (T, error)          { return epErr[T](s, ErrInvalidAuditEntry) }
 func ea[T portEnum](b []byte, v T) ([]byte, error) { return eaErr(b, v, ErrInvalidArgument) }
 func eu[T portEnum](dst *T, t []byte) error        { return euErr(dst, t, ErrInvalidArgument) }
-func enc[W any](e jEnc, ok bool, w W) error {
+func enc(e jEnc, ok bool, w any) error {
 	return marshalValidJSON(e, ok, ErrInvalidArgument, ErrInvalidArgument, w)
 }
-func dec[T, W any](d *T, c jDec, fn func(W) (T, error)) error {
-	return unmarshalJSONWithNullReject(d, c, ErrNilReceiver, ErrInvalidArgument, fn)
-}
-func encE[W any](e jEnc, ok bool, err error, w W) error {
+func encE(e jEnc, ok bool, err error, w any) error {
 	return marshalValidJSON(e, ok, ErrInvalidArgument, err, w)
 }
-func decE[T, W any](d *T, c jDec, err error, fn func(W) (T, error)) error {
-	return unmarshalJSONWithNullReject(d, c, ErrNilReceiver, err, fn)
-}
-func decReq[T, W any](d *T, c jDec, err error, field string, ok func(W) bool, fn func(W) (T, error)) error {
-	return unmarshalJSONReq(d, c, ErrNilReceiver, err, field, ok, fn)
+func decodeWire(c jDec, wire any) error {
+	return decodeJSONWireNoNull(c, wire, ErrInvalidArgument)
 }
 
 func ParseLockMode(s string) (LockMode, error)         { return epErr[LockMode](s, ErrInvalidLockMode) }
@@ -135,81 +129,310 @@ func (l ReadLimits) MarshalJSONTo(e jEnc) error {
 	return encE(e, l.IsValid(), ErrInvalidReadLimits, limWire{MaxBytes: l.maxBytes})
 }
 func (l *ReadLimits) UnmarshalJSONFrom(c jDec) error {
-	return decE(l, c, ErrInvalidReadLimits, func(w limWire) (ReadLimits, error) { return NewReadLimits(w.MaxBytes) })
+	if l == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*l = ReadLimits{}
+	var w limWire
+	if err := decodeJSONWireNoNull(c, &w, ErrInvalidReadLimits); err != nil {
+		return err
+	}
+	v, err := NewReadLimits(w.MaxBytes)
+	if err != nil {
+		return err
+	}
+	*l = v
+	return nil
 }
-func (s VaultStatus) MarshalJSONTo(e jEnc) error      { return enc(e, s.IsValid(), s.s) }
-func (s *VaultStatus) UnmarshalJSONFrom(c jDec) error { return dec(s, c, NewVaultStatus) }
+func (s VaultStatus) MarshalJSONTo(e jEnc) error { return enc(e, s.IsValid(), s.s) }
+func (s *VaultStatus) UnmarshalJSONFrom(c jDec) error {
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = VaultStatus{}
+	var w VaultStatusSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewVaultStatus(w)
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
 func (k PublicKeyInfo) MarshalJSONTo(e jEnc) error {
 	return enc(e, k.IsValid(), pubKeyWire{Algorithm: k.s.Algorithm, Fingerprint: k.s.Fingerprint, WireBlobB64: base64.StdEncoding.EncodeToString(k.s.WireBlob), Comment: k.s.Comment})
 }
-func (k *PublicKeyInfo) UnmarshalJSONFrom(c jDec) error  { return dec(k, c, decodePubKeyWire) }
-func (c HostTrustCheck) MarshalJSONTo(e jEnc) error      { return enc(e, c.IsValid(), c.s) }
-func (c *HostTrustCheck) UnmarshalJSONFrom(d jDec) error { return dec(c, d, NewHostTrustCheck) }
+func (k *PublicKeyInfo) UnmarshalJSONFrom(c jDec) error {
+	if k == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*k = PublicKeyInfo{}
+	var w pubKeyWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := decodePubKeyWire(w)
+	if err != nil {
+		return err
+	}
+	*k = v
+	return nil
+}
+func (c HostTrustCheck) MarshalJSONTo(e jEnc) error { return enc(e, c.IsValid(), c.s) }
+func (c *HostTrustCheck) UnmarshalJSONFrom(d jDec) error {
+	if c == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*c = HostTrustCheck{}
+	var w HostTrustCheckSpec
+	if err := decodeWire(d, &w); err != nil {
+		return err
+	}
+	v, err := NewHostTrustCheck(w)
+	if err != nil {
+		return err
+	}
+	*c = v
+	return nil
+}
 func (p PTYRequest) MarshalJSONTo(e jEnc) error {
 	return enc(e, p.IsValid(), ptyWire{Term: p.term, Size: p.size})
 }
 func (p *PTYRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(p, c, func(w ptyWire) (PTYRequest, error) { return NewPTYRequest(w.Term, w.Size) })
+	if p == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*p = PTYRequest{}
+	var w ptyWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewPTYRequest(w.Term, w.Size)
+	if err != nil {
+		return err
+	}
+	*p = v
+	return nil
 }
 func (f ForwardSpec) MarshalJSONTo(e jEnc) error {
 	return enc(e, f.IsValid(), fwdWire{Direction: f.direction, BindKind: f.bindKind, BindAddr: f.bindAddr, TargetKind: f.targetKind, TargetAddr: f.targetAddr, TUN: f.tun})
 }
-func (f *ForwardSpec) UnmarshalJSONFrom(c jDec) error { return dec(f, c, decodeForwardWire) }
+func (f *ForwardSpec) UnmarshalJSONFrom(c jDec) error {
+	if f == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*f = ForwardSpec{}
+	var w fwdWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := decodeForwardWire(w)
+	if err != nil {
+		return err
+	}
+	*f = v
+	return nil
+}
 func (s TUNSpec) MarshalJSONTo(e jEnc) error {
-	return enc(e, s.IsValid(), tunWire{Mode: s.mode, LocalUnit: someOpt(s.localUnit), RemoteUnit: someOpt(s.remoteUnit)})
+	return enc(e, s.IsValid(), tunWire{Mode: s.mode, LocalUnit: &s.localUnit, RemoteUnit: &s.remoteUnit})
 }
 func (s *TUNSpec) UnmarshalJSONFrom(c jDec) error {
-	return decReq(s, c, ErrInvalidArgument, "local_unit/remote_unit", func(w tunWire) bool { return w.LocalUnit.IsSome() && w.RemoteUnit.IsSome() }, func(w tunWire) (TUNSpec, error) {
-		return NewTUNSpec(w.Mode, unwrapOpt(w.LocalUnit), unwrapOpt(w.RemoteUnit))
-	})
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = TUNSpec{}
+	var w tunWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.LocalUnit == nil || w.RemoteUnit == nil {
+		return missingField(ErrInvalidArgument, "local_unit/remote_unit")
+	}
+	v, err := NewTUNSpec(w.Mode, *w.LocalUnit, *w.RemoteUnit)
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
 }
-func (o ForwardBindOptions) MarshalJSONTo(e jEnc) error      { return enc(e, o.IsValid(), o.s) }
-func (o *ForwardBindOptions) UnmarshalJSONFrom(c jDec) error { return dec(o, c, NewForwardBindOptions) }
-func (r PrivilegeRequest) MarshalJSONTo(e jEnc) error        { return enc(e, r.IsValid(), r.s) }
-func (r *PrivilegeRequest) UnmarshalJSONFrom(c jDec) error   { return dec(r, c, NewPrivilegeRequest) }
-func (r ShellProbeResult) MarshalJSONTo(e jEnc) error        { return enc(e, r.IsValid(), r.s) }
-func (r *ShellProbeResult) UnmarshalJSONFrom(c jDec) error   { return dec(r, c, NewShellProbeResult) }
+func (o ForwardBindOptions) MarshalJSONTo(e jEnc) error { return enc(e, o.IsValid(), o.s) }
+func (o *ForwardBindOptions) UnmarshalJSONFrom(c jDec) error {
+	if o == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*o = ForwardBindOptions{}
+	var w ForwardBindOptionsSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewForwardBindOptions(w)
+	if err != nil {
+		return err
+	}
+	*o = v
+	return nil
+}
+func (r PrivilegeRequest) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *PrivilegeRequest) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = PrivilegeRequest{}
+	var w PrivilegeRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewPrivilegeRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
+func (r ShellProbeResult) MarshalJSONTo(e jEnc) error { return enc(e, r.IsValid(), r.s) }
+func (r *ShellProbeResult) UnmarshalJSONFrom(c jDec) error {
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = ShellProbeResult{}
+	var w ShellProbeResultSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewShellProbeResult(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
+}
 func (r MuxControlResponse) MarshalJSONTo(e jEnc) error {
-	return enc(e, r.IsValid(), muxRespWire{Alive: someOpt(r.alive), MasterPID: r.masterPID, Detail: r.detail})
+	return enc(e, r.IsValid(), muxRespWire{Alive: &r.alive, MasterPID: r.masterPID, Detail: r.detail})
 }
 func (r *MuxControlResponse) UnmarshalJSONFrom(c jDec) error {
-	return decReq(r, c, ErrInvalidArgument, "alive", func(w muxRespWire) bool { return w.Alive.IsSome() }, func(w muxRespWire) (MuxControlResponse, error) {
-		return NewMuxControlResponse(unwrapOpt(w.Alive), w.MasterPID, w.Detail)
-	})
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = MuxControlResponse{}
+	var w muxRespWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.Alive == nil {
+		return missingField(ErrInvalidArgument, "alive")
+	}
+	v, err := NewMuxControlResponse(*w.Alive, w.MasterPID, w.Detail)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 func (a RemoteFileAnchor) MarshalJSONTo(e jEnc) error {
 	return enc(e, a.IsValid(), anchorWire{FileType: a.fileType, HasDevIno: a.hasDevIno, Dev: a.dev, Ino: a.ino})
 }
 func (a *RemoteFileAnchor) UnmarshalJSONFrom(c jDec) error {
-	return dec(a, c, func(w anchorWire) (RemoteFileAnchor, error) {
-		return NewRemoteFileAnchor(w.FileType, w.HasDevIno, w.Dev, w.Ino)
-	})
+	if a == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*a = RemoteFileAnchor{}
+	var w anchorWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewRemoteFileAnchor(w.FileType, w.HasDevIno, w.Dev, w.Ino)
+	if err != nil {
+		return err
+	}
+	*a = v
+	return nil
 }
 func (s RemoteFileStat) MarshalJSONTo(e jEnc) error {
-	return enc(e, s.IsValid(), remoteStatWire{Path: s.s.Path, Size: someOpt(s.s.Size), Mode: someOpt(uint32(s.s.Mode)), ModTime: optModTime(s.s.ModTime), Anchor: s.s.Anchor})
+	mode := uint32(s.s.Mode)
+	return enc(e, s.IsValid(), remoteStatWire{Path: s.s.Path, Size: &s.s.Size, Mode: &mode, ModTime: ptrModTime(s.s.ModTime), Anchor: s.s.Anchor})
 }
 func (s *RemoteFileStat) UnmarshalJSONFrom(c jDec) error {
-	return decReq(s, c, ErrInvalidArgument, "size/mode", func(w remoteStatWire) bool { return w.Size.IsSome() && w.Mode.IsSome() }, func(w remoteStatWire) (RemoteFileStat, error) {
-		return NewRemoteFileStat(RemoteFileStatSpec{w.Path, unwrapOpt(w.Size), fs.FileMode(unwrapOpt(w.Mode)), unwrapOpt(w.ModTime), w.Anchor})
-	})
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = RemoteFileStat{}
+	var w remoteStatWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.Size == nil || w.Mode == nil {
+		return missingField(ErrInvalidArgument, "size/mode")
+	}
+	v, err := NewRemoteFileStat(RemoteFileStatSpec{w.Path, *w.Size, fs.FileMode(*w.Mode), derefModTime(w.ModTime), w.Anchor})
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
 }
 func (e RemoteDirEntry) MarshalJSONTo(x jEnc) error {
-	return enc(x, e.IsValid(), remoteDirWire{Name: e.s.Name, FileType: e.s.FileType, Size: someOpt(e.s.Size), Mode: someOpt(uint32(e.s.Mode)), ModTime: optModTime(e.s.ModTime)})
+	mode := uint32(e.s.Mode)
+	return enc(x, e.IsValid(), remoteDirWire{Name: e.s.Name, FileType: e.s.FileType, Size: &e.s.Size, Mode: &mode, ModTime: ptrModTime(e.s.ModTime)})
 }
 func (e *RemoteDirEntry) UnmarshalJSONFrom(c jDec) error {
-	return decReq(e, c, ErrInvalidArgument, "size/mode", func(w remoteDirWire) bool { return w.Size.IsSome() && w.Mode.IsSome() }, func(w remoteDirWire) (RemoteDirEntry, error) {
-		return NewRemoteDirEntry(RemoteDirEntrySpec{w.Name, w.FileType, unwrapOpt(w.Size), fs.FileMode(unwrapOpt(w.Mode)), unwrapOpt(w.ModTime)})
-	})
+	if e == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*e = RemoteDirEntry{}
+	var w remoteDirWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.Size == nil || w.Mode == nil {
+		return missingField(ErrInvalidArgument, "size/mode")
+	}
+	v, err := NewRemoteDirEntry(RemoteDirEntrySpec{w.Name, w.FileType, *w.Size, fs.FileMode(*w.Mode), derefModTime(w.ModTime)})
+	if err != nil {
+		return err
+	}
+	*e = v
+	return nil
 }
-func (s RemoteWriteSpec) MarshalJSONTo(e jEnc) error      { return enc(e, s.IsValid(), s.in) }
-func (s *RemoteWriteSpec) UnmarshalJSONFrom(c jDec) error { return dec(s, c, NewRemoteWriteSpec) }
+func (s RemoteWriteSpec) MarshalJSONTo(e jEnc) error { return enc(e, s.IsValid(), s.in) }
+func (s *RemoteWriteSpec) UnmarshalJSONFrom(c jDec) error {
+	if s == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*s = RemoteWriteSpec{}
+	var w RemoteWriteSpecInput
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewRemoteWriteSpec(w)
+	if err != nil {
+		return err
+	}
+	*s = v
+	return nil
+}
 func (s RemoteRenameSpec) MarshalJSONTo(e jEnc) error {
-	return enc(e, s.IsValid(), remoteRenameWire{ExpectedAnchor: s.in.ExpectedAnchor, NoClobber: someOpt(s.in.NoClobber)})
+	return enc(e, s.IsValid(), remoteRenameWire{ExpectedAnchor: s.in.ExpectedAnchor, NoClobber: &s.in.NoClobber})
 }
 func (r *RemoteRenameSpec) UnmarshalJSONFrom(c jDec) error {
-	return decReq(r, c, ErrInvalidArgument, "no_clobber", func(w remoteRenameWire) bool { return w.NoClobber.IsSome() }, func(w remoteRenameWire) (RemoteRenameSpec, error) {
-		return NewRemoteRenameSpec(RemoteRenameSpecInput{w.ExpectedAnchor, unwrapOpt(w.NoClobber)})
-	})
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = RemoteRenameSpec{}
+	var w remoteRenameWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.NoClobber == nil {
+		return missingField(ErrInvalidArgument, "no_clobber")
+	}
+	v, err := NewRemoteRenameSpec(RemoteRenameSpecInput{w.ExpectedAnchor, *w.NoClobber})
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 func (e AuditEntry) MarshalJSONTo(x jEnc) error {
 	return encE(x, e.IsValid(), ErrInvalidAuditEntry, auditWire{
@@ -219,7 +442,7 @@ func (e AuditEntry) MarshalJSONTo(x jEnc) error {
 		Phase:       e.s.Phase,
 		Outcome:     e.s.Outcome,
 		Risk:        e.s.Risk,
-		Decision:    someOpt(e.s.Decision),
+		Decision:    &e.s.Decision,
 		Binding:     e.s.Binding,
 		Timestamp:   e.s.Timestamp.UTC(),
 		Duration:    e.s.Duration,
@@ -230,37 +453,63 @@ func (e AuditEntry) MarshalJSONTo(x jEnc) error {
 	})
 }
 func (e *AuditEntry) UnmarshalJSONFrom(c jDec) error {
-	return decReq(e, c, ErrInvalidAuditEntry, "decision", func(w auditWire) bool { return w.Decision.IsSome() }, func(w auditWire) (AuditEntry, error) {
-		return NewAuditEntry(AuditEntrySpec{
-			w.ProcessID,
-			w.TraceID,
-			w.OperationID,
-			w.Phase,
-			w.Outcome,
-			w.Risk,
-			unwrapOpt(w.Decision),
-			w.Binding,
-			w.Timestamp,
-			w.Duration,
-			w.ErrorCode,
-			w.Reason,
-			w.Summary,
-			w.Command,
-		})
+	if e == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*e = AuditEntry{}
+	var w auditWire
+	if err := decodeJSONWireNoNull(c, &w, ErrInvalidAuditEntry); err != nil {
+		return err
+	}
+	if w.Decision == nil {
+		return missingField(ErrInvalidAuditEntry, "decision")
+	}
+	v, err := NewAuditEntry(AuditEntrySpec{
+		w.ProcessID,
+		w.TraceID,
+		w.OperationID,
+		w.Phase,
+		w.Outcome,
+		w.Risk,
+		*w.Decision,
+		w.Binding,
+		w.Timestamp,
+		w.Duration,
+		w.ErrorCode,
+		w.Reason,
+		w.Summary,
+		w.Command,
 	})
+	if err != nil {
+		return err
+	}
+	*e = v
+	return nil
 }
 func (r CrashReconcileReport) MarshalJSONTo(e jEnc) error {
 	return enc(e, r.IsValid(), crashRepWire{
-		ScannedLocks:      someOpt(r.s.ScannedLocks),
-		LiveLocksSkipped:  someOpt(r.s.LiveLocksSkipped),
-		DeadLocksClaimed:  someOpt(r.s.DeadLocksClaimed),
+		ScannedLocks:      &r.s.ScannedLocks,
+		LiveLocksSkipped:  &r.s.LiveLocksSkipped,
+		DeadLocksClaimed:  &r.s.DeadLocksClaimed,
 		AbortedOperations: r.s.AbortedOperations,
 	})
 }
 func (r *CrashReconcileReport) UnmarshalJSONFrom(c jDec) error {
-	return decReq(r, c, ErrInvalidArgument, "scanned_locks/live_locks_skipped/dead_locks_claimed", func(w crashRepWire) bool {
-		return w.ScannedLocks.IsSome() && w.LiveLocksSkipped.IsSome() && w.DeadLocksClaimed.IsSome()
-	}, func(w crashRepWire) (CrashReconcileReport, error) {
-		return NewCrashReconcileReport(CrashReconcileReportSpec{unwrapOpt(w.ScannedLocks), unwrapOpt(w.LiveLocksSkipped), unwrapOpt(w.DeadLocksClaimed), w.AbortedOperations})
-	})
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = CrashReconcileReport{}
+	var w crashRepWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	if w.ScannedLocks == nil || w.LiveLocksSkipped == nil || w.DeadLocksClaimed == nil {
+		return missingField(ErrInvalidArgument, "scanned_locks/live_locks_skipped/dead_locks_claimed")
+	}
+	v, err := NewCrashReconcileReport(CrashReconcileReportSpec{*w.ScannedLocks, *w.LiveLocksSkipped, *w.DeadLocksClaimed, w.AbortedOperations})
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }

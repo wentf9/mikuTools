@@ -224,7 +224,20 @@ func (r ApprovalPromptRequest) MarshalJSONTo(e jEnc) error {
 	})
 }
 func (r *ApprovalPromptRequest) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, NewApprovalPromptRequest)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = ApprovalPromptRequest{}
+	var w ApprovalPromptRequestSpec
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := NewApprovalPromptRequest(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 //xops:opaque
@@ -308,26 +321,37 @@ func (r ApprovalDecisionResponse) Equal(o ApprovalDecisionResponse) bool {
 }
 func (r ApprovalDecisionResponse) MarshalJSONTo(e jEnc) error {
 	return enc(e, r.IsValid(), approvalRespWire{
-		Decision:       someOpt(r.decision),
+		Decision:       &r.decision,
 		EnvelopeDigest: r.envelopeDigest,
-		Channel:        someOpt(r.channel),
+		Channel:        &r.channel,
 		Comment:        r.comment,
 	})
 }
 func (r *ApprovalDecisionResponse) UnmarshalJSONFrom(c jDec) error {
-	return dec(r, c, decodeApprovalRespWire)
+	if r == nil || c == nil {
+		return ErrNilReceiver
+	}
+	*r = ApprovalDecisionResponse{}
+	var w approvalRespWire
+	if err := decodeWire(c, &w); err != nil {
+		return err
+	}
+	v, err := decodeApprovalRespWire(w)
+	if err != nil {
+		return err
+	}
+	*r = v
+	return nil
 }
 
 func decodeApprovalRespWire(w approvalRespWire) (ApprovalDecisionResponse, error) {
-	decKind, hasDec := w.Decision.Get()
-	if !hasDec {
+	if w.Decision == nil {
 		return ApprovalDecisionResponse{}, missingField(ErrInvalidArgument, "decision")
 	}
-	ch, hasCh := w.Channel.Get()
-	if !hasCh {
+	if w.Channel == nil {
 		return ApprovalDecisionResponse{}, missingField(ErrInvalidArgument, "channel")
 	}
-	return NewApprovalDecisionResponse(decKind, w.EnvelopeDigest, ch, w.Comment)
+	return NewApprovalDecisionResponse(*w.Decision, w.EnvelopeDigest, *w.Channel, w.Comment)
 }
 
 type ApprovalPort interface {
