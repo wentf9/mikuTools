@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -148,13 +149,13 @@ func SecretRefsForIdentity(g inventory.Graph, id inventory.IdentityID) []secret.
 			out = append(out, sr.Ref)
 		}
 	}
-	slices.SortFunc(out, secret.Ref.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, secret.Ref.Equal)
 }
 
 func EnsureRefsUnreferenced(next inventory.Graph, refs []secret.Ref, pending []inventory.PendingSecretRef) error {
 	sorted := slices.Clone(refs)
-	slices.SortFunc(sorted, secret.Ref.Compare)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Compare(sorted[j]) < 0 })
 	for _, ref := range slices.CompactFunc(sorted, secret.Ref.Equal) {
 		if canGC, blocking := next.CanGCSecret(ref, pending...); !canGC {
 			return NewSecretReferencedError(ref.String(), blocking)

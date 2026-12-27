@@ -3,6 +3,7 @@ package inventory
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -137,7 +138,7 @@ func (g *proxyGraph) lookupHop(host string) (vertexKey, bool) {
 }
 
 func (g *proxyGraph) validate(maxDepth int) (dagResult, error) {
-	slices.SortFunc(g.vertices, vertexKey.compare)
+	sort.Slice(g.vertices, func(i, j int) bool { return g.vertices[i].compare(g.vertices[j]) < 0 })
 	if cycles := g.findTarjanCycles(); len(cycles) > 0 {
 		return dagResult{cycles: cycles}, domi18n.EF(g.errs.cycle, domi18n.KeyInventoryCycleDetected, domi18n.Int("count", len(cycles)), domi18n.BoundStr("first", formatCycle(cycles[0])))
 	}
@@ -182,7 +183,7 @@ func (g *proxyGraph) findTarjanCycles() [][]vertexKey {
 			st.strongConnect(v)
 		}
 	}
-	slices.SortFunc(st.cycles, func(a, b []vertexKey) int { return slices.CompareFunc(a, b, vertexKey.compare) })
+	sort.Slice(st.cycles, func(i, j int) bool { return slices.CompareFunc(st.cycles[i], st.cycles[j], vertexKey.compare) < 0 })
 	return st.cycles
 }
 
@@ -214,7 +215,7 @@ func (st *tarjanState) popComponent(root vertexKey) {
 		}
 	}
 	if len(comp) > 1 || (len(comp) == 1 && slices.Contains(st.g.adj[root], root)) {
-		slices.SortFunc(comp, vertexKey.compare)
+		sort.Slice(comp, func(i, j int) bool { return comp[i].compare(comp[j]) < 0 })
 		st.cycles = append(st.cycles, comp)
 	}
 }

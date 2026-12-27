@@ -3,6 +3,7 @@ package tuiview
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -67,7 +68,8 @@ func SortProcesses(procs []engine.ProcessMetric, sortKey MetricsSortKey, asc boo
 		return slices.Clone(procs)
 	}
 	out := slices.Clone(procs)
-	slices.SortFunc(out, func(a, b engine.ProcessMetric) int {
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		var d int
 		switch sortKey {
 		case MetricsSortMem:
@@ -81,9 +83,9 @@ func SortProcesses(procs []engine.ProcessMetric, sortKey MetricsSortKey, asc boo
 			d = -d
 		}
 		if d != 0 {
-			return d
+			return d < 0
 		}
-		return cmp.Compare(a.PID, b.PID)
+		return a.PID < b.PID
 	})
 	return out
 }

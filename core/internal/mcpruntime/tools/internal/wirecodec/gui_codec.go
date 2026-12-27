@@ -1,11 +1,10 @@
 package wirecodec
 
 import (
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
@@ -162,8 +161,8 @@ func EncodeGUISessionInspectResult(tok string, st GUISessionStatusSnap) (protoco
 }
 
 func EncodeGUISessionListResult(items []GUISessionItem) (protocol.CallToolResult, error) {
-	slices.SortFunc(items, func(a, b GUISessionItem) int {
-		return cmp.Compare(a.HandleToken, b.HandleToken)
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].HandleToken < items[j].HandleToken
 	})
 	if items == nil {
 		items = []GUISessionItem{}

@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -172,17 +173,17 @@ func buildHostMetricsFrame(nodeID string, sampledAt time.Time, s rawMetricsSampl
 		memPct = clampPercent(float64(s.MemUsed) * 100.0 / float64(s.MemTotal))
 	}
 	procs := slices.Clone(s.Processes)
-	slices.SortFunc(procs, func(a, b ProcessMetric) int {
+	sort.Slice(procs, func(i, j int) bool {
 		var c int
 		if sortBy == ProcessSortMem {
-			c = cmp.Compare(b.MemPercent, a.MemPercent)
+			c = cmp.Compare(procs[j].MemPercent, procs[i].MemPercent)
 		} else {
-			c = cmp.Compare(b.CPUPercent, a.CPUPercent)
+			c = cmp.Compare(procs[j].CPUPercent, procs[i].CPUPercent)
 		}
 		if c != 0 {
-			return c
+			return c < 0
 		}
-		return cmp.Compare(a.PID, b.PID)
+		return procs[i].PID < procs[j].PID
 	})
 	if len(procs) > topN {
 		procs = procs[:topN]

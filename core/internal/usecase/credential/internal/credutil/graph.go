@@ -2,6 +2,7 @@ package credutil
 
 import (
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -147,7 +148,7 @@ func validateGraphReplacements(g inventory.Graph, replacements map[secret.Ref]se
 	if len(knownStores) == 0 {
 		return nil
 	}
-	slices.SortFunc(keys, secret.Ref.Compare)
+	sort.Slice(keys, func(i, j int) bool { return keys[i].Compare(keys[j]) < 0 })
 	for _, oldRef := range keys {
 		newRef := replacements[oldRef]
 		if !slices.Contains(knownStores, newRef.Store()) {

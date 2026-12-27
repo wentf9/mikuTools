@@ -3,7 +3,6 @@ package osfsutil
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,6 +12,7 @@ import (
 	"io/fs"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -274,7 +274,7 @@ func CollectDirEntriesFor(raw []fs.DirEntry, flavor pathalg.LocalPathFlavor) ([]
 		}
 		out = append(out, entry)
 	}
-	slices.SortFunc(out, func(a, b ports.LocalDirEntry) int { return cmp.Compare(a.Name(), b.Name()) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
 	return out, nil
 }
 

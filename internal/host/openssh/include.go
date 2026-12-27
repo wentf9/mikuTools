@@ -3,6 +3,7 @@ package openssh
 import (
 	"errors"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -58,7 +59,7 @@ func (st *loadState) expandIncludeGlob(pattern string) ([]pathalg.LocalSourcePat
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(matched, pathalg.LocalSourcePath.Compare)
+	sort.Slice(matched, func(i, j int) bool { return matched[i].Compare(matched[j]) < 0 })
 	return slices.CompactFunc(matched, pathalg.LocalSourcePath.Equal), nil
 }
 

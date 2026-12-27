@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -56,7 +57,7 @@ func dedupSortedSecretRefs(refs []secret.Ref) []secret.Ref {
 	if len(refs) == 0 {
 		return nil
 	}
-	slices.SortFunc(refs, secret.Ref.Compare)
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Compare(refs[j]) < 0 })
 	return slices.CompactFunc(refs, secret.Ref.Equal)
 }
 

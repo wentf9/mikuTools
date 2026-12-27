@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -136,7 +137,7 @@ func DigestNodePrivilegePolicies(
 	forceNI bool,
 ) (security.Digest, error) {
 	sorted := slices.Clone(targets)
-	slices.SortFunc(sorted, func(a, b TargetMeta) int { return a.NodeID.Compare(b.NodeID) })
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].NodeID.Compare(sorted[j].NodeID) < 0 })
 	h := sha256.New()
 	writeLenPrefixed(h, nodePrivilegeDigestDomainTag)
 	writeUint64BE(h, uint64(len(sorted)))

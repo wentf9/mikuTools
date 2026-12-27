@@ -335,6 +335,7 @@ func TestCheckImportAllowedTermStyleMatrix(t *testing.T) {
 		{name: "termstyle_allows_hash_fnv", pkgPath: tsPkg, impPath: "hash/fnv", wantOK: true},
 		{name: "termstyle_allows_io", pkgPath: tsPkg, impPath: "io", wantOK: true},
 		{name: "termstyle_allows_slices", pkgPath: tsPkg, impPath: "slices", wantOK: true},
+		{name: "termstyle_allows_sort", pkgPath: tsPkg, impPath: "sort", wantOK: true},
 		{name: "termstyle_allows_strings", pkgPath: tsPkg, impPath: "strings", wantOK: true},
 		{name: "termstyle_allows_unicode", pkgPath: tsPkg, impPath: "unicode", wantOK: true},
 		{name: "termstyle_allows_unicode_utf8", pkgPath: tsPkg, impPath: "unicode/utf8", wantOK: true},

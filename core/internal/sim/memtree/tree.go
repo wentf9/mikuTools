@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -220,7 +220,7 @@ func (t *Tree) ListDirLocked(abs string, followParent, followLeaf, rejectSymlink
 			items = append(items, DirItem{Name: path.Base(k), Node: n})
 		}
 	}
-	slices.SortFunc(items, func(a, b DirItem) int { return cmp.Compare(a.Name, b.Name) })
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	return items, nil
 }
 

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -202,8 +202,8 @@ func (s *Service) mergePendingRefsExcluding(exclude security.OperationID, extra 
 		s.pending.mu.Unlock()
 	}
 	out = append(out, extra...)
-	slices.SortFunc(out, func(a, b inventory.PendingSecretRef) int {
-		return cmp.Or(cmp.Compare(a.OwnerID, b.OwnerID), a.Ref.Compare(b.Ref))
+	sort.Slice(out, func(i, j int) bool {
+		return cmp.Or(cmp.Compare(out[i].OwnerID, out[j].OwnerID), out[i].Ref.Compare(out[j].Ref)) < 0
 	})
 	return out, nil
 }

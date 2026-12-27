@@ -3,6 +3,7 @@ package pathalg
 import (
 	"encoding"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -205,7 +206,7 @@ type foldedSymlinkRecord struct {
 
 func ValidateContainedSymlinkSet(bindings []SymlinkBinding) error {
 	ordered := slices.Clone(bindings)
-	slices.SortFunc(ordered, func(a, b SymlinkBinding) int { return a.link.Compare(b.link) })
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].link.Compare(ordered[j].link) < 0 })
 	idx, err := buildFoldedSymlinkIndex(ordered)
 	if err != nil {
 		return err

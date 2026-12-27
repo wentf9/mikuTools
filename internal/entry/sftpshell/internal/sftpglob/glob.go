@@ -2,12 +2,12 @@
 package sftpglob
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpparse"
@@ -233,7 +233,7 @@ func (e *segmentExpander) matchDirEntries(
 	maxMatches int,
 ) ([]string, error) {
 	sorted := slices.Clone(entries)
-	slices.SortFunc(sorted, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	var out []string
 	for _, entry := range sorted {
 		ok, err := matchSegmentEntry(entry, litName, compiled, isMeta, isLast, e.plan.dirOnly)

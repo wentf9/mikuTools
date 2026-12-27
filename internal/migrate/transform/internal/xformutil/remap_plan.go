@@ -1,8 +1,8 @@
 package xformutil
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/internal/i18n"
@@ -256,13 +256,17 @@ func AllocateFallbackSecretItem(
 
 func sortDedupSecretCandidates(cands []SecretItemCandidate) []SecretItemCandidate {
 	sorted := slices.Clone(cands)
-	slices.SortFunc(sorted, func(a, b SecretItemCandidate) int {
-		return cmp.Or(
-			cmp.Compare(a.TargetStore, b.TargetStore),
-			cmp.Compare(a.LegacyStore, b.LegacyStore),
-			cmp.Compare(a.LegacyItem, b.LegacyItem),
-			cmp.Compare(a.OwnerPath, b.OwnerPath),
-		)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].TargetStore != sorted[j].TargetStore {
+			return sorted[i].TargetStore < sorted[j].TargetStore
+		}
+		if sorted[i].LegacyStore != sorted[j].LegacyStore {
+			return sorted[i].LegacyStore < sorted[j].LegacyStore
+		}
+		if sorted[i].LegacyItem != sorted[j].LegacyItem {
+			return sorted[i].LegacyItem < sorted[j].LegacyItem
+		}
+		return sorted[i].OwnerPath < sorted[j].OwnerPath
 	})
 	return slices.CompactFunc(sorted, func(a, b SecretItemCandidate) bool {
 		return a.CacheKey == b.CacheKey

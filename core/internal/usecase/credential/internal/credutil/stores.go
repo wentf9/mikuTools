@@ -2,8 +2,8 @@
 package credutil
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -39,7 +39,7 @@ func MergeSortedUniqueStrings(a, b []string) []string {
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, cmp.Compare[string])
+	slices.Sort(out)
 	return slices.Compact(out)
 }
 
@@ -51,7 +51,7 @@ func CollectDistinctRefs(all []inventory.SecretReference) []secret.Ref {
 	for _, sr := range all {
 		out = append(out, sr.Ref)
 	}
-	slices.SortFunc(out, secret.Ref.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, secret.Ref.Equal)
 }
 
@@ -89,7 +89,7 @@ func CanonicalizeSecretRefs(raw []secret.Ref, invalidErr error) ([]secret.Ref, e
 			return nil, domi18n.EF(invalidErr, domi18n.KeyCommonIndexInvalid, domi18n.Str("field", "Candidates"), domi18n.Int("index", i))
 		}
 	}
-	slices.SortFunc(out, secret.Ref.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, secret.Ref.Equal), nil
 }
 

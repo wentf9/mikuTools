@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -583,7 +584,7 @@ func pruneClearedSecretlessIdentities(
 	nextNodes []inventory.Node,
 	candidates []inventory.IdentityID,
 ) (outIdents []inventory.Identity, pruned, retained []inventory.IdentityID) {
-	slices.SortFunc(candidates, inventory.IdentityID.Compare)
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Compare(candidates[j]) < 0 })
 	candidates = slices.CompactFunc(candidates, inventory.IdentityID.Equal)
 	secretOwners := collectSecretBearingIdentityOwners(g)
 	pruneSet := make(map[inventory.IdentityID]bool)

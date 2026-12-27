@@ -2,8 +2,8 @@
 package tuiform
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -171,12 +171,14 @@ func buildHostItemsCore(
 		}
 		items = append(items, hostItemFromStandaloneHost(h))
 	}
-	slices.SortFunc(items, func(a, b HostItem) int {
-		return cmp.Or(
-			cmp.Compare(a.NodeID, b.NodeID),
-			cmp.Compare(a.HostID, b.HostID),
-			cmp.Compare(a.Endpoint, b.Endpoint),
-		)
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].NodeID != items[j].NodeID {
+			return items[i].NodeID < items[j].NodeID
+		}
+		if items[i].HostID != items[j].HostID {
+			return items[i].HostID < items[j].HostID
+		}
+		return items[i].Endpoint < items[j].Endpoint
 	})
 	return items
 }

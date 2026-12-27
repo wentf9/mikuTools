@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -130,7 +131,7 @@ func NewPendingEnrollContext(spec PendingEnrollContextSpec) (PendingEnrollContex
 		return PendingEnrollContext{}, fmt.Errorf("%w: enroll_lease is invalid", ErrInvalidEnrollLease)
 	}
 	refs := slices.Clone(spec.PinnedRefs)
-	slices.SortFunc(refs, secret.Ref.Compare)
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Compare(refs[j]) < 0 })
 	return PendingEnrollContext{spec.LeaseID, spec.TargetNode, slices.CompactFunc(refs, secret.Ref.Equal), stagedUTC, spec.TTL, true}, nil
 }
 

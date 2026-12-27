@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -299,8 +300,9 @@ func (g Graph) collectAllSecretReferences(extraPending ...PendingSecretRef) ([]S
 		}
 		out = append(out, SecretReference{Location: SecretLocPending, OwnerID: p.OwnerID, Ref: p.Ref})
 	}
-	slices.SortFunc(out, func(a, b SecretReference) int {
-		return cmp.Or(cmp.Compare(a.Location, b.Location), cmp.Compare(a.OwnerID, b.OwnerID), cmp.Compare(a.RuleName, b.RuleName), a.Ref.Compare(b.Ref))
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		return cmp.Or(cmp.Compare(a.Location, b.Location), cmp.Compare(a.OwnerID, b.OwnerID), cmp.Compare(a.RuleName, b.RuleName), a.Ref.Compare(b.Ref)) < 0
 	})
 	return out, true
 }

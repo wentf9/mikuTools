@@ -1,9 +1,9 @@
 package playbook
 
 import (
-	"cmp"
 	jsonv2 "encoding/json/v2"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
@@ -299,7 +299,7 @@ func FoldPlaybookReport(pb Playbook, records []StepExecutionRecord) (PlaybookRep
 	for id := range grouped {
 		nodeIDs = append(nodeIDs, id)
 	}
-	slices.SortFunc(nodeIDs, inventory.NodeID.Compare)
+	sort.Slice(nodeIDs, func(i, j int) bool { return nodeIDs[i].Compare(nodeIDs[j]) < 0 })
 	nodes, overall, hasUnknown := make([]NodeReport, 0, len(nodeIDs)), NodeStatusSucceeded, false
 	var totalCounts StepCounts
 	for _, id := range nodeIDs {
@@ -341,7 +341,7 @@ func groupRecordsByNode(records []StepExecutionRecord, stepOrder map[StepID]int)
 
 func foldNodeReport(nodeID inventory.NodeID, recs []StepExecutionRecord, stepOrder map[StepID]int) (NodeReport, error) {
 	ordered := slices.Clone(recs)
-	slices.SortFunc(ordered, func(a, b StepExecutionRecord) int { return cmp.Compare(stepOrder[a.stepID], stepOrder[b.stepID]) })
+	sort.Slice(ordered, func(i, j int) bool { return stepOrder[ordered[i].stepID] < stepOrder[ordered[j].stepID] })
 	status, totalDur, hasUnknown := NodeStatusSucceeded, algebraic.ZeroDuration(), false
 	var counts StepCounts
 	for _, rec := range ordered {

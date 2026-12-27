@@ -331,7 +331,7 @@ func isInternalI18nAllowedStdlib(impPath string) bool {
 func checkTermStyleStdlibImport(impPath string) (string, bool) {
 	if slices.Contains([]string{
 		"bytes", "errors", "fmt", "hash", "hash/fnv", "io",
-		"slices", "strings", "unicode", "unicode/utf8",
+		"slices", "sort", "strings", "unicode", "unicode/utf8",
 	}, impPath) {
 		return "", true
 	}

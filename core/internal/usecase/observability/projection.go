@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
+	"sort"
 	"sync"
 
 	"github.com/wentf9/xops-cli/core/conc"
@@ -304,7 +304,7 @@ func (p *Projection) snapshotLocked() ProjectionSnapshot {
 		m.Labels = maps.Clone(m.Labels)
 		mets = append(mets, m)
 	}
-	slices.SortFunc(mets, func(a, b MetricPoint) int { return cmp.Compare(a.Key, b.Key) })
+	sort.Slice(mets, func(i, j int) bool { return mets[i].Key < mets[j].Key })
 	return ProjectionSnapshot{
 		wire: projectionSnapshotWire{
 			Version:           p.version,

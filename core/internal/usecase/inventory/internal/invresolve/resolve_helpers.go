@@ -3,6 +3,7 @@ package invresolve
 import (
 	"maps"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
@@ -115,7 +116,7 @@ func (idx *ManagedGraphIndex) rebuildSecondaryIndexes() {
 	for _, n := range idx.byID {
 		sortedNodes = append(sortedNodes, n)
 	}
-	slices.SortFunc(sortedNodes, func(a, b inventory.Node) int { return a.ID().Compare(b.ID()) })
+	sort.Slice(sortedNodes, func(i, j int) bool { return sortedNodes[i].ID().Compare(sortedNodes[j].ID()) < 0 })
 	for _, n := range sortedNodes {
 		for _, a := range n.Aliases() {
 			idx.byAlias[a.String()] = n
@@ -340,7 +341,7 @@ func collectProfileTags(profs []inventory.Profile) []inventory.Tag {
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, inventory.Tag.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, inventory.Tag.Equal)
 }
 

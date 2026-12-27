@@ -2,10 +2,9 @@ package legacyschema
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"io"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -368,14 +367,14 @@ func sortUnknownFields(fields []UnknownField) []UnknownField {
 	if len(fields) == 0 {
 		return nil
 	}
-	slices.SortFunc(fields, func(a, b UnknownField) int {
-		if c := cmp.Compare(a.Section, b.Section); c != 0 {
-			return c
+	sort.Slice(fields, func(i, j int) bool {
+		if fields[i].Section != fields[j].Section {
+			return fields[i].Section < fields[j].Section
 		}
-		if c := cmp.Compare(a.Line, b.Line); c != 0 {
-			return c
+		if fields[i].Line != fields[j].Line {
+			return fields[i].Line < fields[j].Line
 		}
-		return cmp.Compare(a.Field, b.Field)
+		return fields[i].Field < fields[j].Field
 	})
 	return fields
 }

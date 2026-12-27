@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 )
@@ -258,7 +259,7 @@ func collectMatchingKeys[T any, K comparable](items []T, keyOf func(T) K, match 
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, cmpKey)
+	sort.Slice(out, func(i, j int) bool { return cmpKey(out[i], out[j]) < 0 })
 	return out
 }
 

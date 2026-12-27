@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 	"math"
-	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 
@@ -106,7 +106,7 @@ func (c *Client) ReadDir(ctx context.Context, dir pathalg.RemotePath) ([]ports.R
 			return nil, err
 		}
 	}
-	slices.SortFunc(out, func(a, b ports.RemoteDirEntry) int { return a.Name().Compare(b.Name()) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Name().Compare(out[j].Name()) < 0 })
 	return out, nil
 }
 

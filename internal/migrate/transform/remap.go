@@ -1,9 +1,9 @@
 package transform
 
 import (
-	"cmp"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -259,12 +259,14 @@ func (s *remapState) sortedRemaps() []IDRemapRecord {
 		return nil
 	}
 	out := slices.Clone(s.remaps)
-	slices.SortFunc(out, func(a, b IDRemapRecord) int {
-		return cmp.Or(
-			cmp.Compare(a.Kind, b.Kind),
-			cmp.Compare(a.OldValue, b.OldValue),
-			cmp.Compare(a.NewValue, b.NewValue),
-		)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		if out[i].OldValue != out[j].OldValue {
+			return out[i].OldValue < out[j].OldValue
+		}
+		return out[i].NewValue < out[j].NewValue
 	})
 	return slices.Compact(out)
 }

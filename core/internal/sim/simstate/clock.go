@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -135,8 +136,8 @@ func (c *ClockCore) fireDueLocked() {
 	}
 	clear(c.timers[len(kept):])
 	c.timers = kept
-	slices.SortFunc(due, func(a, b *ClockTimer) int {
-		return cmp.Or(cmp.Compare(a.fireAt.UnixNano(), b.fireAt.UnixNano()), cmp.Compare(a.seq, b.seq))
+	sort.Slice(due, func(i, j int) bool {
+		return cmp.Or(cmp.Compare(due[i].fireAt.UnixNano(), due[j].fireAt.UnixNano()), cmp.Compare(due[i].seq, due[j].seq)) < 0
 	})
 	for _, tm := range due {
 		select {

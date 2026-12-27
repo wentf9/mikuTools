@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -129,7 +130,7 @@ func normalizeCrashReconcileOps(scanned, live, dead int, ops []security.Operatio
 		return nil, fieldErr(ErrInvalidArgument, "crash_reconcile_report")
 	}
 	cloned := cloneSliceNilIfEmpty(ops)
-	slices.SortFunc(cloned, security.OperationID.Compare)
+	sort.Slice(cloned, func(i, j int) bool { return cloned[i].Compare(cloned[j]) < 0 })
 	return slices.CompactFunc(cloned, security.OperationID.Equal), nil
 }
 

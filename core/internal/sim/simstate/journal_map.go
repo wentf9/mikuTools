@@ -1,10 +1,10 @@
 package simstate
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/fsm"
 	"github.com/wentf9/xops-cli/core/domain/security"
@@ -117,7 +117,7 @@ func (m *JournalMap) PruneGenerationLocked(id security.OperationID, generation u
 
 func (m *JournalMap) ListActiveLocked() []security.OperationID {
 	ids := slices.Collect(maps.Keys(m.byID))
-	slices.SortFunc(ids, security.OperationID.Compare)
+	sort.Slice(ids, func(i, j int) bool { return ids[i].Compare(ids[j]) < 0 })
 	return ids
 }
 
@@ -137,6 +137,6 @@ func sortedGenKeys(gens map[uint64]*journalBucket) []uint64 {
 
 func sortedSeqClone(recs []fsm.TransferJournalRecord) []fsm.TransferJournalRecord {
 	cloned := slices.Clone(recs)
-	slices.SortStableFunc(cloned, func(a, b fsm.TransferJournalRecord) int { return cmp.Compare(a.Seq(), b.Seq()) })
+	sort.SliceStable(cloned, func(i, j int) bool { return cloned[i].Seq() < cloned[j].Seq() })
 	return cloned
 }

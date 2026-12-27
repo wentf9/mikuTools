@@ -3,6 +3,7 @@ package resolver
 import (
 	"context"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -237,8 +238,8 @@ func dedupExcludeAndSort(candidates []ResolvedTargetSummary, exSet *exclusionSet
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(items, func(a, b SelectionItem) int {
-		return a.NodeID.Compare(b.NodeID)
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].NodeID.Compare(items[j].NodeID) < 0
 	})
 	return items, nil
 }

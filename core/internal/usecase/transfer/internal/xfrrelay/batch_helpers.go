@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -63,7 +63,7 @@ func PrepareBatchTargets(
 		hasPriv = hasPriv || resPriv.Active
 		out = append(out, PreparedBatchTarget{NodeID: t.NodeID, Plan: t.Plan, Binding: binding, Priv: resPriv})
 	}
-	slices.SortFunc(out, func(a, b PreparedBatchTarget) int { return a.NodeID.Compare(b.NodeID) })
+	sort.Slice(out, func(i, j int) bool { return out[i].NodeID.Compare(out[j].NodeID) < 0 })
 	return out, hasPriv, nil
 }
 

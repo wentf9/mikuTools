@@ -2,6 +2,7 @@ package credutil
 
 import (
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -160,6 +161,6 @@ func sortedNodeIDKeys(m map[inventory.NodeID]bool) []inventory.NodeID {
 	for id := range m {
 		out = append(out, id)
 	}
-	slices.SortFunc(out, inventory.NodeID.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return out
 }

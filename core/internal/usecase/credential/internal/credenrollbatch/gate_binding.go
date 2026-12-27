@@ -1,9 +1,9 @@
 package credenrollbatch
 
 import (
-	"cmp"
 	"maps"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -134,8 +134,11 @@ func selectEnrollBoundNodeIDs(
 		}
 		ranked[i] = rankedEnrollNodeID{id: id, rank: r}
 	}
-	slices.SortFunc(ranked, func(a, b rankedEnrollNodeID) int {
-		return cmp.Or(cmp.Compare(b.rank, a.rank), cmp.Compare(a.id, b.id))
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].rank != ranked[j].rank {
+			return ranked[i].rank > ranked[j].rank
+		}
+		return ranked[i].id < ranked[j].id
 	})
 	out := make([]string, maxCount)
 	for i := range maxCount {

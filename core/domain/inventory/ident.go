@@ -10,6 +10,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -298,7 +299,7 @@ func indexUniqueWithDup[T any, K comparable](raw []T, valid func(T) bool, keyOf 
 		}
 		seen[k], out[i] = true, item
 	}
-	slices.SortFunc(out, func(a, b T) int { return cmpKey(keyOf(a), keyOf(b)) })
+	sort.Slice(out, func(i, j int) bool { return cmpKey(keyOf(out[i]), keyOf(out[j])) < 0 })
 	return out, seen, nil
 }
 

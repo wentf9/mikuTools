@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
@@ -116,7 +117,7 @@ func collectDocumentSecretRefs(doc yamlcodec.ConfigDocument, graph inventory.Gra
 		seen[k] = true
 		unique = append(unique, sr.Ref)
 	}
-	slices.SortFunc(unique, secret.Ref.Compare)
+	sort.Slice(unique, func(i, j int) bool { return unique[i].Compare(unique[j]) < 0 })
 	return unique, pendingMCP, nil
 }
 

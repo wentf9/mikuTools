@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
@@ -166,7 +167,7 @@ func (w *removeWalker) removeDirPostOrder(ctx context.Context, dir pathalg.Remot
 		return err
 	}
 	sorted := slices.Clone(entries)
-	slices.SortFunc(sorted, func(a, b ports.RemoteDirEntry) int { return a.Name().Compare(b.Name()) })
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name().Compare(sorted[j].Name()) < 0 })
 	for _, ent := range sorted {
 		if err := w.removeDirChild(ctx, dir, ent.Name(), depth); err != nil {
 			return err

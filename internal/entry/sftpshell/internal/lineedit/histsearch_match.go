@@ -2,6 +2,7 @@ package lineedit
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -141,11 +142,11 @@ func normalizeSpans(runes []rune, spans []histSearchSpan) []histSearchSpan {
 	if len(aligned) == 0 {
 		return nil
 	}
-	slices.SortFunc(aligned, func(a, b histSearchSpan) int {
-		if a.Start != b.Start {
-			return a.Start - b.Start
+	sort.Slice(aligned, func(i, j int) bool {
+		if aligned[i].Start != aligned[j].Start {
+			return aligned[i].Start < aligned[j].Start
 		}
-		return a.End - b.End
+		return aligned[i].End < aligned[j].End
 	})
 	merged := aligned[:1]
 	for _, sp := range aligned[1:] {

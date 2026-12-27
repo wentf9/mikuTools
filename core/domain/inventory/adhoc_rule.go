@@ -3,6 +3,7 @@ package inventory
 import (
 	"encoding/json/jsontext"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -67,7 +68,7 @@ func canonicalizeRuleCIDRs(raw []netaddr.IPPrefix) ([]netaddr.IPPrefix, error) {
 			return nil, domi18n.EF(ErrInvalidAdHocRule, domi18n.KeyCommonIndexInvalid, domi18n.Str("field", "cidrs"), domi18n.Int("index", i))
 		}
 	}
-	slices.SortFunc(out, netaddr.IPPrefix.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, netaddr.IPPrefix.Equal), nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/wentf9/xops-cli/core/domain/security"
@@ -56,7 +57,7 @@ func (l *AuditLedger) TerminateLockLocked(procID ports.ProcessInstanceID, closed
 
 func (l *AuditLedger) ReconcileLocked(now time.Time, enospc bool, enospcErr error, onLogScan func()) (out ports.CrashReconcileReport, err error) {
 	pids := slices.Collect(maps.Keys(l.Locks))
-	slices.SortFunc(pids, ports.ProcessInstanceID.Compare)
+	sort.Slice(pids, func(i, j int) bool { return pids[i].Compare(pids[j]) < 0 })
 	dead := slices.DeleteFunc(slices.Clone(pids), func(pid ports.ProcessInstanceID) bool { return l.Locks[pid].Live })
 	if len(dead) == 0 {
 		return ports.NewCrashReconcileReport(ports.CrashReconcileReportSpec{ScannedLocks: len(pids), LiveLocksSkipped: len(pids)})
@@ -70,7 +71,7 @@ func (l *AuditLedger) ReconcileLocked(now time.Time, enospc bool, enospcErr erro
 		if len(staged) == 0 {
 			continue
 		}
-		slices.SortFunc(staged, security.OperationID.Compare)
+		sort.Slice(staged, func(i, j int) bool { return staged[i].Compare(staged[j]) < 0 })
 		if !scannedLog {
 			if onLogScan != nil {
 				onLogScan()

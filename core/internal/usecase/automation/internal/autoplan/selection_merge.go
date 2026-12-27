@@ -2,6 +2,7 @@ package autoplan
 
 import (
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -179,7 +180,7 @@ func MergeDeduplicatedTargets[T any](a, b []T, idOf func(T) inventory.NodeID) ([
 	if len(out) == 0 {
 		return nil, ErrNoTargets
 	}
-	slices.SortFunc(out, func(x, y T) int { return idOf(x).Compare(idOf(y)) })
+	sort.Slice(out, func(i, j int) bool { return idOf(out[i]).Compare(idOf(out[j])) < 0 })
 	return out, nil
 }
 
@@ -207,10 +208,10 @@ func FilterAndSortTargets[T any](
 	if len(out) == 0 {
 		return nil, ErrNoTargets
 	}
-	slices.SortFunc(out, func(x, y T) int {
-		ix, _, _ := metaOf(x)
-		iy, _, _ := metaOf(y)
-		return ix.Compare(iy)
+	sort.Slice(out, func(i, j int) bool {
+		ix, _, _ := metaOf(out[i])
+		iy, _, _ := metaOf(out[j])
+		return ix.Compare(iy) < 0
 	})
 	return out, nil
 }

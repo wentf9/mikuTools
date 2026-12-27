@@ -5,7 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"slices"
-	"strings"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/fsm"
@@ -81,7 +81,7 @@ func readSortedLocalDir(
 		return nil, err
 	}
 	sorted := slices.Clone(entries)
-	slices.SortFunc(sorted, func(a, b ports.LocalDirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name() < sorted[j].Name() })
 	return sorted, nil
 }
 

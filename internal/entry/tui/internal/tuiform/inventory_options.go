@@ -1,8 +1,8 @@
 package tuiform
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/inventory"
@@ -99,7 +99,7 @@ func BuildProfileItemsFromEntities(idents []inventory.Identity, profiles []inven
 		}
 		out = append(out, item)
 	}
-	slices.SortFunc(out, func(a, b ProfileItem) int { return cmp.Compare(a.ID, b.ID) })
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
@@ -234,7 +234,7 @@ func MergeInventoryOptions(base InventoryOptions, profiles []ProfileItem, hosts 
 	for _, p := range profMap {
 		mergedProfs = append(mergedProfs, p)
 	}
-	slices.SortFunc(mergedProfs, func(a, b ProfileItem) int { return cmp.Compare(a.ID, b.ID) })
+	sort.Slice(mergedProfs, func(i, j int) bool { return mergedProfs[i].ID < mergedProfs[j].ID })
 
 	allTags := sortedKeys(tagSet)
 	nodeTags, groups := splitTagsAndGroups(allTags)

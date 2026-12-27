@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 )
@@ -83,7 +84,7 @@ func validateAndSortGraphNodes(
 		}
 	}
 	out := slices.Clone(raw)
-	slices.SortFunc(out, func(a, b Node) int { return a.id.Compare(b.id) })
+	sort.Slice(out, func(i, j int) bool { return out[i].id.Compare(out[j].id) < 0 })
 	return out, nil
 }
 

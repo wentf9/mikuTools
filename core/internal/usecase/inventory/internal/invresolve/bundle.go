@@ -4,6 +4,7 @@ import (
 	"bytes"
 	jsonv2 "encoding/json/v2"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -137,7 +138,7 @@ func DedupSortedRefs(refs []secret.Ref) []secret.Ref {
 	if len(refs) <= 1 {
 		return refs
 	}
-	slices.SortFunc(refs, secret.Ref.Compare)
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Compare(refs[j]) < 0 })
 	return slices.CompactFunc(refs, secret.Ref.Equal)
 }
 

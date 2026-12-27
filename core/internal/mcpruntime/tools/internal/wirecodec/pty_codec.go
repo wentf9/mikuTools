@@ -1,11 +1,10 @@
 package wirecodec
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"sort"
 	"time"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -306,8 +305,8 @@ func EncodePTYOpenResult(h plan.ManagedHandle[plan.KindPTY], tok, nodeID string)
 }
 
 func EncodePTYListResult(items []PTYMeta) (protocol.CallToolResult, error) {
-	slices.SortFunc(items, func(a, b PTYMeta) int {
-		return cmp.Compare(a.HandleToken, b.HandleToken)
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].HandleToken < items[j].HandleToken
 	})
 	if items == nil {
 		items = []PTYMeta{}

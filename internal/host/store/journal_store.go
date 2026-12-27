@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/fsm"
@@ -554,7 +555,7 @@ func collectActiveTransferIDs(entries []ports.LocalDirEntry) ([]security.Operati
 		return nil, nil
 	}
 	ids := slices.Collect(maps.Keys(seen))
-	slices.SortFunc(ids, security.OperationID.Compare)
+	sort.Slice(ids, func(i, j int) bool { return ids[i].Compare(ids[j]) < 0 })
 	return ids, nil
 }
 

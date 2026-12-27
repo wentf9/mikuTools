@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -176,7 +177,7 @@ func CompareRemotePathBottomUp(a, b pathalg.RemotePath) int {
 //xops:syncclosure
 func ApplyDirTimesOrdered[T any](dirs []T, cmpFn func(a, b T) int, modTimeFn func(T) time.Time, setTime func(T, time.Time) error, preserved *bool) error {
 	ordered := slices.Clone(dirs)
-	slices.SortFunc(ordered, cmpFn)
+	sort.Slice(ordered, func(i, j int) bool { return cmpFn(ordered[i], ordered[j]) < 0 })
 	for _, d := range ordered {
 		if mt := modTimeFn(d); ValidRFC3339(mt) {
 			if err := setTime(d, mt); err != nil {

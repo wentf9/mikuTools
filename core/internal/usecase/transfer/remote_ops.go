@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -63,7 +64,7 @@ func (s *Service) ListDir(ctx context.Context, req ListDirRequest) (ListDirResul
 				return ListDirResult{}, err
 			}
 			sorted := slices.Clone(entries)
-			slices.SortFunc(sorted, func(a, b ports.RemoteDirEntry) int { return a.Name().Compare(b.Name()) })
+			sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name().Compare(sorted[j].Name()) < 0 })
 			return ListDirResult{Path: req.Path, Entries: sorted}, nil
 		})
 }

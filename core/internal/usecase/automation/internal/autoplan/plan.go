@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -75,7 +76,7 @@ func CanonicalizeTags(raw []inventory.Tag) ([]inventory.Tag, error) {
 		}
 	}
 	out := slices.Clone(raw)
-	slices.SortFunc(out, inventory.Tag.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, inventory.Tag.Equal), nil
 }
 
@@ -89,7 +90,7 @@ func CanonicalizeNodeIDs(raw []inventory.NodeID) ([]inventory.NodeID, error) {
 		}
 	}
 	out := slices.Clone(raw)
-	slices.SortFunc(out, inventory.NodeID.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, inventory.NodeID.Equal), nil
 }
 

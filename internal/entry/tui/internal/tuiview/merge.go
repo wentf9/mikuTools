@@ -1,9 +1,9 @@
 package tuiview
 
 import (
-	"cmp"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/engine"
@@ -154,7 +154,7 @@ func MergeMetricSlices(projMetrics []engine.MetricPoint, directMap map[string]en
 	for _, pt := range merged {
 		out = append(out, pt)
 	}
-	slices.SortFunc(out, func(a, b engine.MetricPoint) int { return cmp.Compare(a.Key, b.Key) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 

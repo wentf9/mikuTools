@@ -2,6 +2,7 @@ package priv
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/security"
@@ -41,11 +42,11 @@ func normalizeDiagStripTokens(stripTokens []string) []string {
 		}
 	}
 	// Strip longer markers before shorter sub-tokens (e.g. full SFTP ready marker before bare hex nonce).
-	slices.SortFunc(out, func(a, b string) int {
-		if len(a) != len(b) {
-			return len(b) - len(a)
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i]) != len(out[j]) {
+			return len(out[i]) > len(out[j])
 		}
-		return strings.Compare(a, b)
+		return out[i] < out[j]
 	})
 	return out
 }

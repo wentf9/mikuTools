@@ -1,6 +1,6 @@
 package inventory
 
-import "slices"
+import "sort"
 
 type syncOriginKey struct {
 	format     string
@@ -343,6 +343,6 @@ func mapValuesSorted[K comparable, V any](m map[K]V, cmpFn func(V, V) int) []V {
 	for _, v := range m {
 		out = append(out, v)
 	}
-	slices.SortFunc(out, cmpFn)
+	sort.Slice(out, func(i, j int) bool { return cmpFn(out[i], out[j]) < 0 })
 	return out
 }

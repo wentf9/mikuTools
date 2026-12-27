@@ -3,7 +3,7 @@ package xfrrelay
 import (
 	"cmp"
 	"context"
-	"slices"
+	"sort"
 	"sync/atomic"
 	"time"
 
@@ -192,7 +192,7 @@ func RunDeferredBatchRetry(
 	hooks DeferredBatchHooks,
 ) error {
 	defer FinishDeferredOnPanic(ctx, deferred)
-	slices.SortFunc(deferred, func(a, b DeferredBatchTarget) int { return a.Idx - b.Idx })
+	sort.Slice(deferred, func(i, j int) bool { return deferred[i].Idx < deferred[j].Idx })
 	if runCtx.Err() != nil {
 		abortErr := cmp.Or(context.Cause(runCtx), runCtx.Err())
 		abortUnfinishedDeferredTargets(deferred, abortErr, hooks.OnFinish)

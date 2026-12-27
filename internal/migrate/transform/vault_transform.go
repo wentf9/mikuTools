@@ -1,9 +1,9 @@
 package transform
 
 import (
-	"cmp"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -328,15 +328,23 @@ func (s *vaultTransformState) sortedDedupTasks() []SecretMigrationTask {
 		return nil
 	}
 	out := slices.Clone(s.tasks)
-	slices.SortFunc(out, func(a, b SecretMigrationTask) int {
-		return cmp.Or(
-			cmp.Compare(a.LegacyStore, b.LegacyStore),
-			cmp.Compare(a.LegacyItem, b.LegacyItem),
-			cmp.Compare(a.TargetStore, b.TargetStore),
-			cmp.Compare(a.TargetItem, b.TargetItem),
-			cmp.Compare(a.Purpose, b.Purpose),
-			cmp.Compare(a.OwnerPath, b.OwnerPath),
-		)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LegacyStore != out[j].LegacyStore {
+			return out[i].LegacyStore < out[j].LegacyStore
+		}
+		if out[i].LegacyItem != out[j].LegacyItem {
+			return out[i].LegacyItem < out[j].LegacyItem
+		}
+		if out[i].TargetStore != out[j].TargetStore {
+			return out[i].TargetStore < out[j].TargetStore
+		}
+		if out[i].TargetItem != out[j].TargetItem {
+			return out[i].TargetItem < out[j].TargetItem
+		}
+		if out[i].Purpose != out[j].Purpose {
+			return out[i].Purpose < out[j].Purpose
+		}
+		return out[i].OwnerPath < out[j].OwnerPath
 	})
 	return slices.CompactFunc(out, func(a, b SecretMigrationTask) bool {
 		return a.LegacyStore == b.LegacyStore && a.LegacyItem == b.LegacyItem &&

@@ -3,7 +3,7 @@ package xfrrelay
 import (
 	"context"
 	"errors"
-	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
@@ -179,7 +179,7 @@ func CanonicalizeBatchTargets(
 			return res.Err
 		}
 	}
-	slices.SortFunc(promptTargets, func(a, b DeferredBatchTarget) int { return a.Idx - b.Idx })
+	sort.Slice(promptTargets, func(i, j int) bool { return promptTargets[i].Idx < promptTargets[j].Idx })
 	for _, grp := range GroupDeferredBatchTargets(promptTargets) {
 		if err := canonicalizeDeferredGroup(ctx, p, pp, remoteDest, targets, grp, expandBase, pathSet, sent); err != nil {
 			return err

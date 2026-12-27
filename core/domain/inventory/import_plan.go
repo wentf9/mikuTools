@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 )
@@ -179,7 +180,7 @@ func appendAddedSorted[T any](existing, incoming []T, keep func(T) bool, cmpFn f
 			out = append(out, x)
 		}
 	}
-	slices.SortFunc(out, cmpFn)
+	sort.Slice(out, func(i, j int) bool { return cmpFn(out[i], out[j]) < 0 })
 	return out
 }
 

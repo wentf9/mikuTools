@@ -5,7 +5,7 @@ import (
 	"context"
 	"io"
 	"net"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -273,8 +273,12 @@ func (st *muxServerState) buildActiveChannelSnapshot(ctx context.Context) (ports
 			}
 		}
 	}
-	slices.SortFunc(fwds, func(a, b ports.ActiveForwardSnapshot) int {
-		return cmp.Or(cmp.Compare(a.Direction(), b.Direction()), cmp.Compare(a.BindAddr(), b.BindAddr()), cmp.Compare(a.BoundAddr(), b.BoundAddr()))
+	sort.Slice(fwds, func(i, j int) bool {
+		return cmp.Or(
+			cmp.Compare(fwds[i].Direction(), fwds[j].Direction()),
+			cmp.Compare(fwds[i].BindAddr(), fwds[j].BindAddr()),
+			cmp.Compare(fwds[i].BoundAddr(), fwds[j].BoundAddr()),
+		) < 0
 	})
 	return ports.NewActiveChannelSnapshot(ports.ActiveChannelSnapshotSpec{
 		ActiveSessions: sessions,

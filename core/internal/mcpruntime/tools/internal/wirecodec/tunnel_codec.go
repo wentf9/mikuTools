@@ -1,8 +1,7 @@
 package wirecodec
 
 import (
-	"cmp"
-	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/option"
@@ -28,14 +27,14 @@ type TunnelListItem struct {
 }
 
 func SortTunnelListItems(items []TunnelListItem) {
-	slices.SortFunc(items, func(a, b TunnelListItem) int {
-		if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
-			return c
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Kind != items[j].Kind {
+			return items[i].Kind < items[j].Kind
 		}
-		if c := cmp.Compare(a.HandleToken, b.HandleToken); c != 0 {
-			return c
+		if items[i].HandleToken != items[j].HandleToken {
+			return items[i].HandleToken < items[j].HandleToken
 		}
-		return cmp.Compare(a.Target, b.Target)
+		return items[i].Target < items[j].Target
 	})
 }
 

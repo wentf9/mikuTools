@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"io"
-	"slices"
+	"sort"
 	"sync"
 
 	"github.com/wentf9/xops-cli/core/conc"
@@ -170,7 +170,7 @@ func (rc *batchRunContext) runGroupedPromptJobs(ctx, runCtx context.Context, job
 			d.guard.FinishOnPanic(ctx)
 		}
 	}()
-	slices.SortFunc(jobs, func(a, b deferredBatchJob) int { return a.job.index - b.job.index })
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].job.index < jobs[j].job.index })
 	groups := autoplan.PartitionByPromptGroup(jobs, func(d deferredBatchJob) privpass.PromptGroup { return d.retryGroup })
 	var firstPromptErr error
 	for _, group := range groups {

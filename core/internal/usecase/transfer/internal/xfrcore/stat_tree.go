@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -133,7 +134,7 @@ func visitStatTreeDir(
 		return nil, false, err
 	}
 	sorted := slices.Clone(entries)
-	slices.SortFunc(sorted, func(a, b ports.RemoteDirEntry) int { return a.Name().Compare(b.Name()) })
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name().Compare(sorted[j].Name()) < 0 })
 	var next []bfsQueueItem
 	for _, ent := range sorted {
 		name := ent.Name().String()

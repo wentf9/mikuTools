@@ -2,6 +2,7 @@ package invresolve
 
 import (
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -184,7 +185,7 @@ func mergeSortedUniqueNodes(a, b []inventory.Node) []inventory.Node {
 	merged := make([]inventory.Node, 0, len(a)+len(b))
 	merged = append(merged, a...)
 	merged = append(merged, b...)
-	slices.SortFunc(merged, func(x, y inventory.Node) int { return x.ID().Compare(y.ID()) })
+	sort.Slice(merged, func(i, j int) bool { return merged[i].ID().Compare(merged[j].ID()) < 0 })
 	return slices.CompactFunc(merged, func(x, y inventory.Node) bool { return x.ID().Equal(y.ID()) })
 }
 
@@ -266,7 +267,7 @@ func (idx *ManagedGraphIndex) gatherCandidateNodes(
 	merged := make([]inventory.Node, 0, len(epNodes)+len(hostNodes))
 	merged = append(merged, epNodes...)
 	merged = append(merged, hostNodes...)
-	slices.SortFunc(merged, func(a, b inventory.Node) int { return a.ID().Compare(b.ID()) })
+	sort.Slice(merged, func(i, j int) bool { return merged[i].ID().Compare(merged[j].ID()) < 0 })
 	return slices.CompactFunc(merged, func(a, b inventory.Node) bool { return a.ID().Equal(b.ID()) })
 }
 

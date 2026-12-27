@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -101,6 +102,6 @@ func replayLockLog(raw []byte) []security.OperationID {
 		return nil
 	}
 	ops := slices.Collect(maps.Keys(active))
-	slices.SortFunc(ops, security.OperationID.Compare)
+	sort.Slice(ops, func(i, j int) bool { return ops[i].Compare(ops[j]) < 0 })
 	return ops
 }

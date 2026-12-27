@@ -2,9 +2,8 @@
 package sftpls
 
 import (
-	"cmp"
 	"io/fs"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -158,11 +157,11 @@ func filterAndSortItems(raw []Item, showAll bool) []Item {
 		}
 		out = append(out, it)
 	}
-	slices.SortFunc(out, func(a, b Item) int {
-		if c := cmp.Compare(a.Name, b.Name); c != 0 {
-			return c
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
 		}
-		return cmp.Compare(a.DisplayName, b.DisplayName)
+		return out[i].DisplayName < out[j].DisplayName
 	})
 	return out
 }

@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"slices"
+	"sort"
 	"time"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -106,7 +106,7 @@ func WalkLocalUploadTree(
 	if err != nil {
 		return err
 	}
-	slices.SortFunc(entries, func(a, b ports.LocalDirEntry) int { return cmp.Compare(a.Name(), b.Name()) })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	for _, ent := range entries {
 		if err := walkLocalUploadEntry(ctx, root, localDir, remoteDir, ent, preserveMode, pl); err != nil {
 			return err
@@ -209,7 +209,7 @@ func WalkRemoteDirTree(
 	if err != nil {
 		return err
 	}
-	slices.SortFunc(entries, func(a, b ports.RemoteDirEntry) int { return a.Name().Compare(b.Name()) })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name().Compare(entries[j].Name()) < 0 })
 	for _, ent := range entries {
 		if err := walkRemoteEntry(ctx, rfs, remoteDir, localDir, ent, symPolicy, pl); err != nil {
 			return err

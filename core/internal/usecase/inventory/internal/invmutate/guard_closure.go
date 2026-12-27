@@ -1,8 +1,8 @@
 package invmutate
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/wentf9/xops-cli/core/domain/inventory"
@@ -45,8 +45,11 @@ func SelectNodeIDsForGate(
 		return ids, total, false
 	}
 	ranked := rankBundleNodeIDs(ids, pol, effRisk)
-	slices.SortFunc(ranked, func(a, b rankedNodeID) int {
-		return cmp.Or(cmp.Compare(b.rank, a.rank), cmp.Compare(a.id, b.id))
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].rank != ranked[j].rank {
+			return ranked[i].rank > ranked[j].rank
+		}
+		return ranked[i].id < ranked[j].id
 	})
 	out := make([]string, maxCount)
 	for i := range maxCount {

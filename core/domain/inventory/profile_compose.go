@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
@@ -172,6 +173,6 @@ func (g Graph) EffectiveNodeTags(n Node) []Tag {
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, Tag.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, Tag.Equal)
 }

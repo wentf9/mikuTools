@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -417,7 +417,7 @@ func (p *Pool) finalizeRevokedSlots(evicted []revokedSlot, action events.PoolEve
 	if len(evicted) == 0 {
 		return
 	}
-	slices.SortFunc(evicted, func(a, b revokedSlot) int { return cmp.Compare(a.gen, b.gen) })
+	sort.Slice(evicted, func(i, j int) bool { return evicted[i].gen < evicted[j].gen })
 	scheduled := 0
 	defer func() {
 		for i := scheduled; i < len(evicted); i++ {

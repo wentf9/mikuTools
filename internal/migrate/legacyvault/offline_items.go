@@ -2,12 +2,11 @@ package legacyvault
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/cipher"
 	"encoding/binary"
 	"io"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -88,8 +87,8 @@ func planActiveItems(
 		}
 		plans = append(plans, plan)
 	}
-	slices.SortFunc(plans, func(a, b legacyItemPlan) int {
-		return cmp.Compare(a.itemID, b.itemID)
+	sort.Slice(plans, func(i, j int) bool {
+		return plans[i].itemID < plans[j].itemID
 	})
 	for i := 1; i < len(plans); i++ {
 		if plans[i-1].itemID == plans[i].itemID {

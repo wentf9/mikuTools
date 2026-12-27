@@ -1,11 +1,10 @@
 package pool
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/plan"
@@ -83,11 +82,11 @@ func canonicalizePlanList(plans []plan.SealedConnectionPlan) ([]plan.SealedConne
 		}
 		items[i] = indexedPlan{origIdx: i, plan: pl}
 	}
-	slices.SortFunc(items, func(a, b indexedPlan) int {
-		if c := cmp.Compare(a.plan.Len(), b.plan.Len()); c != 0 {
-			return c
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].plan.Len() != items[j].plan.Len() {
+			return items[i].plan.Len() < items[j].plan.Len()
 		}
-		return a.plan.PlanDigest().Compare(b.plan.PlanDigest())
+		return items[i].plan.PlanDigest().Compare(items[j].plan.PlanDigest()) < 0
 	})
 	unique := make([]plan.SealedConnectionPlan, 0, len(items))
 	origToUnique := make([]int, len(items))

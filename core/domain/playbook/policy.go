@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -199,7 +200,7 @@ func canonicalizeOrdered[T any](raw []T, limit int, isZero func(T) bool, cmpFn f
 		return nil, domi18n.EF(baseErr, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "selector"))
 	}
 	out := slices.Clone(raw)
-	slices.SortFunc(out, cmpFn)
+	sort.Slice(out, func(i, j int) bool { return cmpFn(out[i], out[j]) < 0 })
 	return slices.CompactFunc(out, eqFn), nil
 }
 

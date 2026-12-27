@@ -1,11 +1,10 @@
 package wirecodec
 
 import (
-	"cmp"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"slices"
+	"sort"
 	"unicode/utf8"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -268,11 +267,12 @@ func allocateBatchNodeBudgetsTotal(demands []int, perNodeCap, totalLimit int) []
 		}
 		return budgets
 	}
-	slices.SortFunc(active, func(a, b int) int {
-		if c := cmp.Compare(demands[a], demands[b]); c != 0 {
-			return c
+	sort.Slice(active, func(i, j int) bool {
+		a, b := active[i], active[j]
+		if demands[a] != demands[b] {
+			return demands[a] < demands[b]
 		}
-		return cmp.Compare(a, b)
+		return a < b
 	})
 	remaining := totalLimit
 	for k, idx := range active {

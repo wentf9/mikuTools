@@ -3,6 +3,7 @@ package pathalg
 import (
 	"cmp"
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"golang.org/x/text/unicode/norm"
@@ -194,7 +195,7 @@ func NewClassifiedProtectedPathMatcher(rules []ProtectedRule) (ProtectedPathMatc
 		}
 		compiled = append(compiled, r.compiled)
 	}
-	slices.SortFunc(compiled, compareCompiledRule)
+	sort.Slice(compiled, func(i, j int) bool { return compareCompiledRule(compiled[i], compiled[j]) < 0 })
 	compiled = deduplicateCompiledRules(compiled)
 	return ProtectedPathMatcher{valid: true, rules: compiled}, nil
 }
@@ -244,7 +245,7 @@ func (m ProtectedPathMatcher) evaluate(target string, includeAncestors bool) (Pr
 			})
 		}
 	}
-	slices.SortFunc(hits, compareRuleMatch)
+	sort.Slice(hits, func(i, j int) bool { return compareRuleMatch(hits[i], hits[j]) < 0 })
 	return ProtectedMatch{valid: true, matches: hits}, nil
 }
 

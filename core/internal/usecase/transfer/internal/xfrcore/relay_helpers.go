@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -229,7 +230,7 @@ func walkRemoteSourceTreeDepth(
 		return err
 	}
 	sorted := slices.Clone(entries)
-	slices.SortFunc(sorted, func(a, b ports.RemoteDirEntry) int { return a.Name().Compare(b.Name()) })
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name().Compare(sorted[j].Name()) < 0 })
 	for _, ent := range sorted {
 		if err := walkRemoteSourceEntry(ctx, srcRFS, srcDir, dstDir, ent, preserveMode, depth, visited, pl); err != nil {
 			return err

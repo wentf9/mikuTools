@@ -2,6 +2,7 @@ package invmutate
 
 import (
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -176,7 +177,7 @@ func NormalizeBatchDeleteNodeIDs(ids []inventory.NodeID) ([]inventory.NodeID, er
 		}
 		out = append(out, id)
 	}
-	slices.SortFunc(out, inventory.NodeID.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.CompactFunc(out, inventory.NodeID.Equal), nil
 }
 

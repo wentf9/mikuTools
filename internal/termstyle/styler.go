@@ -2,7 +2,7 @@ package termstyle
 
 import (
 	"hash/fnv"
-	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -149,20 +149,11 @@ func normalizeSpans(spans []Span, limit int) []Span {
 }
 
 func sortSpans(spans []Span) {
-	slices.SortFunc(spans, func(a, b Span) int {
-		if a.Start != b.Start {
-			if a.Start < b.Start {
-				return -1
-			}
-			return 1
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].Start != spans[j].Start {
+			return spans[i].Start < spans[j].Start
 		}
-		if a.End < b.End {
-			return -1
-		}
-		if a.End > b.End {
-			return 1
-		}
-		return 0
+		return spans[i].End < spans[j].End
 	})
 }
 

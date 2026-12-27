@@ -3,6 +3,7 @@ package inventory
 import (
 	"cmp"
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 )
@@ -67,7 +68,7 @@ func cloneAndSortNodeIDs(raw []NodeID) ([]NodeID, error) {
 		}
 		out[i] = id
 	}
-	slices.SortFunc(out, NodeID.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return slices.Compact(out), nil
 }
 

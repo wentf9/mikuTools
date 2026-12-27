@@ -1,8 +1,8 @@
 package tuiform
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -86,16 +86,13 @@ func BuildBatchTagAddChoices(allTags []string, targets []HostItem) []OptionChoic
 			TargetTotal: total,
 		})
 	}
-	slices.SortFunc(out, func(a, b OptionChoice) int {
-		aAll := total > 0 && a.MatchCount >= total
-		bAll := total > 0 && b.MatchCount >= total
+	sort.Slice(out, func(i, j int) bool {
+		aAll := total > 0 && out[i].MatchCount >= total
+		bAll := total > 0 && out[j].MatchCount >= total
 		if aAll != bAll {
-			if aAll {
-				return 1
-			}
-			return -1
+			return !aAll
 		}
-		return cmp.Compare(a.Value, b.Value)
+		return out[i].Value < out[j].Value
 	})
 	return out
 }
@@ -115,8 +112,11 @@ func BuildBatchTagRemoveChoices(targets []HostItem) []OptionChoice {
 			TargetTotal: total,
 		})
 	}
-	slices.SortFunc(out, func(a, b OptionChoice) int {
-		return cmp.Or(cmp.Compare(b.MatchCount, a.MatchCount), cmp.Compare(a.Value, b.Value))
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MatchCount != out[j].MatchCount {
+			return out[i].MatchCount > out[j].MatchCount
+		}
+		return out[i].Value < out[j].Value
 	})
 	return out
 }
@@ -156,19 +156,19 @@ func BuildBatchProfileChoices(profiles []ProfileItem, targets []HostItem, isDeta
 	if len(out) == 0 {
 		return nil
 	}
-	slices.SortFunc(out, func(a, b OptionChoice) int {
+	sort.Slice(out, func(i, j int) bool {
 		if isDetach {
-			return cmp.Or(cmp.Compare(b.MatchCount, a.MatchCount), cmp.Compare(a.Value, b.Value))
-		}
-		aAll := total > 0 && a.MatchCount >= total
-		bAll := total > 0 && b.MatchCount >= total
-		if aAll != bAll {
-			if aAll {
-				return 1
+			if out[i].MatchCount != out[j].MatchCount {
+				return out[i].MatchCount > out[j].MatchCount
 			}
-			return -1
+			return out[i].Value < out[j].Value
 		}
-		return cmp.Compare(a.Value, b.Value)
+		aAll := total > 0 && out[i].MatchCount >= total
+		bAll := total > 0 && out[j].MatchCount >= total
+		if aAll != bAll {
+			return !aAll
+		}
+		return out[i].Value < out[j].Value
 	})
 	return out
 }

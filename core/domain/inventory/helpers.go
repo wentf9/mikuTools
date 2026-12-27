@@ -3,6 +3,7 @@ package inventory
 import (
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -135,7 +136,7 @@ func sanitizeDescAndSortedTags[T any](
 		return "", nil, domi18n.EF(baseErr, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "tags"))
 	}
 	tags := slices.Clone(rawTags)
-	slices.SortFunc(tags, cmpFn)
+	sort.Slice(tags, func(i, j int) bool { return cmpFn(tags[i], tags[j]) < 0 })
 	return desc, slices.CompactFunc(tags, eqFn), nil
 }
 
@@ -154,7 +155,7 @@ func canonicalizeAliasesGeneric[T any](
 		return nil, domi18n.E(domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "aliases"))
 	}
 	out := slices.Clone(raw)
-	slices.SortFunc(out, cmpFn)
+	sort.Slice(out, func(i, j int) bool { return cmpFn(out[i], out[j]) < 0 })
 	return slices.CompactFunc(out, eqFn), nil
 }
 
@@ -252,7 +253,7 @@ func cloneAndSortValid[T any](raw []T, valid func(T) bool, cmpFn func(T, T) int,
 	if slices.ContainsFunc(out, func(x T) bool { return !valid(x) }) {
 		return nil, domi18n.EF(baseErr, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", field))
 	}
-	slices.SortFunc(out, cmpFn)
+	sort.Slice(out, func(i, j int) bool { return cmpFn(out[i], out[j]) < 0 })
 	return out, nil
 }
 

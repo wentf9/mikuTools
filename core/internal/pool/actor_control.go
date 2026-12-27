@@ -1,16 +1,17 @@
 package pool
 
 import (
-	"cmp"
 	"context"
 	"errors"
+	"slices"
+	"sort"
+	"time"
+
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/plan"
 	"github.com/wentf9/xops-cli/core/domain/security"
 	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/ports"
-	"slices"
-	"time"
 )
 
 func (p *Pool) handleControlMsg(msg controlMsg) {
@@ -412,7 +413,7 @@ func (p *Pool) cancelInflightChildren(detached map[*hopInstance]bool, cause erro
 	}
 }
 func sortInflightByDigest(victims []*dialInflight) {
-	slices.SortFunc(victims, func(a, b *dialInflight) int { return a.digest.Compare(b.digest) })
+	sort.Slice(victims, func(i, j int) bool { return victims[i].digest.Compare(victims[j].digest) < 0 })
 }
 func (p *Pool) cancelInflight(inf *dialInflight, err error) {
 	if p.dialing[inf.digest] == inf {
@@ -452,11 +453,11 @@ func (p *Pool) emitDialResultEvent(inf *dialInflight, action events.PoolEventAct
 	})
 }
 func sortLeavesFirst(batch []*hopInstance) {
-	slices.SortFunc(batch, func(a, b *hopInstance) int {
-		if c := cmp.Compare(b.hopSpec.HopIndex(), a.hopSpec.HopIndex()); c != 0 {
-			return c
+	sort.Slice(batch, func(i, j int) bool {
+		if batch[i].hopSpec.HopIndex() != batch[j].hopSpec.HopIndex() {
+			return batch[i].hopSpec.HopIndex() > batch[j].hopSpec.HopIndex()
 		}
-		return a.digest.Compare(b.digest)
+		return batch[i].digest.Compare(batch[j].digest) < 0
 	})
 }
 func closeSignal(ch chan struct{}) {

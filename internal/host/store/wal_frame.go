@@ -2,12 +2,12 @@ package store
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/base32"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"hash/crc32"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -143,7 +143,7 @@ func sortJournalRecordsStable(in []fsm.TransferJournalRecord) []fsm.TransferJour
 		return in
 	}
 	out := slices.Clone(in)
-	slices.SortStableFunc(out, func(a, b fsm.TransferJournalRecord) int { return cmp.Compare(a.Seq(), b.Seq()) })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Seq() < out[j].Seq() })
 	return out
 }
 

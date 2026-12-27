@@ -1,9 +1,9 @@
 package complete
 
 import (
-	"cmp"
 	"context"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -195,7 +195,7 @@ func (c *Completer) completePath(ctx context.Context, domain pathDomain, st curs
 	if len(matched) == 0 {
 		return Result{ReplaceStart: st.tokenStart, ReplaceEnd: cursor}
 	}
-	slices.SortFunc(matched, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
+	sort.Slice(matched, func(i, j int) bool { return matched[i].Name < matched[j].Name })
 	display := make([]string, len(matched))
 	full := make([]string, len(matched))
 	items := make([]Candidate, len(matched))

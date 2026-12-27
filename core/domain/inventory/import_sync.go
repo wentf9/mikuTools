@@ -3,6 +3,7 @@ package inventory
 import (
 	"cmp"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -125,7 +126,7 @@ func computeAddOnlyImportPlan(existing Graph, bundle ImportBundle, opts ImportPl
 	hosts := appendAddedSorted(existing.hosts, bundle.hosts, func(h Host) bool { return addedH[h.id.String()] }, func(a, b Host) int { return a.id.Compare(b.id) })
 	idents := appendAddedSorted(existing.identities, bundle.identities, func(i Identity) bool { return addedI[i.id.String()] }, func(a, b Identity) int { return a.id.Compare(b.id) })
 	finalizeImportReport(existing, bundle, opts, hosts, idents, mergedNodes, maxDepth, &report)
-	slices.SortFunc(mergedNodes, func(a, b Node) int { return a.id.Compare(b.id) })
+	sort.Slice(mergedNodes, func(i, j int) bool { return mergedNodes[i].id.Compare(mergedNodes[j].id) < 0 })
 	aff := collectMatchingKeys(bundle.nodes, Node.ID, func(n Node) bool { return addedN[n.id.String()] }, NodeID.Compare)
 	return ImportPlanResult{Report: report, Hosts: hosts, Identities: idents, Nodes: mergedNodes, AffectedNodeIDs: aff}
 }
@@ -375,7 +376,7 @@ func (s *syncPlanState) collectAffectedNodeIDs(prunedN map[NodeID]bool) []NodeID
 	for id := range aff {
 		out = append(out, id)
 	}
-	slices.SortFunc(out, NodeID.Compare)
+	sort.Slice(out, func(i, j int) bool { return out[i].Compare(out[j]) < 0 })
 	return out
 }
 

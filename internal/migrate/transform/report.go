@@ -4,6 +4,7 @@ import (
 	"cmp"
 	jsonv2 "encoding/json/v2"
 	"slices"
+	"sort"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/internal/i18n"
@@ -111,7 +112,7 @@ func (b *reportBuilder) build() MigrationReport {
 		return MigrationReport{}
 	}
 	out := slices.Clone(b.findings)
-	slices.SortStableFunc(out, compareFinding)
+	sort.SliceStable(out, func(i, j int) bool { return compareFinding(out[i], out[j]) < 0 })
 	return MigrationReport{Findings: out}
 }
 

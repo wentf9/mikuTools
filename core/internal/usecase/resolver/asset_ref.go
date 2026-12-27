@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -143,7 +144,7 @@ func mergeSortedUniqueTagSlices(groups ...[]inventory.Tag) []inventory.Tag {
 	for _, grp := range groups {
 		merged = append(merged, grp...)
 	}
-	slices.SortFunc(merged, func(x, y inventory.Tag) int { return strings.Compare(x.String(), y.String()) })
+	sort.Slice(merged, func(i, j int) bool { return merged[i].String() < merged[j].String() })
 	return slices.CompactFunc(merged, func(x, y inventory.Tag) bool { return x.Equal(y) })
 }
 

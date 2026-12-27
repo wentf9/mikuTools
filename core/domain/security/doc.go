@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -96,7 +97,7 @@ func sortAndMergeByKey[T any](items []T, key func(T) string, merge func(T, T) T)
 	if len(items) == 0 {
 		return nil
 	}
-	slices.SortFunc(items, func(a, b T) int { return cmp.Compare(key(a), key(b)) })
+	sort.Slice(items, func(i, j int) bool { return key(items[i]) < key(items[j]) })
 	out := make([]T, 0, len(items))
 	for _, item := range items {
 		if n := len(out); n > 0 && key(out[n-1]) == key(item) {

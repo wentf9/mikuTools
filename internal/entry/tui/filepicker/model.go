@@ -1,9 +1,9 @@
 package filepicker
 
 import (
-	"cmp"
 	"context"
 	"slices"
+	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -555,18 +555,15 @@ func hiddenStateKey(shown bool) domi18n.MessageID {
 
 func sortEntries(entries []Entry) []Entry {
 	out := slices.Clone(entries)
-	slices.SortFunc(out, func(a, b Entry) int {
-		if a.IsDir() != b.IsDir() {
-			if a.IsDir() {
-				return -1
-			}
-			return 1
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsDir() != out[j].IsDir() {
+			return out[i].IsDir()
 		}
-		la, lb := strings.ToLower(a.Name), strings.ToLower(b.Name)
-		if c := cmp.Compare(la, lb); c != 0 {
-			return c
+		la, lb := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
+		if la != lb {
+			return la < lb
 		}
-		return cmp.Compare(a.Name, b.Name)
+		return out[i].Name < out[j].Name
 	})
 	return out
 }

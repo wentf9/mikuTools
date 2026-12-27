@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
-	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -342,15 +342,7 @@ func (c *TransportConn) ActiveChannels(ctx context.Context) (ports.ActiveChannel
 	}
 	c.fwdMu.Unlock()
 
-	slices.SortFunc(items, func(a, b fwdCopy) int {
-		if a.id < b.id {
-			return -1
-		}
-		if a.id > b.id {
-			return 1
-		}
-		return 0
-	})
+	sort.Slice(items, func(i, j int) bool { return items[i].id < items[j].id })
 	fwds := make([]ports.ActiveForwardSnapshot, 0, len(items))
 	for _, it := range items {
 		snap, err := ports.NewActiveForwardSnapshotFromSpec(it.spec, it.boundAddr, it.conns)

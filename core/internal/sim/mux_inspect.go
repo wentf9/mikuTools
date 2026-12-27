@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"sort"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/option"
@@ -177,8 +178,12 @@ func buildLiveMuxChannels(ctx context.Context, up ports.TransportConn, handles [
 		}
 		fwds = append(fwds, item)
 	}
-	slices.SortFunc(fwds, func(a, b ports.ActiveForwardSnapshot) int {
-		return cmp.Or(cmp.Compare(a.Direction(), b.Direction()), cmp.Compare(a.BindAddr(), b.BindAddr()), cmp.Compare(a.BoundAddr(), b.BoundAddr()))
+	sort.Slice(fwds, func(i, j int) bool {
+		return cmp.Or(
+			cmp.Compare(fwds[i].Direction(), fwds[j].Direction()),
+			cmp.Compare(fwds[i].BindAddr(), fwds[j].BindAddr()),
+			cmp.Compare(fwds[i].BoundAddr(), fwds[j].BoundAddr()),
+		) < 0
 	})
 	return ports.NewActiveChannelSnapshot(ports.ActiveChannelSnapshotSpec{
 		ActiveSessions: sessions,

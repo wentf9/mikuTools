@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -353,7 +354,7 @@ func (s *FileSink) compactRetainedLocked(ctx context.Context) error {
 	var retainOps []security.OperationID
 	if len(s.retained) > 0 {
 		retainOps = slices.Collect(maps.Keys(s.retained))
-		slices.SortFunc(retainOps, security.OperationID.Compare)
+		sort.Slice(retainOps, func(i, j int) bool { return retainOps[i].Compare(retainOps[j]) < 0 })
 	}
 	res := s.sendLockCmd(ctx, lockCommand{
 		kind:      lockCmdCompact,
