@@ -47,21 +47,41 @@ func defaultBindMask() StreamLocalBindMask {
 
 // DefaultOptionLayer sits behind cli/node/profile/global (15s connect timeout, 30s x 3 keepalive); pass 0 or none to disable via FirstWins.
 func DefaultOptionLayer() OptionLayer {
-	return UnsetOptionLayer().WithControlPolicy(UnsetControlPolicy().WithMaster(ControlMasterNo)).
-		WithAddressFamily(AddressFamilyAny).
-		WithConnectTimeout(algebraic.FromStdDuration(DefaultConnectTimeout)).
-		WithServerAliveInterval(algebraic.FromStdDuration(DefaultServerAliveInterval)).
-		WithServerAliveCountMax(DefaultServerAliveCountMax).WithTCPKeepAlive(true).
-		WithPubkeyAuthentication(true).WithPasswordAuthentication(true).WithKbdInteractiveAuthentication(true).
-		WithIdentitiesOnly(false).WithBatchMode(false).
-		WithStrictHostKeyChecking(StrictHostKeyCheckingAsk).WithHashKnownHosts(false).WithVerifyHostKeyDNS(VerifyHostKeyDNSNo).
-		WithForwardAgent(false).WithForwardX11(false).WithForwardX11Trusted(false).
-		WithForwardX11Timeout(algebraic.FromStdDuration(DefaultForwardX11Timeout)).
-		WithGatewayPorts(GatewayPortsNo).WithExitOnForwardFailure(false).
-		WithClearAllForwardings(false).WithStreamLocalBindUnlink(false).WithStreamLocalBindMask(defaultBindMask()).
-		WithTunnel(TunnelNo).WithTunnelDevice(DefaultTunnelDeviceSpec()).
-		WithRequestTTY(RequestTTYAuto).WithEscapeChar(DefaultEscapeCharSpec()).WithSessionType(SessionTypeDefault).
-		WithStdinNull(false).WithForkAfterAuthentication(false).WithPermitLocalCommand(false)
+	return OptionLayer{d: &optionLayerData{
+		ctrl:   UnsetControlPolicy().WithMaster(ControlMasterNo),
+		af:     algebraic.NewFirstWins(AddressFamilyAny),
+		ct:     algebraic.NewFirstWins(algebraic.FromStdDuration(DefaultConnectTimeout)),
+		sai:    algebraic.NewFirstWins(algebraic.FromStdDuration(DefaultServerAliveInterval)),
+		sacm:   algebraic.NewFirstWins(DefaultServerAliveCountMax),
+		ka:     algebraic.NewFirstWins(true),
+		pk:     algebraic.NewFirstWins(true),
+		pw:     algebraic.NewFirstWins(true),
+		ki:     algebraic.NewFirstWins(true),
+		idOnly: algebraic.NewFirstWins(false),
+		batch:  algebraic.NewFirstWins(false),
+		shk:    algebraic.NewFirstWins(StrictHostKeyCheckingAsk),
+		hkh:    algebraic.NewFirstWins(false),
+		dns:    algebraic.NewFirstWins(VerifyHostKeyDNSNo),
+		sf: sessionFwdLayer{
+			fa:     algebraic.NewFirstWins(forwardAgentFromBool(false)),
+			fx11:   algebraic.NewFirstWins(false),
+			fx11Tr: algebraic.NewFirstWins(false),
+			fx11To: algebraic.NewFirstWins(algebraic.FromStdDuration(DefaultForwardX11Timeout)),
+			gp:     algebraic.NewFirstWins(GatewayPortsNo),
+			eoff:   algebraic.NewFirstWins(false),
+			caf:    algebraic.NewFirstWins(false),
+			slbu:   algebraic.NewFirstWins(false),
+			slbm:   algebraic.NewFirstWins(defaultBindMask()),
+			tun:    algebraic.NewFirstWins(TunnelNo),
+			tdev:   algebraic.NewFirstWins(DefaultTunnelDeviceSpec()),
+			tty:    algebraic.NewFirstWins(RequestTTYAuto),
+			esc:    algebraic.NewFirstWins(DefaultEscapeCharSpec()),
+			st:     algebraic.NewFirstWins(SessionTypeDefault),
+			sn:     algebraic.NewFirstWins(false),
+			faa:    algebraic.NewFirstWins(false),
+			plc:    algebraic.NewFirstWins(false),
+		},
+	}}
 }
 
 //xops:opaque
@@ -106,8 +126,12 @@ func ResolveEffectivePolicyWithOriginalHost(origin OriginKind, originalHost Orig
 	if err != nil {
 		return EffectivePolicy{}, err
 	}
+	var algoPolicies [4]AlgoPolicy
+	if merged.d != nil {
+		algoPolicies = [4]AlgoPolicy{merged.d.ciph, merged.d.macs, merged.d.kex, merged.d.hka}
+	}
 	algos, err := applyAlgoPolicies(
-		[4]AlgoPolicy{merged.ciph, merged.macs, merged.kex, merged.hka},
+		algoPolicies,
 		[4][]string{DefaultCiphers(), DefaultMACs(), DefaultKexAlgorithms(), DefaultHostKeyAlgorithms()},
 	)
 	if err != nil {
@@ -117,13 +141,23 @@ func ResolveEffectivePolicyWithOriginalHost(origin OriginKind, originalHost Orig
 }
 
 func applyEffectiveGates(merged OptionLayer) OptionLayer {
-	if !merged.sf.plc.OrElse(false) {
-		merged.sf.lcmd = algebraic.UnsetFirstWins[SanitizedCmd]()
+	if merged.d == nil {
+		return merged
 	}
-	if merged.sf.caf.OrElse(false) {
-		merged.sf.lf, merged.sf.rf, merged.sf.df = UnsetForwardList(), UnsetForwardList(), UnsetDynamicForwardList()
+	clearLocalCmd := !merged.d.sf.plc.OrElse(false) && merged.d.sf.lcmd.IsSet()
+	clearForwards := merged.d.sf.caf.OrElse(false) &&
+		(!merged.d.sf.lf.IsUnset() || !merged.d.sf.rf.IsUnset() || !merged.d.sf.df.IsUnset())
+	if !clearLocalCmd && !clearForwards {
+		return merged
 	}
-	return merged
+	next := *merged.d
+	if clearLocalCmd {
+		next.sf.lcmd = algebraic.UnsetFirstWins[SanitizedCmd]()
+	}
+	if clearForwards {
+		next.sf.lf, next.sf.rf, next.sf.df = UnsetForwardList(), UnsetForwardList(), UnsetDynamicForwardList()
+	}
+	return wrapLayerData(&next)
 }
 func applyAlgoPolicies(policies [4]AlgoPolicy, defaults [4][]string) ([4][]string, error) {
 	var out [4][]string
@@ -139,7 +173,7 @@ func resolveEffectiveEndpoint(origHost OriginalHostSpec, defaultPort uint16, mer
 	var zero netaddr.Endpoint
 	var host netaddr.CanonicalHost
 	var err error
-	if spec, ok := merged.host.Get(); ok {
+	if spec, ok := merged.HostName().Get(); ok {
 		host, err = spec.ResolveHostFor(origHost)
 	} else {
 		host, err = netaddr.ParseCanonicalHost(origHost.String())
@@ -147,7 +181,7 @@ func resolveEffectiveEndpoint(origHost OriginalHostSpec, defaultPort uint16, mer
 	if err != nil {
 		return zero, domi18n.WrapSentinel(ErrInvalidEndpoint, err)
 	}
-	ep, err := netaddr.NewEndpoint(host, merged.port.OrElse(defaultPort))
+	ep, err := netaddr.NewEndpoint(host, merged.Port().OrElse(defaultPort))
 	if err != nil {
 		return zero, domi18n.WrapSentinel(ErrInvalidEndpoint, err)
 	}
@@ -163,10 +197,10 @@ func (p EffectivePolicy) ForIntermediateHop() EffectivePolicy {
 		slices.Clone(p.ciphers), slices.Clone(p.macs), slices.Clone(p.kexAlgorithms), slices.Clone(p.hostKeyAlgos), true,
 	}
 }
-func vo[T any](ok bool, f algebraic.FirstWins[T], def T) T {
+func vo[T any](ok bool, opt algebraic.Option[T], def T) T {
 	var z T
 	if ok {
-		return f.OrElse(def)
+		return opt.OrElse(def)
 	}
 	return z
 }
@@ -188,7 +222,7 @@ func (p EffectivePolicy) Options() OptionLayer {
 	return p.o.clone()
 }
 func (p EffectivePolicy) User() algebraic.Option[Username] {
-	return algebraic.OrZero(p.v, p.o.user.ToOption())
+	return algebraic.OrZero(p.v, p.o.User())
 }
 func (p EffectivePolicy) Proxy() ProxyRoute {
 	if !p.v {
@@ -200,19 +234,21 @@ func (p EffectivePolicy) Control() ControlPolicy {
 	if !p.v {
 		return UnsetControlPolicy()
 	}
-	return p.o.ctrl
+	return p.o.Control()
 }
-func (p EffectivePolicy) AddressFamily() AddressFamily { return vo(p.v, p.o.af, AddressFamilyAny) }
+func (p EffectivePolicy) AddressFamily() AddressFamily {
+	return vo(p.v, p.o.AddressFamily(), AddressFamilyAny)
+}
 func (p EffectivePolicy) ConnectTimeout() algebraic.Option[algebraic.Duration] {
-	return algebraic.OrZero(p.v, p.o.ct.ToOption())
+	return algebraic.OrZero(p.v, p.o.ConnectTimeout())
 }
 func (p EffectivePolicy) ServerAliveInterval() algebraic.Duration {
-	return vo(p.v, p.o.sai, algebraic.ZeroDuration())
+	return vo(p.v, p.o.ServerAliveInterval(), algebraic.ZeroDuration())
 }
 func (p EffectivePolicy) ServerAliveCountMax() uint32 {
-	return vo(p.v, p.o.sacm, DefaultServerAliveCountMax)
+	return vo(p.v, p.o.ServerAliveCountMax(), DefaultServerAliveCountMax)
 }
-func (p EffectivePolicy) TCPKeepAlive() bool { return p.v && p.o.ka.OrElse(true) }
+func (p EffectivePolicy) TCPKeepAlive() bool { return p.v && p.o.TCPKeepAlive().OrElse(true) }
 func (p EffectivePolicy) Ciphers() []string {
 	if !p.v {
 		return nil
@@ -241,92 +277,111 @@ func (p EffectivePolicy) IdentityFiles() PathList {
 	if !p.v {
 		return UnsetPathList()
 	}
-	return p.o.ids.clone()
+	return p.o.IdentityFiles()
 }
 func (p EffectivePolicy) CertificateFiles() PathList {
 	if !p.v {
 		return UnsetPathList()
 	}
-	return p.o.certs.clone()
+	return p.o.CertificateFiles()
 }
 func (p EffectivePolicy) IdentityAgent() algebraic.Option[IdentityAgentSpec] {
-	return algebraic.OrZero(p.v, p.o.ag.ToOption())
+	return algebraic.OrZero(p.v, p.o.IdentityAgent())
 }
-func (p EffectivePolicy) PubkeyAuthentication() bool         { return p.v && p.o.pk.OrElse(true) }
-func (p EffectivePolicy) PasswordAuthentication() bool       { return p.v && p.o.pw.OrElse(true) }
-func (p EffectivePolicy) KbdInteractiveAuthentication() bool { return p.v && p.o.ki.OrElse(true) }
-func (p EffectivePolicy) IdentitiesOnly() bool               { return p.v && p.o.idOnly.OrElse(false) }
+func (p EffectivePolicy) PubkeyAuthentication() bool {
+	return p.v && p.o.PubkeyAuthentication().OrElse(true)
+}
+func (p EffectivePolicy) PasswordAuthentication() bool {
+	return p.v && p.o.PasswordAuthentication().OrElse(true)
+}
+func (p EffectivePolicy) KbdInteractiveAuthentication() bool {
+	return p.v && p.o.KbdInteractiveAuthentication().OrElse(true)
+}
+func (p EffectivePolicy) IdentitiesOnly() bool { return p.v && p.o.IdentitiesOnly().OrElse(false) }
 func (p EffectivePolicy) PreferredAuthentications() algebraic.Option[PreferredAuthList] {
-	return algebraic.OrZero(p.v, p.o.PreferredAuthentications())
+	if !p.v {
+		return algebraic.None[PreferredAuthList]()
+	}
+	return p.o.PreferredAuthentications()
 }
-func (p EffectivePolicy) BatchMode() bool { return p.v && p.o.batch.OrElse(false) }
+func (p EffectivePolicy) BatchMode() bool { return p.v && p.o.BatchMode().OrElse(false) }
 func (p EffectivePolicy) StrictHostKeyChecking() StrictHostKeyCheckingMode {
-	return vo(p.v, p.o.shk, StrictHostKeyCheckingAsk)
+	return vo(p.v, p.o.StrictHostKeyChecking(), StrictHostKeyCheckingAsk)
 }
 func (p EffectivePolicy) UserKnownHostsFiles() KnownHostsList {
 	if !p.v {
 		return UnsetKnownHostsList()
 	}
-	return p.o.ukh.clone()
+	return p.o.UserKnownHostsFiles()
 }
 func (p EffectivePolicy) GlobalKnownHostsFiles() KnownHostsList {
 	if !p.v {
 		return UnsetKnownHostsList()
 	}
-	return p.o.gkh.clone()
+	return p.o.GlobalKnownHostsFiles()
 }
-func (p EffectivePolicy) HashKnownHosts() bool { return p.v && p.o.hkh.OrElse(false) }
+func (p EffectivePolicy) HashKnownHosts() bool { return p.v && p.o.HashKnownHosts().OrElse(false) }
 func (p EffectivePolicy) VerifyHostKeyDNS() VerifyHostKeyDNSMode {
-	return vo(p.v, p.o.dns, VerifyHostKeyDNSNo)
+	return vo(p.v, p.o.VerifyHostKeyDNS(), VerifyHostKeyDNSNo)
 }
 func (p EffectivePolicy) ForwardAgent() bool {
-	return p.v && p.o.sf.fa.OrElse(DisabledForwardAgent()).IsEnabled()
+	return p.v && p.o.ForwardAgentSpec().OrElse(DisabledForwardAgent()).IsEnabled()
 }
 func (p EffectivePolicy) ForwardAgentSpec() ForwardAgentSpec {
-	return vo(p.v, p.o.sf.fa, DisabledForwardAgent())
+	return vo(p.v, p.o.ForwardAgentSpec(), DisabledForwardAgent())
 }
 func (p EffectivePolicy) ForwardX11() bool {
-	return p.v && p.o.sf.fx11.OrElse(false)
+	return p.v && p.o.ForwardX11().OrElse(false)
 }
 func (p EffectivePolicy) ForwardX11Trusted() bool {
-	return p.v && p.o.sf.fx11Tr.OrElse(false)
+	return p.v && p.o.ForwardX11Trusted().OrElse(false)
 }
 func (p EffectivePolicy) ForwardX11Timeout() algebraic.Duration {
-	return vo(p.v, p.o.sf.fx11To, algebraic.FromStdDuration(DefaultForwardX11Timeout))
+	return vo(p.v, p.o.ForwardX11Timeout(), algebraic.FromStdDuration(DefaultForwardX11Timeout))
 }
 func (p EffectivePolicy) XAuthLocation() algebraic.Option[XAuthLocationSpec] {
-	return algebraic.OrZero(p.v, p.o.sf.xauthLoc.ToOption())
+	return algebraic.OrZero(p.v, p.o.XAuthLocation())
 }
 func (p EffectivePolicy) LocalForwards() ForwardList {
 	if p.v && !p.ClearAllForwardings() {
-		return p.o.sf.lf.Clone()
+		return p.o.LocalForwards()
 	}
 	return UnsetForwardList()
 }
 func (p EffectivePolicy) RemoteForwards() ForwardList {
 	if p.v && !p.ClearAllForwardings() {
-		return p.o.sf.rf.Clone()
+		return p.o.RemoteForwards()
 	}
 	return UnsetForwardList()
 }
 func (p EffectivePolicy) DynamicForwards() DynamicForwardList {
 	if p.v && !p.ClearAllForwardings() {
-		return p.o.sf.df.Clone()
+		return p.o.DynamicForwards()
 	}
 	return UnsetDynamicForwardList()
 }
-func (p EffectivePolicy) GatewayPorts() GatewayPortsMode { return vo(p.v, p.o.sf.gp, GatewayPortsNo) }
-func (p EffectivePolicy) ExitOnForwardFailure() bool     { return p.v && p.o.sf.eoff.OrElse(false) }
-func (p EffectivePolicy) ClearAllForwardings() bool      { return p.v && p.o.sf.caf.OrElse(false) }
-func (p EffectivePolicy) StreamLocalBindUnlink() bool    { return p.v && p.o.sf.slbu.OrElse(false) }
+func (p EffectivePolicy) GatewayPorts() GatewayPortsMode {
+	return vo(p.v, p.o.GatewayPorts(), GatewayPortsNo)
+}
+func (p EffectivePolicy) ExitOnForwardFailure() bool {
+	return p.v && p.o.ExitOnForwardFailure().OrElse(false)
+}
+func (p EffectivePolicy) ClearAllForwardings() bool {
+	return p.v && p.o.ClearAllForwardings().OrElse(false)
+}
+func (p EffectivePolicy) StreamLocalBindUnlink() bool {
+	return p.v && p.o.StreamLocalBindUnlink().OrElse(false)
+}
 func (p EffectivePolicy) StreamLocalBindMask() StreamLocalBindMask {
-	return vo(p.v, p.o.sf.slbm, defaultBindMask())
+	return vo(p.v, p.o.StreamLocalBindMask(), defaultBindMask())
 }
-func (p EffectivePolicy) Tunnel() TunnelMode { return vo(p.v, p.o.sf.tun, TunnelNo) }
+func (p EffectivePolicy) Tunnel() TunnelMode { return vo(p.v, p.o.Tunnel(), TunnelNo) }
 func (p EffectivePolicy) TunnelDevice() TunnelDeviceSpec {
-	return vo(p.v, p.o.sf.tdev, DefaultTunnelDeviceSpec())
+	return vo(p.v, p.o.TunnelDevice(), DefaultTunnelDeviceSpec())
 }
-func (p EffectivePolicy) RequestTTY() RequestTTYMode { return vo(p.v, p.o.sf.tty, RequestTTYAuto) }
+func (p EffectivePolicy) RequestTTY() RequestTTYMode {
+	return vo(p.v, p.o.RequestTTY(), RequestTTYAuto)
+}
 func (p EffectivePolicy) SendEnv() EnvFilter {
 	if !p.v {
 		return UnsetEnvFilter()
@@ -340,18 +395,24 @@ func (p EffectivePolicy) SetEnv() EnvSet {
 	return p.o.SetEnv()
 }
 func (p EffectivePolicy) RemoteCommand() algebraic.Option[RemoteCommandSpec] {
-	return algebraic.OrZero(p.v, p.o.sf.rcmd.ToOption())
+	return algebraic.OrZero(p.v, p.o.RemoteCommand())
 }
 func (p EffectivePolicy) EscapeChar() EscapeCharSpec {
-	return vo(p.v, p.o.sf.esc, DefaultEscapeCharSpec())
+	return vo(p.v, p.o.EscapeChar(), DefaultEscapeCharSpec())
 }
-func (p EffectivePolicy) SessionType() SessionTypeMode  { return vo(p.v, p.o.sf.st, SessionTypeDefault) }
-func (p EffectivePolicy) StdinNull() bool               { return p.v && p.o.sf.sn.OrElse(false) }
-func (p EffectivePolicy) ForkAfterAuthentication() bool { return p.v && p.o.sf.faa.OrElse(false) }
-func (p EffectivePolicy) PermitLocalCommand() bool      { return p.v && p.o.sf.plc.OrElse(false) }
+func (p EffectivePolicy) SessionType() SessionTypeMode {
+	return vo(p.v, p.o.SessionType(), SessionTypeDefault)
+}
+func (p EffectivePolicy) StdinNull() bool { return p.v && p.o.StdinNull().OrElse(false) }
+func (p EffectivePolicy) ForkAfterAuthentication() bool {
+	return p.v && p.o.ForkAfterAuthentication().OrElse(false)
+}
+func (p EffectivePolicy) PermitLocalCommand() bool {
+	return p.v && p.o.PermitLocalCommand().OrElse(false)
+}
 func (p EffectivePolicy) LocalCommand() algebraic.Option[SanitizedCmd] {
 	if p.PermitLocalCommand() {
-		return p.o.sf.lcmd.ToOption()
+		return p.o.LocalCommand()
 	}
 	return algebraic.None[SanitizedCmd]()
 }

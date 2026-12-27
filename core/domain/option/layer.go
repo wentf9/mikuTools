@@ -27,9 +27,7 @@ type sessionFwdLayer struct {
 	lcmd      algebraic.FirstWins[SanitizedCmd]
 }
 
-//xops:opaque
-//xops:failclosed
-type OptionLayer struct {
+type optionLayerData struct {
 	host       algebraic.FirstWins[HostNameSpec]
 	port       algebraic.FirstWins[uint16]
 	user       algebraic.FirstWins[Username]
@@ -54,6 +52,13 @@ type OptionLayer struct {
 	sf         sessionFwdLayer
 }
 
+//xops:opaque
+//xops:failclosed
+type OptionLayer struct {
+	_ [0]func() // preserve compile-time non-comparability (must use Equal, never ==)
+	d *optionLayerData
+}
+
 func UnsetOptionLayer() OptionLayer { return OptionLayer{} }
 
 func setFW[T any](dst *algebraic.FirstWins[T], v T, ok bool) {
@@ -61,180 +66,620 @@ func setFW[T any](dst *algebraic.FirstWins[T], v T, ok bool) {
 		*dst = algebraic.NewFirstWins(v)
 	}
 }
-func fw[T any](l *OptionLayer, d *algebraic.FirstWins[T], v T, ok bool) OptionLayer {
-	setFW(d, v, ok)
-	return *l
-}
-func fb[T any](l *OptionLayer, d *algebraic.FirstWins[T], v T) OptionLayer {
-	*d = algebraic.NewFirstWins(v)
-	return *l
-}
-func fv[T interface{ IsValid() bool }](l *OptionLayer, d *algebraic.FirstWins[T], v T) OptionLayer {
-	return fw(l, d, v, v.IsValid())
-}
-func fe[T interface{ IsSet() bool }](l *OptionLayer, d *algebraic.FirstWins[T], v T) OptionLayer {
-	return fw(l, d, v, v.IsSet())
-}
-func fd(l *OptionLayer, d *algebraic.FirstWins[algebraic.Duration], v algebraic.Duration) OptionLayer {
-	return fw(l, d, v, !v.IsNegative())
-}
-func sc[T interface{ clone() T }](l *OptionLayer, d *T, v T) OptionLayer  { *d = v.clone(); return *l }
-func scC[T interface{ Clone() T }](l *OptionLayer, d *T, v T) OptionLayer { *d = v.Clone(); return *l }
 
-func (l OptionLayer) WithHostName(h HostNameSpec) OptionLayer             { return fv(&l, &l.host, h) }
-func (l OptionLayer) WithPort(p uint16) OptionLayer                       { return fw(&l, &l.port, p, p != 0) }
-func (l OptionLayer) WithUser(u Username) OptionLayer                     { return fv(&l, &l.user, u) }
-func (l OptionLayer) WithProxyRoute(r ProxyRoute) OptionLayer             { l.proxy = r; return l }
-func (l OptionLayer) WithControlPolicy(c ControlPolicy) OptionLayer       { l.ctrl = c; return l }
-func (l OptionLayer) WithAddressFamily(f AddressFamily) OptionLayer       { return fe(&l, &l.af, f) }
-func (l OptionLayer) WithConnectTimeout(d algebraic.Duration) OptionLayer { return fd(&l, &l.ct, d) }
+//go:noinline
+func (l OptionLayer) copyData() *optionLayerData {
+	next := new(optionLayerData)
+	if l.d != nil {
+		*next = *l.d
+	}
+	return next
+}
+
+func wrapLayerData(d *optionLayerData) OptionLayer {
+	if d == nil || d.isUnset() {
+		return OptionLayer{}
+	}
+	return OptionLayer{d: d}
+}
+
+func (l OptionLayer) withSet(ok bool, fn func(*optionLayerData)) OptionLayer {
+	if !ok {
+		return l
+	}
+	next := l.copyData()
+	fn(next)
+	return OptionLayer{d: next}
+}
+
+func (l OptionLayer) withAlgo(p AlgoPolicy, field func(*optionLayerData) *AlgoPolicy) OptionLayer {
+	empty := p.op == AlgoOpUnset && len(p.tokens) == 0
+	if empty && (l.d == nil || (field(l.d).op == AlgoOpUnset && len(field(l.d).tokens) == 0)) {
+		return l
+	}
+	next := l.copyData()
+	*field(next) = p.clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+
+func (l OptionLayer) withPaths(p PathList, field func(*optionLayerData) *PathList) OptionLayer {
+	empty := p.state == PathListUnset && !p.terminated && len(p.items) == 0
+	if empty && (l.d == nil || (field(l.d).state == PathListUnset && !field(l.d).terminated && len(field(l.d).items) == 0)) {
+		return l
+	}
+	next := l.copyData()
+	*field(next) = p.clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+
+func (l OptionLayer) withKnownHosts(p KnownHostsList, field func(*optionLayerData) *KnownHostsList) OptionLayer {
+	empty := p.state == PathListUnset && len(p.items) == 0
+	if empty && (l.d == nil || (field(l.d).state == PathListUnset && len(field(l.d).items) == 0)) {
+		return l
+	}
+	next := l.copyData()
+	*field(next) = p.clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+
+func (l OptionLayer) withForwards(f ForwardList, field func(*optionLayerData) *ForwardList) OptionLayer {
+	empty := len(f.items) == 0
+	if empty && (l.d == nil || len(field(l.d).items) == 0) {
+		return l
+	}
+	next := l.copyData()
+	*field(next) = f.Clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+
+func (l OptionLayer) WithHostName(h HostNameSpec) OptionLayer {
+	return l.withSet(h.IsValid(), func(d *optionLayerData) { d.host = algebraic.NewFirstWins(h) })
+}
+func (l OptionLayer) WithPort(p uint16) OptionLayer {
+	return l.withSet(p != 0, func(d *optionLayerData) { d.port = algebraic.NewFirstWins(p) })
+}
+func (l OptionLayer) WithUser(u Username) OptionLayer {
+	return l.withSet(u.IsValid(), func(d *optionLayerData) { d.user = algebraic.NewFirstWins(u) })
+}
+func (l OptionLayer) WithProxyRoute(r ProxyRoute) OptionLayer {
+	empty := isProxyUnsetOrNil(r)
+	if empty && (l.d == nil || isProxyUnsetOrNil(l.d.proxy)) {
+		return l
+	}
+	next := l.copyData()
+	next.proxy = r
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+func (l OptionLayer) WithControlPolicy(c ControlPolicy) OptionLayer {
+	empty := isControlPolicyZero(c)
+	if empty && (l.d == nil || isControlPolicyZero(l.d.ctrl)) {
+		return l
+	}
+	next := l.copyData()
+	next.ctrl = c
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+func (l OptionLayer) WithAddressFamily(f AddressFamily) OptionLayer {
+	return l.withSet(f.IsSet(), func(d *optionLayerData) { d.af = algebraic.NewFirstWins(f) })
+}
+func (l OptionLayer) WithConnectTimeout(d algebraic.Duration) OptionLayer {
+	return l.withSet(!d.IsNegative(), func(dst *optionLayerData) { dst.ct = algebraic.NewFirstWins(d) })
+}
 func (l OptionLayer) WithServerAliveInterval(d algebraic.Duration) OptionLayer {
-	return fd(&l, &l.sai, d)
+	return l.withSet(!d.IsNegative(), func(dst *optionLayerData) { dst.sai = algebraic.NewFirstWins(d) })
 }
-func (l OptionLayer) WithServerAliveCountMax(n uint32) OptionLayer        { return fb(&l, &l.sacm, n) }
-func (l OptionLayer) WithTCPKeepAlive(v bool) OptionLayer                 { return fb(&l, &l.ka, v) }
-func (l OptionLayer) WithCiphers(p AlgoPolicy) OptionLayer                { return sc(&l, &l.ciph, p) }
-func (l OptionLayer) WithMACs(p AlgoPolicy) OptionLayer                   { return sc(&l, &l.macs, p) }
-func (l OptionLayer) WithKexAlgorithms(p AlgoPolicy) OptionLayer          { return sc(&l, &l.kex, p) }
-func (l OptionLayer) WithHostKeyAlgorithms(p AlgoPolicy) OptionLayer      { return sc(&l, &l.hka, p) }
-func (l OptionLayer) WithIdentityFiles(p PathList) OptionLayer            { return sc(&l, &l.ids, p) }
-func (l OptionLayer) WithCertificateFiles(p PathList) OptionLayer         { return sc(&l, &l.certs, p) }
-func (l OptionLayer) WithIdentityAgent(a IdentityAgentSpec) OptionLayer   { return fv(&l, &l.ag, a) }
-func (l OptionLayer) WithPubkeyAuthentication(v bool) OptionLayer         { return fb(&l, &l.pk, v) }
-func (l OptionLayer) WithPasswordAuthentication(v bool) OptionLayer       { return fb(&l, &l.pw, v) }
-func (l OptionLayer) WithKbdInteractiveAuthentication(v bool) OptionLayer { return fb(&l, &l.ki, v) }
-func (l OptionLayer) WithIdentitiesOnly(v bool) OptionLayer               { return fb(&l, &l.idOnly, v) }
+func (l OptionLayer) WithServerAliveCountMax(n uint32) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sacm = algebraic.NewFirstWins(n) })
+}
+func (l OptionLayer) WithTCPKeepAlive(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.ka = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithCiphers(p AlgoPolicy) OptionLayer {
+	return l.withAlgo(p, func(d *optionLayerData) *AlgoPolicy { return &d.ciph })
+}
+func (l OptionLayer) WithMACs(p AlgoPolicy) OptionLayer {
+	return l.withAlgo(p, func(d *optionLayerData) *AlgoPolicy { return &d.macs })
+}
+func (l OptionLayer) WithKexAlgorithms(p AlgoPolicy) OptionLayer {
+	return l.withAlgo(p, func(d *optionLayerData) *AlgoPolicy { return &d.kex })
+}
+func (l OptionLayer) WithHostKeyAlgorithms(p AlgoPolicy) OptionLayer {
+	return l.withAlgo(p, func(d *optionLayerData) *AlgoPolicy { return &d.hka })
+}
+func (l OptionLayer) WithIdentityFiles(p PathList) OptionLayer {
+	return l.withPaths(p, func(d *optionLayerData) *PathList { return &d.ids })
+}
+func (l OptionLayer) WithCertificateFiles(p PathList) OptionLayer {
+	return l.withPaths(p, func(d *optionLayerData) *PathList { return &d.certs })
+}
+func (l OptionLayer) WithIdentityAgent(a IdentityAgentSpec) OptionLayer {
+	return l.withSet(a.IsValid(), func(d *optionLayerData) { d.ag = algebraic.NewFirstWins(a) })
+}
+func (l OptionLayer) WithPubkeyAuthentication(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.pk = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithPasswordAuthentication(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.pw = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithKbdInteractiveAuthentication(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.ki = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithIdentitiesOnly(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.idOnly = algebraic.NewFirstWins(v) })
+}
 func (l OptionLayer) WithPreferredAuthentications(p PreferredAuthList) OptionLayer {
-	return fv(&l, &l.pref, p.Clone())
+	return l.withSet(p.IsValid(), func(d *optionLayerData) { d.pref = algebraic.NewFirstWins(p.Clone()) })
 }
-func (l OptionLayer) WithBatchMode(v bool) OptionLayer { return fb(&l, &l.batch, v) }
+func (l OptionLayer) WithBatchMode(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.batch = algebraic.NewFirstWins(v) })
+}
 func (l OptionLayer) WithStrictHostKeyChecking(m StrictHostKeyCheckingMode) OptionLayer {
-	return fe(&l, &l.shk, m)
+	return l.withSet(m.IsSet(), func(d *optionLayerData) { d.shk = algebraic.NewFirstWins(m) })
 }
-func (l OptionLayer) WithUserKnownHostsFiles(p KnownHostsList) OptionLayer { return sc(&l, &l.ukh, p) }
+func (l OptionLayer) WithUserKnownHostsFiles(p KnownHostsList) OptionLayer {
+	return l.withKnownHosts(p, func(d *optionLayerData) *KnownHostsList { return &d.ukh })
+}
 func (l OptionLayer) WithGlobalKnownHostsFiles(p KnownHostsList) OptionLayer {
-	return sc(&l, &l.gkh, p)
+	return l.withKnownHosts(p, func(d *optionLayerData) *KnownHostsList { return &d.gkh })
 }
-func (l OptionLayer) WithHashKnownHosts(v bool) OptionLayer { return fb(&l, &l.hkh, v) }
+func (l OptionLayer) WithHashKnownHosts(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.hkh = algebraic.NewFirstWins(v) })
+}
 func (l OptionLayer) WithVerifyHostKeyDNS(m VerifyHostKeyDNSMode) OptionLayer {
-	return fe(&l, &l.dns, m)
+	return l.withSet(m.IsSet(), func(d *optionLayerData) { d.dns = algebraic.NewFirstWins(m) })
 }
 func (l OptionLayer) WithForwardAgent(v bool) OptionLayer {
-	return fb(&l, &l.sf.fa, forwardAgentFromBool(v))
+	return l.withSet(true, func(d *optionLayerData) { d.sf.fa = algebraic.NewFirstWins(forwardAgentFromBool(v)) })
 }
-func (l OptionLayer) WithForwardAgentSpec(f ForwardAgentSpec) OptionLayer { return fv(&l, &l.sf.fa, f) }
-func (l OptionLayer) WithForwardX11(v bool) OptionLayer                   { return fb(&l, &l.sf.fx11, v) }
-func (l OptionLayer) WithForwardX11Trusted(v bool) OptionLayer            { return fb(&l, &l.sf.fx11Tr, v) }
+func (l OptionLayer) WithForwardAgentSpec(f ForwardAgentSpec) OptionLayer {
+	return l.withSet(f.IsValid(), func(d *optionLayerData) { d.sf.fa = algebraic.NewFirstWins(f) })
+}
+func (l OptionLayer) WithForwardX11(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.fx11 = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithForwardX11Trusted(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.fx11Tr = algebraic.NewFirstWins(v) })
+}
 func (l OptionLayer) WithForwardX11Timeout(d algebraic.Duration) OptionLayer {
-	return fw(&l, &l.sf.fx11To, d, IsValidForwardX11Timeout(d))
+	return l.withSet(IsValidForwardX11Timeout(d), func(dst *optionLayerData) { dst.sf.fx11To = algebraic.NewFirstWins(d) })
 }
 func (l OptionLayer) WithXAuthLocation(x XAuthLocationSpec) OptionLayer {
-	return fv(&l, &l.sf.xauthLoc, x)
+	return l.withSet(x.IsValid(), func(d *optionLayerData) { d.sf.xauthLoc = algebraic.NewFirstWins(x) })
 }
-func (l OptionLayer) WithLocalForwards(f ForwardList) OptionLayer  { return scC(&l, &l.sf.lf, f) }
-func (l OptionLayer) WithRemoteForwards(f ForwardList) OptionLayer { return scC(&l, &l.sf.rf, f) }
+func (l OptionLayer) WithLocalForwards(f ForwardList) OptionLayer {
+	return l.withForwards(f, func(d *optionLayerData) *ForwardList { return &d.sf.lf })
+}
+func (l OptionLayer) WithRemoteForwards(f ForwardList) OptionLayer {
+	return l.withForwards(f, func(d *optionLayerData) *ForwardList { return &d.sf.rf })
+}
 func (l OptionLayer) WithDynamicForwards(f DynamicForwardList) OptionLayer {
-	return scC(&l, &l.sf.df, f)
+	empty := len(f.items) == 0
+	if empty && (l.d == nil || len(l.d.sf.df.items) == 0) {
+		return l
+	}
+	next := l.copyData()
+	next.sf.df = f.Clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
 }
-func (l OptionLayer) WithGatewayPorts(m GatewayPortsMode) OptionLayer { return fe(&l, &l.sf.gp, m) }
-func (l OptionLayer) WithExitOnForwardFailure(v bool) OptionLayer     { return fb(&l, &l.sf.eoff, v) }
-func (l OptionLayer) WithClearAllForwardings(v bool) OptionLayer      { return fb(&l, &l.sf.caf, v) }
-func (l OptionLayer) WithStreamLocalBindUnlink(v bool) OptionLayer    { return fb(&l, &l.sf.slbu, v) }
+func (l OptionLayer) WithGatewayPorts(m GatewayPortsMode) OptionLayer {
+	return l.withSet(m.IsSet(), func(d *optionLayerData) { d.sf.gp = algebraic.NewFirstWins(m) })
+}
+func (l OptionLayer) WithExitOnForwardFailure(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.eoff = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithClearAllForwardings(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.caf = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithStreamLocalBindUnlink(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.slbu = algebraic.NewFirstWins(v) })
+}
 func (l OptionLayer) WithStreamLocalBindMask(m StreamLocalBindMask) OptionLayer {
-	return fv(&l, &l.sf.slbm, m)
+	return l.withSet(m.IsValid(), func(d *optionLayerData) { d.sf.slbm = algebraic.NewFirstWins(m) })
 }
-func (l OptionLayer) WithTunnel(m TunnelMode) OptionLayer               { return fe(&l, &l.sf.tun, m) }
-func (l OptionLayer) WithTunnelDevice(d TunnelDeviceSpec) OptionLayer   { return fv(&l, &l.sf.tdev, d) }
-func (l OptionLayer) WithRequestTTY(m RequestTTYMode) OptionLayer       { return fe(&l, &l.sf.tty, m) }
-func (l OptionLayer) WithSendEnv(f EnvFilter) OptionLayer               { return scC(&l, &l.sf.send, f) }
-func (l OptionLayer) WithSetEnv(s EnvSet) OptionLayer                   { return scC(&l, &l.sf.set, s) }
-func (l OptionLayer) WithRemoteCommand(c RemoteCommandSpec) OptionLayer { return fv(&l, &l.sf.rcmd, c) }
-func (l OptionLayer) WithEscapeChar(e EscapeCharSpec) OptionLayer       { return fv(&l, &l.sf.esc, e) }
-func (l OptionLayer) WithSessionType(m SessionTypeMode) OptionLayer     { return fe(&l, &l.sf.st, m) }
-func (l OptionLayer) WithStdinNull(v bool) OptionLayer                  { return fb(&l, &l.sf.sn, v) }
-func (l OptionLayer) WithForkAfterAuthentication(v bool) OptionLayer    { return fb(&l, &l.sf.faa, v) }
-func (l OptionLayer) WithPermitLocalCommand(v bool) OptionLayer         { return fb(&l, &l.sf.plc, v) }
-func (l OptionLayer) WithLocalCommand(c SanitizedCmd) OptionLayer       { return fv(&l, &l.sf.lcmd, c) }
+func (l OptionLayer) WithTunnel(m TunnelMode) OptionLayer {
+	return l.withSet(m.IsSet(), func(d *optionLayerData) { d.sf.tun = algebraic.NewFirstWins(m) })
+}
+func (l OptionLayer) WithTunnelDevice(d TunnelDeviceSpec) OptionLayer {
+	return l.withSet(d.IsValid(), func(dst *optionLayerData) { dst.sf.tdev = algebraic.NewFirstWins(d) })
+}
+func (l OptionLayer) WithRequestTTY(m RequestTTYMode) OptionLayer {
+	return l.withSet(m.IsSet(), func(d *optionLayerData) { d.sf.tty = algebraic.NewFirstWins(m) })
+}
+func (l OptionLayer) WithSendEnv(f EnvFilter) OptionLayer {
+	empty := len(f.ops) == 0
+	if empty && (l.d == nil || len(l.d.sf.send.ops) == 0) {
+		return l
+	}
+	next := l.copyData()
+	next.sf.send = f.Clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+func (l OptionLayer) WithSetEnv(s EnvSet) OptionLayer {
+	empty := len(s.pairs) == 0
+	if empty && (l.d == nil || len(l.d.sf.set.pairs) == 0) {
+		return l
+	}
+	next := l.copyData()
+	next.sf.set = s.Clone()
+	if empty {
+		return wrapLayerData(next)
+	}
+	return OptionLayer{d: next}
+}
+func (l OptionLayer) WithRemoteCommand(c RemoteCommandSpec) OptionLayer {
+	return l.withSet(c.IsValid(), func(d *optionLayerData) { d.sf.rcmd = algebraic.NewFirstWins(c) })
+}
+func (l OptionLayer) WithEscapeChar(e EscapeCharSpec) OptionLayer {
+	return l.withSet(e.IsValid(), func(d *optionLayerData) { d.sf.esc = algebraic.NewFirstWins(e) })
+}
+func (l OptionLayer) WithSessionType(m SessionTypeMode) OptionLayer {
+	return l.withSet(m.IsSet(), func(d *optionLayerData) { d.sf.st = algebraic.NewFirstWins(m) })
+}
+func (l OptionLayer) WithStdinNull(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.sn = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithForkAfterAuthentication(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.faa = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithPermitLocalCommand(v bool) OptionLayer {
+	return l.withSet(true, func(d *optionLayerData) { d.sf.plc = algebraic.NewFirstWins(v) })
+}
+func (l OptionLayer) WithLocalCommand(c SanitizedCmd) OptionLayer {
+	return l.withSet(c.IsValid(), func(d *optionLayerData) { d.sf.lcmd = algebraic.NewFirstWins(c) })
+}
 
-func (l OptionLayer) HostName() algebraic.Option[HostNameSpec]             { return l.host.ToOption() }
-func (l OptionLayer) Port() algebraic.Option[uint16]                       { return l.port.ToOption() }
-func (l OptionLayer) User() algebraic.Option[Username]                     { return l.user.ToOption() }
-func (l OptionLayer) Control() ControlPolicy                               { return l.ctrl }
-func (l OptionLayer) AddressFamily() algebraic.Option[AddressFamily]       { return l.af.ToOption() }
-func (l OptionLayer) ConnectTimeout() algebraic.Option[algebraic.Duration] { return l.ct.ToOption() }
+func (l OptionLayer) HostName() algebraic.Option[HostNameSpec] {
+	if l.d == nil {
+		return algebraic.None[HostNameSpec]()
+	}
+	return l.d.host.ToOption()
+}
+func (l OptionLayer) Port() algebraic.Option[uint16] {
+	if l.d == nil {
+		return algebraic.None[uint16]()
+	}
+	return l.d.port.ToOption()
+}
+func (l OptionLayer) User() algebraic.Option[Username] {
+	if l.d == nil {
+		return algebraic.None[Username]()
+	}
+	return l.d.user.ToOption()
+}
+func (l OptionLayer) Control() ControlPolicy {
+	if l.d == nil {
+		return UnsetControlPolicy()
+	}
+	return l.d.ctrl
+}
+func (l OptionLayer) AddressFamily() algebraic.Option[AddressFamily] {
+	if l.d == nil {
+		return algebraic.None[AddressFamily]()
+	}
+	return l.d.af.ToOption()
+}
+func (l OptionLayer) ConnectTimeout() algebraic.Option[algebraic.Duration] {
+	if l.d == nil {
+		return algebraic.None[algebraic.Duration]()
+	}
+	return l.d.ct.ToOption()
+}
 func (l OptionLayer) ServerAliveInterval() algebraic.Option[algebraic.Duration] {
-	return l.sai.ToOption()
+	if l.d == nil {
+		return algebraic.None[algebraic.Duration]()
+	}
+	return l.d.sai.ToOption()
 }
-func (l OptionLayer) ServerAliveCountMax() algebraic.Option[uint32]        { return l.sacm.ToOption() }
-func (l OptionLayer) TCPKeepAlive() algebraic.Option[bool]                 { return l.ka.ToOption() }
-func (l OptionLayer) Ciphers() AlgoPolicy                                  { return l.ciph.clone() }
-func (l OptionLayer) MACs() AlgoPolicy                                     { return l.macs.clone() }
-func (l OptionLayer) KexAlgorithms() AlgoPolicy                            { return l.kex.clone() }
-func (l OptionLayer) HostKeyAlgorithms() AlgoPolicy                        { return l.hka.clone() }
-func (l OptionLayer) IdentityFiles() PathList                              { return l.ids.clone() }
-func (l OptionLayer) CertificateFiles() PathList                           { return l.certs.clone() }
-func (l OptionLayer) IdentityAgent() algebraic.Option[IdentityAgentSpec]   { return l.ag.ToOption() }
-func (l OptionLayer) PubkeyAuthentication() algebraic.Option[bool]         { return l.pk.ToOption() }
-func (l OptionLayer) PasswordAuthentication() algebraic.Option[bool]       { return l.pw.ToOption() }
-func (l OptionLayer) KbdInteractiveAuthentication() algebraic.Option[bool] { return l.ki.ToOption() }
-func (l OptionLayer) IdentitiesOnly() algebraic.Option[bool]               { return l.idOnly.ToOption() }
-func (l OptionLayer) BatchMode() algebraic.Option[bool]                    { return l.batch.ToOption() }
+func (l OptionLayer) ServerAliveCountMax() algebraic.Option[uint32] {
+	if l.d == nil {
+		return algebraic.None[uint32]()
+	}
+	return l.d.sacm.ToOption()
+}
+func (l OptionLayer) TCPKeepAlive() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.ka.ToOption()
+}
+func (l OptionLayer) Ciphers() AlgoPolicy {
+	if l.d == nil {
+		return UnsetAlgoPolicy()
+	}
+	return l.d.ciph.clone()
+}
+func (l OptionLayer) MACs() AlgoPolicy {
+	if l.d == nil {
+		return UnsetAlgoPolicy()
+	}
+	return l.d.macs.clone()
+}
+func (l OptionLayer) KexAlgorithms() AlgoPolicy {
+	if l.d == nil {
+		return UnsetAlgoPolicy()
+	}
+	return l.d.kex.clone()
+}
+func (l OptionLayer) HostKeyAlgorithms() AlgoPolicy {
+	if l.d == nil {
+		return UnsetAlgoPolicy()
+	}
+	return l.d.hka.clone()
+}
+func (l OptionLayer) IdentityFiles() PathList {
+	if l.d == nil {
+		return UnsetPathList()
+	}
+	return l.d.ids.clone()
+}
+func (l OptionLayer) CertificateFiles() PathList {
+	if l.d == nil {
+		return UnsetPathList()
+	}
+	return l.d.certs.clone()
+}
+func (l OptionLayer) IdentityAgent() algebraic.Option[IdentityAgentSpec] {
+	if l.d == nil {
+		return algebraic.None[IdentityAgentSpec]()
+	}
+	return l.d.ag.ToOption()
+}
+func (l OptionLayer) PubkeyAuthentication() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.pk.ToOption()
+}
+func (l OptionLayer) PasswordAuthentication() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.pw.ToOption()
+}
+func (l OptionLayer) KbdInteractiveAuthentication() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.ki.ToOption()
+}
+func (l OptionLayer) IdentitiesOnly() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.idOnly.ToOption()
+}
+func (l OptionLayer) BatchMode() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.batch.ToOption()
+}
 func (l OptionLayer) StrictHostKeyChecking() algebraic.Option[StrictHostKeyCheckingMode] {
-	return l.shk.ToOption()
+	if l.d == nil {
+		return algebraic.None[StrictHostKeyCheckingMode]()
+	}
+	return l.d.shk.ToOption()
 }
-func (l OptionLayer) UserKnownHostsFiles() KnownHostsList    { return l.ukh.clone() }
-func (l OptionLayer) GlobalKnownHostsFiles() KnownHostsList  { return l.gkh.clone() }
-func (l OptionLayer) HashKnownHosts() algebraic.Option[bool] { return l.hkh.ToOption() }
+func (l OptionLayer) UserKnownHostsFiles() KnownHostsList {
+	if l.d == nil {
+		return UnsetKnownHostsList()
+	}
+	return l.d.ukh.clone()
+}
+func (l OptionLayer) GlobalKnownHostsFiles() KnownHostsList {
+	if l.d == nil {
+		return UnsetKnownHostsList()
+	}
+	return l.d.gkh.clone()
+}
+func (l OptionLayer) HashKnownHosts() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.hkh.ToOption()
+}
 func (l OptionLayer) VerifyHostKeyDNS() algebraic.Option[VerifyHostKeyDNSMode] {
-	return l.dns.ToOption()
+	if l.d == nil {
+		return algebraic.None[VerifyHostKeyDNSMode]()
+	}
+	return l.d.dns.ToOption()
 }
 func (l OptionLayer) ForwardAgent() algebraic.Option[bool] {
-	if f, ok := l.sf.fa.Get(); ok {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	if f, ok := l.d.sf.fa.Get(); ok {
 		return algebraic.Some(f.IsEnabled())
 	}
 	return algebraic.None[bool]()
 }
-func (l OptionLayer) ForwardAgentSpec() algebraic.Option[ForwardAgentSpec] { return l.sf.fa.ToOption() }
-func (l OptionLayer) ForwardX11() algebraic.Option[bool]                   { return l.sf.fx11.ToOption() }
-func (l OptionLayer) ForwardX11Trusted() algebraic.Option[bool]            { return l.sf.fx11Tr.ToOption() }
+func (l OptionLayer) ForwardAgentSpec() algebraic.Option[ForwardAgentSpec] {
+	if l.d == nil {
+		return algebraic.None[ForwardAgentSpec]()
+	}
+	return l.d.sf.fa.ToOption()
+}
+func (l OptionLayer) ForwardX11() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.fx11.ToOption()
+}
+func (l OptionLayer) ForwardX11Trusted() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.fx11Tr.ToOption()
+}
 func (l OptionLayer) ForwardX11Timeout() algebraic.Option[algebraic.Duration] {
-	return l.sf.fx11To.ToOption()
+	if l.d == nil {
+		return algebraic.None[algebraic.Duration]()
+	}
+	return l.d.sf.fx11To.ToOption()
 }
 func (l OptionLayer) XAuthLocation() algebraic.Option[XAuthLocationSpec] {
-	return l.sf.xauthLoc.ToOption()
+	if l.d == nil {
+		return algebraic.None[XAuthLocationSpec]()
+	}
+	return l.d.sf.xauthLoc.ToOption()
 }
-func (l OptionLayer) LocalForwards() ForwardList                       { return l.sf.lf.Clone() }
-func (l OptionLayer) RemoteForwards() ForwardList                      { return l.sf.rf.Clone() }
-func (l OptionLayer) DynamicForwards() DynamicForwardList              { return l.sf.df.Clone() }
-func (l OptionLayer) GatewayPorts() algebraic.Option[GatewayPortsMode] { return l.sf.gp.ToOption() }
-func (l OptionLayer) ExitOnForwardFailure() algebraic.Option[bool]     { return l.sf.eoff.ToOption() }
-func (l OptionLayer) ClearAllForwardings() algebraic.Option[bool]      { return l.sf.caf.ToOption() }
-func (l OptionLayer) StreamLocalBindUnlink() algebraic.Option[bool]    { return l.sf.slbu.ToOption() }
+func (l OptionLayer) LocalForwards() ForwardList {
+	if l.d == nil {
+		return UnsetForwardList()
+	}
+	return l.d.sf.lf.Clone()
+}
+func (l OptionLayer) RemoteForwards() ForwardList {
+	if l.d == nil {
+		return UnsetForwardList()
+	}
+	return l.d.sf.rf.Clone()
+}
+func (l OptionLayer) DynamicForwards() DynamicForwardList {
+	if l.d == nil {
+		return UnsetDynamicForwardList()
+	}
+	return l.d.sf.df.Clone()
+}
+func (l OptionLayer) GatewayPorts() algebraic.Option[GatewayPortsMode] {
+	if l.d == nil {
+		return algebraic.None[GatewayPortsMode]()
+	}
+	return l.d.sf.gp.ToOption()
+}
+func (l OptionLayer) ExitOnForwardFailure() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.eoff.ToOption()
+}
+func (l OptionLayer) ClearAllForwardings() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.caf.ToOption()
+}
+func (l OptionLayer) StreamLocalBindUnlink() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.slbu.ToOption()
+}
 func (l OptionLayer) StreamLocalBindMask() algebraic.Option[StreamLocalBindMask] {
-	return l.sf.slbm.ToOption()
+	if l.d == nil {
+		return algebraic.None[StreamLocalBindMask]()
+	}
+	return l.d.sf.slbm.ToOption()
 }
-func (l OptionLayer) Tunnel() algebraic.Option[TunnelMode]               { return l.sf.tun.ToOption() }
-func (l OptionLayer) TunnelDevice() algebraic.Option[TunnelDeviceSpec]   { return l.sf.tdev.ToOption() }
-func (l OptionLayer) RequestTTY() algebraic.Option[RequestTTYMode]       { return l.sf.tty.ToOption() }
-func (l OptionLayer) SendEnv() EnvFilter                                 { return l.sf.send.Clone() }
-func (l OptionLayer) SetEnv() EnvSet                                     { return l.sf.set.Clone() }
-func (l OptionLayer) RemoteCommand() algebraic.Option[RemoteCommandSpec] { return l.sf.rcmd.ToOption() }
-func (l OptionLayer) EscapeChar() algebraic.Option[EscapeCharSpec]       { return l.sf.esc.ToOption() }
-func (l OptionLayer) SessionType() algebraic.Option[SessionTypeMode]     { return l.sf.st.ToOption() }
-func (l OptionLayer) StdinNull() algebraic.Option[bool]                  { return l.sf.sn.ToOption() }
-func (l OptionLayer) ForkAfterAuthentication() algebraic.Option[bool]    { return l.sf.faa.ToOption() }
-func (l OptionLayer) PermitLocalCommand() algebraic.Option[bool]         { return l.sf.plc.ToOption() }
-func (l OptionLayer) LocalCommand() algebraic.Option[SanitizedCmd]       { return l.sf.lcmd.ToOption() }
-func (l OptionLayer) IsUnset() bool                                      { return l.Equal(UnsetOptionLayer()) }
-func (l OptionLayer) IsZero() bool                                       { return l.IsUnset() }
+func (l OptionLayer) Tunnel() algebraic.Option[TunnelMode] {
+	if l.d == nil {
+		return algebraic.None[TunnelMode]()
+	}
+	return l.d.sf.tun.ToOption()
+}
+func (l OptionLayer) TunnelDevice() algebraic.Option[TunnelDeviceSpec] {
+	if l.d == nil {
+		return algebraic.None[TunnelDeviceSpec]()
+	}
+	return l.d.sf.tdev.ToOption()
+}
+func (l OptionLayer) RequestTTY() algebraic.Option[RequestTTYMode] {
+	if l.d == nil {
+		return algebraic.None[RequestTTYMode]()
+	}
+	return l.d.sf.tty.ToOption()
+}
+func (l OptionLayer) SendEnv() EnvFilter {
+	if l.d == nil {
+		return UnsetEnvFilter()
+	}
+	return l.d.sf.send.Clone()
+}
+func (l OptionLayer) SetEnv() EnvSet {
+	if l.d == nil {
+		return UnsetEnvSet()
+	}
+	return l.d.sf.set.Clone()
+}
+func (l OptionLayer) RemoteCommand() algebraic.Option[RemoteCommandSpec] {
+	if l.d == nil {
+		return algebraic.None[RemoteCommandSpec]()
+	}
+	return l.d.sf.rcmd.ToOption()
+}
+func (l OptionLayer) EscapeChar() algebraic.Option[EscapeCharSpec] {
+	if l.d == nil {
+		return algebraic.None[EscapeCharSpec]()
+	}
+	return l.d.sf.esc.ToOption()
+}
+func (l OptionLayer) SessionType() algebraic.Option[SessionTypeMode] {
+	if l.d == nil {
+		return algebraic.None[SessionTypeMode]()
+	}
+	return l.d.sf.st.ToOption()
+}
+func (l OptionLayer) StdinNull() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.sn.ToOption()
+}
+func (l OptionLayer) ForkAfterAuthentication() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.faa.ToOption()
+}
+func (l OptionLayer) PermitLocalCommand() algebraic.Option[bool] {
+	if l.d == nil {
+		return algebraic.None[bool]()
+	}
+	return l.d.sf.plc.ToOption()
+}
+func (l OptionLayer) LocalCommand() algebraic.Option[SanitizedCmd] {
+	if l.d == nil {
+		return algebraic.None[SanitizedCmd]()
+	}
+	return l.d.sf.lcmd.ToOption()
+}
+func (l OptionLayer) IsUnset() bool { return l.d == nil || l.d.isUnset() }
+func (l OptionLayer) IsZero() bool  { return l.IsUnset() }
 func (l OptionLayer) Proxy() ProxyRoute {
-	if l.proxy == nil {
+	if l.d == nil || l.d.proxy == nil {
 		return NewProxyUnset()
 	}
-	return l.proxy
+	return l.d.proxy
 }
 func (l OptionLayer) PreferredAuthentications() algebraic.Option[PreferredAuthList] {
-	if v, ok := l.pref.Get(); ok {
+	if l.d == nil {
+		return algebraic.None[PreferredAuthList]()
+	}
+	if v, ok := l.d.pref.Get(); ok {
 		return algebraic.Some(v.Clone())
 	}
 	return algebraic.None[PreferredAuthList]()

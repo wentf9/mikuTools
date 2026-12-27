@@ -10,25 +10,22 @@ func (l OptionLayer) ApplyParsedOption(opt ParsedOption) OptionLayer {
 		return l
 	}
 	if opt.key == KeySendEnv {
-		out := l.clone()
-		out.sf.send = opt.layer.sf.send.Compose(out.sf.send)
-		return out
+		var optSend EnvFilter
+		if opt.layer.d != nil {
+			optSend = opt.layer.d.sf.send
+		}
+		if l.d == nil && len(optSend.ops) == 0 {
+			return l
+		}
+		next := l.copyData()
+		next.sf.send = optSend.Compose(next.sf.send)
+		return wrapLayerData(next)
 	}
 	return l.Compose(opt.layer)
 }
 
 func (l OptionLayer) clone() OptionLayer {
-	out := l
-	out.proxy = ComposeProxyRoute(l.proxy, nil)
-	out.ciph, out.macs, out.kex, out.hka = l.ciph.clone(), l.macs.clone(), l.kex.clone(), l.hka.clone()
-	out.ids, out.certs = l.ids.clone(), l.certs.clone()
-	if pa, ok := l.pref.Get(); ok {
-		out.pref = algebraic.NewFirstWins(pa.Clone())
-	}
-	out.ukh, out.gkh = l.ukh.clone(), l.gkh.clone()
-	out.sf.lf, out.sf.rf, out.sf.df = l.sf.lf.Clone(), l.sf.rf.Clone(), l.sf.df.Clone()
-	out.sf.send, out.sf.set = l.sf.send.Clone(), l.sf.set.Clone()
-	return out
+	return l
 }
 
 func badFW[T interface{ IsValid() bool }](fw algebraic.FirstWins[T]) bool {
@@ -41,13 +38,20 @@ func badEnumFW[T interface{ IsSet() bool }](fw algebraic.FirstWins[T]) bool {
 }
 
 func (l OptionLayer) Validate() error {
-	if err := ValidateProxyRoute(l.proxy); err != nil {
+	if l.d == nil {
+		return nil
+	}
+	return l.d.validate()
+}
+
+func (d *optionLayerData) validate() error {
+	if err := ValidateProxyRoute(d.proxy); err != nil {
 		return err
 	}
-	if l.hasInvalidConnScalar() || l.sf.hasInvalidScalar() || !l.sf.hasValidContainers() {
+	if d.hasInvalidConnScalar() || d.sf.hasInvalidScalar() || !d.sf.hasValidContainers() {
 		return domi18n.EF(ErrInvalidOption, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "option_layer"))
 	}
-	if cmd, ok := l.sf.lcmd.Get(); ok {
+	if cmd, ok := d.sf.lcmd.Get(); ok {
 		if !cmd.IsValid() {
 			return domi18n.EF(ErrInvalidOption, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "local_command"))
 		}
@@ -58,40 +62,47 @@ func (l OptionLayer) Validate() error {
 	return nil
 }
 
-func (l OptionLayer) hasInvalidConnScalar() bool {
-	return (l.port.IsSet() && l.port.OrElse(0) == 0) || badFW(l.host) || badFW(l.user) ||
-		badEnumFW(l.af) || badEnumFW(l.shk) || badEnumFW(l.dns) || badFW(l.ag) || badFW(l.pref) ||
-		(l.ct.IsSet() && l.ct.OrElse(algebraic.ZeroDuration()).IsNegative()) ||
-		(l.sai.IsSet() && l.sai.OrElse(algebraic.ZeroDuration()).IsNegative())
+func (d *optionLayerData) hasInvalidConnScalar() bool {
+	return (d.port.IsSet() && d.port.OrElse(0) == 0) || badFW(d.host) || badFW(d.user) ||
+		badEnumFW(d.af) || badEnumFW(d.shk) || badEnumFW(d.dns) || badFW(d.ag) || badFW(d.pref) ||
+		(d.ct.IsSet() && d.ct.OrElse(algebraic.ZeroDuration()).IsNegative()) ||
+		(d.sai.IsSet() && d.sai.OrElse(algebraic.ZeroDuration()).IsNegative())
 }
-func (s sessionFwdLayer) hasInvalidScalar() bool {
+func (s *sessionFwdLayer) hasInvalidScalar() bool {
 	return badFW(s.fa) ||
 		(s.fx11To.IsSet() && !IsValidForwardX11Timeout(s.fx11To.OrElse(algebraic.ZeroDuration()))) ||
 		badFW(s.xauthLoc) || badEnumFW(s.gp) || badFW(s.slbm) || badEnumFW(s.tun) || badFW(s.tdev) ||
 		badEnumFW(s.tty) || badFW(s.rcmd) || badFW(s.esc) || badEnumFW(s.st)
 }
-func (s sessionFwdLayer) hasValidContainers() bool {
+func (s *sessionFwdLayer) hasValidContainers() bool {
 	return s.lf.IsValidLocal() && s.rf.IsValidRemote() && s.df.IsValidAll() && s.set.IsValidAll()
 }
 
 func (l OptionLayer) Compose(lo OptionLayer) OptionLayer {
-	pref := l.pref.Combine(lo.pref)
+	if l.d == nil {
+		return lo
+	}
+	if lo.d == nil {
+		return l
+	}
+	a, b := l.d, lo.d
+	pref := a.pref.Combine(b.pref)
 	if pa, ok := pref.Get(); ok {
 		pref = algebraic.NewFirstWins(pa.Clone())
 	}
-	return OptionLayer{
-		l.host.Combine(lo.host), l.port.Combine(lo.port), l.user.Combine(lo.user),
-		ComposeProxyRoute(l.proxy, lo.proxy), l.ctrl.Compose(lo.ctrl),
-		l.af.Combine(lo.af), l.ct.Combine(lo.ct), l.sai.Combine(lo.sai), l.sacm.Combine(lo.sacm), l.ka.Combine(lo.ka),
-		l.ciph.Compose(lo.ciph), l.macs.Compose(lo.macs), l.kex.Compose(lo.kex), l.hka.Compose(lo.hka),
-		l.ids.Compose(lo.ids), l.certs.Compose(lo.certs),
-		l.ag.Combine(lo.ag), l.pk.Combine(lo.pk), l.pw.Combine(lo.pw), l.ki.Combine(lo.ki),
-		l.idOnly.Combine(lo.idOnly), pref, l.batch.Combine(lo.batch), l.shk.Combine(lo.shk),
-		l.ukh.Compose(lo.ukh), l.gkh.Compose(lo.gkh), l.hkh.Combine(lo.hkh), l.dns.Combine(lo.dns),
-		l.sf.compose(lo.sf),
-	}
+	return wrapLayerData(&optionLayerData{
+		a.host.Combine(b.host), a.port.Combine(b.port), a.user.Combine(b.user),
+		ComposeProxyRoute(a.proxy, b.proxy), a.ctrl.Compose(b.ctrl),
+		a.af.Combine(b.af), a.ct.Combine(b.ct), a.sai.Combine(b.sai), a.sacm.Combine(b.sacm), a.ka.Combine(b.ka),
+		a.ciph.Compose(b.ciph), a.macs.Compose(b.macs), a.kex.Compose(b.kex), a.hka.Compose(b.hka),
+		a.ids.Compose(b.ids), a.certs.Compose(b.certs),
+		a.ag.Combine(b.ag), a.pk.Combine(b.pk), a.pw.Combine(b.pw), a.ki.Combine(b.ki),
+		a.idOnly.Combine(b.idOnly), pref, a.batch.Combine(b.batch), a.shk.Combine(b.shk),
+		a.ukh.Compose(b.ukh), a.gkh.Compose(b.gkh), a.hkh.Combine(b.hkh), a.dns.Combine(b.dns),
+		a.sf.compose(&b.sf),
+	})
 }
-func (s sessionFwdLayer) compose(lo sessionFwdLayer) sessionFwdLayer {
+func (s *sessionFwdLayer) compose(lo *sessionFwdLayer) sessionFwdLayer {
 	return sessionFwdLayer{
 		s.fa.Combine(lo.fa), s.fx11.Combine(lo.fx11), s.fx11Tr.Combine(lo.fx11Tr),
 		s.fx11To.Combine(lo.fx11To), s.xauthLoc.Combine(lo.xauthLoc),
@@ -109,29 +120,41 @@ func FoldOptionLayers(layers ...OptionLayer) OptionLayer {
 }
 
 func (l OptionLayer) StripIntermediateHopOptions() OptionLayer {
-	out := l.clone()
-	out.sf = sessionFwdLayer{}
-	return out
+	if l.d == nil || l.d.sf.isUnset() {
+		return l
+	}
+	next := *l.d
+	next.sf = sessionFwdLayer{}
+	return wrapLayerData(&next)
 }
 
 func (l OptionLayer) WithoutEntityTargetAndProxyFields() OptionLayer {
-	out := l.clone()
-	out.host = algebraic.UnsetFirstWins[HostNameSpec]()
-	out.port = algebraic.UnsetFirstWins[uint16]()
-	out.user = algebraic.UnsetFirstWins[Username]()
-	out.proxy = nil
-	return out
+	if l.d == nil {
+		return l
+	}
+	if l.d.host.IsUnset() && l.d.port.IsUnset() && l.d.user.IsUnset() && isProxyUnsetOrNil(l.d.proxy) {
+		return l
+	}
+	next := *l.d
+	next.host = algebraic.UnsetFirstWins[HostNameSpec]()
+	next.port = algebraic.UnsetFirstWins[uint16]()
+	next.user = algebraic.UnsetFirstWins[Username]()
+	next.proxy = nil
+	return wrapLayerData(&next)
 }
 
 func (l OptionLayer) FirstNodeForbiddenOptionField() (string, bool) {
+	if l.d == nil {
+		return "", false
+	}
 	switch {
-	case l.host.IsSet():
+	case l.d.host.IsSet():
 		return "hostname", true
-	case l.port.IsSet():
+	case l.d.port.IsSet():
 		return "port", true
-	case l.user.IsSet():
+	case l.d.user.IsSet():
 		return "user", true
-	case !isProxyUnsetOrNil(l.proxy):
+	case !isProxyUnsetOrNil(l.d.proxy):
 		return "proxy", true
 	default:
 		return "", false
@@ -146,28 +169,73 @@ func isProxyUnsetOrNil(route ProxyRoute) bool {
 	return isUnset
 }
 
+func isControlPolicyZero(c ControlPolicy) bool {
+	return c.master.IsUnset() && c.path == (ControlPathSpec{}) && c.persist == (ControlPersistSpec{})
+}
+
+func (d *optionLayerData) isUnset() bool {
+	return d.isConnUnset() && d.isAuthTrustUnset() && d.sf.isUnset()
+}
+func (d *optionLayerData) isConnUnset() bool {
+	return d.host.IsUnset() && d.port.IsUnset() && d.user.IsUnset() &&
+		isProxyUnsetOrNil(d.proxy) && isControlPolicyZero(d.ctrl) &&
+		d.af.IsUnset() && d.ct.IsUnset() && d.sai.IsUnset() && d.sacm.IsUnset() && d.ka.IsUnset() &&
+		d.ciph.op == AlgoOpUnset && len(d.ciph.tokens) == 0 &&
+		d.macs.op == AlgoOpUnset && len(d.macs.tokens) == 0 &&
+		d.kex.op == AlgoOpUnset && len(d.kex.tokens) == 0 &&
+		d.hka.op == AlgoOpUnset && len(d.hka.tokens) == 0
+}
+func (d *optionLayerData) isAuthTrustUnset() bool {
+	return d.ids.state == PathListUnset && !d.ids.terminated && len(d.ids.items) == 0 &&
+		d.certs.state == PathListUnset && !d.certs.terminated && len(d.certs.items) == 0 &&
+		d.ag.IsUnset() && d.pk.IsUnset() && d.pw.IsUnset() && d.ki.IsUnset() &&
+		d.idOnly.IsUnset() && d.pref.IsUnset() && d.batch.IsUnset() && d.shk.IsUnset() &&
+		d.ukh.state == PathListUnset && len(d.ukh.items) == 0 &&
+		d.gkh.state == PathListUnset && len(d.gkh.items) == 0 &&
+		d.hkh.IsUnset() && d.dns.IsUnset()
+}
+func (s *sessionFwdLayer) isUnset() bool {
+	return s.fa.IsUnset() && s.fx11.IsUnset() && s.fx11Tr.IsUnset() &&
+		s.fx11To.IsUnset() && s.xauthLoc.IsUnset() &&
+		len(s.lf.items) == 0 && len(s.rf.items) == 0 && len(s.df.items) == 0 &&
+		s.gp.IsUnset() && s.eoff.IsUnset() && s.caf.IsUnset() && s.slbu.IsUnset() &&
+		s.slbm.IsUnset() && s.tun.IsUnset() && s.tdev.IsUnset() && s.tty.IsUnset() &&
+		len(s.send.ops) == 0 && len(s.set.pairs) == 0 &&
+		s.rcmd.IsUnset() && s.esc.IsUnset() && s.st.IsUnset() &&
+		s.sn.IsUnset() && s.faa.IsUnset() && s.plc.IsUnset() && s.lcmd.IsUnset()
+}
+
 func (l OptionLayer) Equal(o OptionLayer) bool {
-	return l.eqTMT(o) && l.eqAT(o) && l.sf.equal(o.sf)
+	if l.d == nil && o.d == nil {
+		return true
+	}
+	if l.d == nil {
+		return o.d.isUnset()
+	}
+	if o.d == nil {
+		return l.d.isUnset()
+	}
+	return l.d.eqTMT(o.d) && l.d.eqAT(o.d) && l.d.sf.equal(&o.d.sf)
 }
-func (l OptionLayer) eqTMT(o OptionLayer) bool {
-	return algebraic.EqualFirstWins(l.host, o.host) && algebraic.EqualFirstWins(l.port, o.port) &&
-		algebraic.EqualFirstWins(l.user, o.user) && EqualProxyRoute(l.proxy, o.proxy) &&
-		l.ctrl.Equal(o.ctrl) && algebraic.EqualFirstWins(l.af, o.af) &&
-		algebraic.EqualFirstWins(l.ct, o.ct) && algebraic.EqualFirstWins(l.sai, o.sai) &&
-		algebraic.EqualFirstWins(l.sacm, o.sacm) && algebraic.EqualFirstWins(l.ka, o.ka) &&
-		l.ciph.Equal(o.ciph) && l.macs.Equal(o.macs) && l.kex.Equal(o.kex) && l.hka.Equal(o.hka)
+func (d *optionLayerData) eqTMT(o *optionLayerData) bool {
+	return algebraic.EqualFirstWins(d.host, o.host) && algebraic.EqualFirstWins(d.port, o.port) &&
+		algebraic.EqualFirstWins(d.user, o.user) && EqualProxyRoute(d.proxy, o.proxy) &&
+		d.ctrl.Equal(o.ctrl) && algebraic.EqualFirstWins(d.af, o.af) &&
+		algebraic.EqualFirstWins(d.ct, o.ct) && algebraic.EqualFirstWins(d.sai, o.sai) &&
+		algebraic.EqualFirstWins(d.sacm, o.sacm) && algebraic.EqualFirstWins(d.ka, o.ka) &&
+		d.ciph.Equal(o.ciph) && d.macs.Equal(o.macs) && d.kex.Equal(o.kex) && d.hka.Equal(o.hka)
 }
-func (l OptionLayer) eqAT(o OptionLayer) bool {
-	paA, okA := l.pref.Get()
+func (d *optionLayerData) eqAT(o *optionLayerData) bool {
+	paA, okA := d.pref.Get()
 	paB, okB := o.pref.Get()
-	return l.ids.Equal(o.ids) && l.certs.Equal(o.certs) && algebraic.EqualFirstWins(l.ag, o.ag) &&
-		algebraic.EqualFirstWins(l.pk, o.pk) && algebraic.EqualFirstWins(l.pw, o.pw) &&
-		algebraic.EqualFirstWins(l.ki, o.ki) && algebraic.EqualFirstWins(l.idOnly, o.idOnly) &&
-		okA == okB && (!okA || paA.Equal(paB)) && algebraic.EqualFirstWins(l.batch, o.batch) &&
-		algebraic.EqualFirstWins(l.shk, o.shk) && l.ukh.Equal(o.ukh) && l.gkh.Equal(o.gkh) &&
-		algebraic.EqualFirstWins(l.hkh, o.hkh) && algebraic.EqualFirstWins(l.dns, o.dns)
+	return d.ids.Equal(o.ids) && d.certs.Equal(o.certs) && algebraic.EqualFirstWins(d.ag, o.ag) &&
+		algebraic.EqualFirstWins(d.pk, o.pk) && algebraic.EqualFirstWins(d.pw, o.pw) &&
+		algebraic.EqualFirstWins(d.ki, o.ki) && algebraic.EqualFirstWins(d.idOnly, o.idOnly) &&
+		okA == okB && (!okA || paA.Equal(paB)) && algebraic.EqualFirstWins(d.batch, o.batch) &&
+		algebraic.EqualFirstWins(d.shk, o.shk) && d.ukh.Equal(o.ukh) && d.gkh.Equal(o.gkh) &&
+		algebraic.EqualFirstWins(d.hkh, o.hkh) && algebraic.EqualFirstWins(d.dns, o.dns)
 }
-func (s sessionFwdLayer) equal(o sessionFwdLayer) bool {
+func (s *sessionFwdLayer) equal(o *sessionFwdLayer) bool {
 	return algebraic.EqualFirstWins(s.fa, o.fa) &&
 		algebraic.EqualFirstWins(s.fx11, o.fx11) && algebraic.EqualFirstWins(s.fx11Tr, o.fx11Tr) &&
 		algebraic.EqualFirstWins(s.fx11To, o.fx11To) && algebraic.EqualFirstWins(s.xauthLoc, o.xauthLoc) &&

@@ -251,22 +251,26 @@ type optionLayerJSON struct {
 }
 
 func (l OptionLayer) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if err := l.Validate(); err != nil {
+	if l.d == nil {
+		return jsonv2.MarshalEncode(enc, struct{}{})
+	}
+	if err := l.d.validate(); err != nil {
 		return err
 	}
+	d := l.d
 	return jsonv2.MarshalEncode(enc, optionLayerJSON{
-		l.host, l.port, l.user, proxyRouteField{l.proxy}, l.ctrl, l.af, l.ct, l.sai, l.sacm, l.ka,
-		l.ciph, l.macs, l.kex, l.hka, l.ids, l.certs, l.ag, l.pk, l.pw, l.ki, l.idOnly, l.pref, l.batch,
-		l.shk, l.ukh, l.gkh, l.hkh, l.dns,
-		l.sf.fa, l.sf.fx11, l.sf.fx11Tr, l.sf.fx11To, l.sf.xauthLoc,
-		l.sf.lf, l.sf.rf, l.sf.df, l.sf.gp, l.sf.eoff, l.sf.caf,
-		l.sf.slbu, l.sf.slbm, l.sf.tun, l.sf.tdev, l.sf.tty, l.sf.send, l.sf.set, l.sf.rcmd, l.sf.esc,
-		l.sf.st, l.sf.sn, l.sf.faa, l.sf.plc, localCmdField{l.sf.lcmd},
+		d.host, d.port, d.user, proxyRouteField{d.proxy}, d.ctrl, d.af, d.ct, d.sai, d.sacm, d.ka,
+		d.ciph, d.macs, d.kex, d.hka, d.ids, d.certs, d.ag, d.pk, d.pw, d.ki, d.idOnly, d.pref, d.batch,
+		d.shk, d.ukh, d.gkh, d.hkh, d.dns,
+		d.sf.fa, d.sf.fx11, d.sf.fx11Tr, d.sf.fx11To, d.sf.xauthLoc,
+		d.sf.lf, d.sf.rf, d.sf.df, d.sf.gp, d.sf.eoff, d.sf.caf,
+		d.sf.slbu, d.sf.slbm, d.sf.tun, d.sf.tdev, d.sf.tty, d.sf.send, d.sf.set, d.sf.rcmd, d.sf.esc,
+		d.sf.st, d.sf.sn, d.sf.faa, d.sf.plc, localCmdField{d.sf.lcmd},
 	})
 }
 func (l *OptionLayer) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return unJSON(l, dec, UnsetOptionLayer, func(w optionLayerJSON) (OptionLayer, error) {
-		out := OptionLayer{
+		data := optionLayerData{
 			w.HostName, w.Port, w.User, w.Proxy.route, w.Control, w.AddressFamily, w.ConnectTimeout,
 			w.ServerAliveInterval, w.ServerAliveCountMax, w.TCPKeepAlive, w.Ciphers, w.MACs, w.KexAlgorithms, w.HostKeyAlgorithms,
 			w.IdentityFiles, w.CertificateFiles, w.IdentityAgent, w.PubkeyAuthentication, w.PasswordAuthentication, w.KbdInteractiveAuthentication,
@@ -280,7 +284,15 @@ func (l *OptionLayer) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 				w.SessionType, w.StdinNull, w.ForkAfterAuthentication, w.PermitLocalCommand, w.LocalCommand.cmd,
 			},
 		}
-		return out, out.Validate()
+		if data.isUnset() {
+			return UnsetOptionLayer(), nil
+		}
+		if err := data.validate(); err != nil {
+			return UnsetOptionLayer(), err
+		}
+		cp := new(optionLayerData)
+		*cp = data
+		return OptionLayer{d: cp}, nil
 	})
 }
 func (p EffectivePolicy) MarshalJSONTo(enc *jsontext.Encoder) error {
@@ -312,6 +324,6 @@ func decodeEffectivePolicyWire(w effectivePolicyJSON) (EffectivePolicy, error) {
 	if err != nil {
 		return EffectivePolicy{}, err
 	}
-	opts := applyEffectiveGates(w.Options.clone())
+	opts := applyEffectiveGates(w.Options)
 	return EffectivePolicy{w.Origin, w.Endpoint, w.OriginalHost, opts, sets[0], sets[1], sets[2], sets[3], true}, nil
 }
