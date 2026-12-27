@@ -1110,39 +1110,54 @@ func (c *dstInlineSeedContext) runStepMidTransferCtrlC(ctx context.Context, idx 
 	src, _ := pathalg.ParseLocalSourcePath("/rem/" + name)
 	_ = c.remoteRead.PutFile(src, bigPayload)
 
+	var activeRawEntry atomic.Int32
 	c.inter.SetHandler(func(context.Context, ports.TextPromptRequest) (string, error) {
+		// Confirm prompt executes in cooked mode strictly after NormalRelay exits
+		// WithRawTerminal and before ActiveTransfer enters it, so rawEntries+1 is exact.
+		activeRawEntry.Store(c.tracker.rawEntries.Load() + 1)
 		return "y", nil
 	})
 
-	// Throttle remoteOut after first data chunks until Ctrl+C cancel arrives on remoteIn,
-	// making mid-transfer Ctrl+C 100% deterministic under synctest.
+	// Throttle remoteOut after first data chunks until ActiveTransfer exits on Ctrl+C,
+	// making mid-transfer Ctrl+C 100% deterministic under synctest without deadlocking
+	// when slowOut.onPause fires before SetOnWrite.
 	ctrlCRelease := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(ctrlCRelease) }) }
+	defer release()
 
-	// Watch term writes during ActiveTransfer (entry >= 2) to trigger Ctrl+C once active transfer starts.
 	var pushOnce sync.Once
-	c.termPort.SetOnWrite(func(rawEntry int32, _ []byte) {
-		if rawEntry >= 2 {
-			pushOnce.Do(func() {
-				c.ctrlCTriggered.Store(true)
-				c.termPort.PushKey([]byte{0x03})
-				release()
-			})
+	triggerCtrlC := func() {
+		pushOnce.Do(func() {
+			c.ctrlCTriggered.Store(true)
+			c.termPort.PushKey([]byte{0x03})
+		})
+	}
+
+	// Alternate between early terminal-write Ctrl+C and gate-pause Ctrl+C so DST deterministically
+	// exercises both interleavings (including onPause firing before any ActiveTransfer write).
+	if c.rng.IntN(2) == 0 {
+		c.termPort.SetOnWrite(func(rawEntry int32, _ []byte) {
+			if target := activeRawEntry.Load(); target > 0 && rawEntry == target {
+				triggerCtrlC()
+			}
+		})
+		defer c.termPort.SetOnWrite(nil)
+	}
+
+	c.termPort.SetOnRawExit(func(rawEntry int32) {
+		if target := activeRawEntry.Load(); target > 0 && rawEntry >= target {
+			release()
 		}
 	})
-	defer c.termPort.SetOnWrite(nil)
+	defer c.termPort.SetOnRawExit(nil)
 
 	slowOut := &dstGateWriter{
+		ctx:        ctx,
 		inner:      remoteOut,
 		pauseAfter: 4096,
-		onPause: func() {
-			pushOnce.Do(func() {
-				c.ctrlCTriggered.Store(true)
-				c.termPort.PushKey([]byte{0x03})
-			})
-		},
-		release: ctrlCRelease,
+		onPause:    triggerCtrlC,
+		release:    ctrlCRelease,
 	}
 
 	szCfgSpec := domzmodem.DefaultConfigSpec()
@@ -1171,6 +1186,7 @@ func (c *dstInlineSeedContext) runStepMidTransferCtrlC(ctx context.Context, idx 
 }
 
 type dstGateWriter struct {
+	ctx        context.Context
 	inner      io.Writer
 	pauseAfter int
 	written    int
@@ -1187,7 +1203,11 @@ func (w *dstGateWriter) Write(p []byte) (int, error) {
 		if w.onPause != nil {
 			w.onPause()
 		}
-		<-w.release
+		select {
+		case <-w.release:
+		case <-w.ctx.Done():
+			return n, w.ctx.Err()
+		}
 	}
 	return n, err
 }

@@ -621,12 +621,13 @@ func (s *dstStdinOwnershipTracker) leave() {
 }
 
 type dstStrictTermPort struct {
-	tracker   *dstStdinOwnershipTracker
-	mu        sync.Mutex
-	outBuf    bytes.Buffer
-	inCh      chan []byte
-	resizeCh  chan ports.TerminalSize
-	onWriteFn func(rawEntry int32, chunk []byte)
+	tracker     *dstStdinOwnershipTracker
+	mu          sync.Mutex
+	outBuf      bytes.Buffer
+	inCh        chan []byte
+	resizeCh    chan ports.TerminalSize
+	onWriteFn   func(rawEntry int32, chunk []byte)
+	onRawExitFn func(rawEntry int32)
 }
 
 func newDSTStrictTermPort(tracker *dstStdinOwnershipTracker) *dstStrictTermPort {
@@ -643,6 +644,12 @@ func newDSTStrictTermPort(tracker *dstStdinOwnershipTracker) *dstStrictTermPort 
 func (p *dstStrictTermPort) SetOnWrite(fn func(rawEntry int32, chunk []byte)) {
 	p.mu.Lock()
 	p.onWriteFn = fn
+	p.mu.Unlock()
+}
+
+func (p *dstStrictTermPort) SetOnRawExit(fn func(rawEntry int32)) {
+	p.mu.Lock()
+	p.onRawExitFn = fn
 	p.mu.Unlock()
 }
 
@@ -678,6 +685,12 @@ func (p *dstStrictTermPort) WithRawTerminal(ctx context.Context, fn func(term po
 	p.tracker.inRawMode.Store(true)
 	err := fn(&dstStrictTermHandle{port: p, entry: entry})
 	p.tracker.inRawMode.Store(false)
+	p.mu.Lock()
+	onExit := p.onRawExitFn
+	p.mu.Unlock()
+	if onExit != nil {
+		onExit(entry)
+	}
 	return err
 }
 
