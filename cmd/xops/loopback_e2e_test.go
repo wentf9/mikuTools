@@ -8,7 +8,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	jsonv2 "encoding/json/v2"
 	"encoding/pem"
 	"errors"
@@ -297,12 +299,70 @@ func generateE2EEd25519Key(t *testing.T) (ssh.Signer, []byte) {
 	return signer, pem.EncodeToMemory(block)
 }
 
+const (
+	e2eExtPrebuiltBinEnv = "XOPS_E2E_PREBUILT_BIN"
+	e2eExtCacheDirEnv    = "XOPS_E2E_CACHE_DIR"
+)
+
 func buildCompiledXops(t *testing.T, ldflags string) string {
 	t.Helper()
-	binPath := filepath.Join(t.TempDir(), "xops")
-	if runtime.GOOS == "windows" {
-		binPath += ".exe"
+	ldflags = strings.TrimSpace(ldflags)
+	if ldflags == "" {
+		if prebuilt := strings.TrimSpace(os.Getenv(e2eExtPrebuiltBinEnv)); prebuilt != "" {
+			info, err := os.Stat(prebuilt)
+			if err != nil || info.IsDir() {
+				t.Fatalf("预编译 xops 二进制不可用 (%s=%q): err=%v", e2eExtPrebuiltBinEnv, prebuilt, err)
+			}
+			return prebuilt
+		}
 	}
+	binName := compiledXopsCacheName(ldflags)
+	if cacheDir := strings.TrimSpace(os.Getenv(e2eExtCacheDirEnv)); cacheDir != "" {
+		if dirInfo, err := os.Stat(cacheDir); err == nil && dirInfo.IsDir() {
+			return ensureCachedCompiledXops(t, cacheDir, binName, ldflags)
+		}
+	}
+	binPath := filepath.Join(t.TempDir(), binName)
+	runCompiledXopsBuild(t, binPath, ldflags)
+	return binPath
+}
+
+func ensureCachedCompiledXops(t *testing.T, cacheDir, binName, ldflags string) string {
+	t.Helper()
+	target := filepath.Join(cacheDir, binName)
+	if info, err := os.Stat(target); err == nil && !info.IsDir() {
+		return target
+	}
+	tmpDir, err := os.MkdirTemp(cacheDir, "build-*")
+	if err != nil {
+		t.Fatalf("创建临时编译目录失败: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	tmpBin := filepath.Join(tmpDir, binName)
+	runCompiledXopsBuild(t, tmpBin, ldflags)
+	if err := os.Rename(tmpBin, target); err != nil {
+		if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
+			return target
+		}
+		t.Fatalf("写入缓存 xops 二进制失败: %v", err)
+	}
+	return target
+}
+
+func compiledXopsCacheName(ldflags string) string {
+	name := "xops"
+	if ldflags != "" {
+		sum := sha256.Sum256([]byte(ldflags))
+		name += "-" + hex.EncodeToString(sum[:8])
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+func runCompiledXopsBuild(t *testing.T, binPath, ldflags string) {
+	t.Helper()
 	args := []string{"build"}
 	if ldflags != "" {
 		args = append(args, "-ldflags", ldflags)
@@ -313,7 +373,6 @@ func buildCompiledXops(t *testing.T, ldflags string) string {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("编译真实 xops 二进制失败: %v\n%s", err, string(out))
 	}
-	return binPath
 }
 
 func mergeEnv(base []string, overrides map[string]string) []string {
@@ -474,7 +533,7 @@ func TestE2E_CompiledBinaryVersionAndFallback(t *testing.T) {
 func TestE2E_CompiledBinarySSHExecFlagsAuditAndShell(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-e2e'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startE2ESSHServer(t, clientSigner.PublicKey())
 	defer srv.Close()
@@ -640,7 +699,7 @@ func assertNoRemainingLocks(t *testing.T, xopsHome pathalg.LocalDir) {
 func TestE2E_CompiledBinaryReconcilesCrashedAuditLock(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-e2e'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startE2ESSHServer(t, clientSigner.PublicKey())
 	defer srv.Close()
@@ -749,7 +808,7 @@ func assertCrashedOpReconciled(t *testing.T, xopsHome pathalg.LocalDir, deadOpID
 func TestE2E_CompiledBinaryRemovedConfigFileFlagAndZeroRuntimeOpenSSH(t *testing.T) {
 	defer goleak.VerifyNone(t)
 
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-e2e'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startE2ESSHServer(t, clientSigner.PublicKey())
 	defer srv.Close()

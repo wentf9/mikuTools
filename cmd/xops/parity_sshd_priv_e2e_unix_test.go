@@ -18,7 +18,7 @@ func TestParity_SSHDSudoInteractivePTY(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
 	installFakeSudo(t, sb.fakeBinDir, paritySudoPass)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)
@@ -60,7 +60,7 @@ func TestParity_SSHDSudoSFTPAndSCP(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
 	installFakeSudo(t, sb.fakeBinDir, paritySudoPass)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)
@@ -124,7 +124,7 @@ func TestParity_SSHDSCPBatchAndRelay(t *testing.T) {
 	defer goleak.VerifyNone(t)
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)
@@ -187,7 +187,7 @@ func TestParity_SSHDExecBatchPrivAndScript(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
 	installFakeSudo(t, sb.fakeBinDir, paritySudoPass)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)

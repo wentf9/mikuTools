@@ -21,7 +21,7 @@ func TestParity_SSHDSudoLoginFallbackAndAutoPrompt(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
 	installFakeSudo(t, sb.fakeBinDir, paritySudoPass)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-privfb'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)

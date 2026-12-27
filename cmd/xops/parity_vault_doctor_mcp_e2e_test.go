@@ -58,7 +58,7 @@ func assertDirectKDFHelperZeroDiskTouch(t *testing.T, ctx context.Context, binPa
 func TestParity_CompiledKDFHelperAndOfflineVaultIsolation(t *testing.T) {
 	defer goleak.VerifyNone(t)
 	ctx := context.Background()
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 	assertDirectKDFHelperZeroDiskTouch(t, ctx, binPath)
 
 	iso := newIsolatedOwnerOnlyEnv(t)
@@ -117,7 +117,7 @@ func TestParity_CompiledKDFHelperAndOfflineVaultIsolation(t *testing.T) {
 
 func TestParity_OfflineVaultMaintUpgradeAndCrashRecovery(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 	iso := newIsolatedOwnerOnlyEnv(t)
 
 	kf1 := seedCrossKeyFileVault(t, iso, "vault_s8", "s8_store", "s8-k1.key", map[string]string{"db_pass": "s8-initial-secret"})
@@ -221,7 +221,7 @@ func assertCrossPassphraseKeyFileRoundTrip(t *testing.T, iso isolatedTestEnv, bi
 
 func TestParity_DoctorFixHostsProbeVerifyRememberAndTOTP(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startFullE2ESSHServer(t, clientSigner.PublicKey())
 	srv.setTestHandlers(buildProbeAndBigExecHandler(), "")
@@ -382,7 +382,7 @@ func assertDoctorFixAuditReconcile(t *testing.T, binPath string, iso isolatedTes
 
 func TestParity_MCPFourEnhancementsStdio(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, _ := generateE2EEd25519Key(t)
 	srv := startFullE2ESSHServer(t, clientSigner.PublicKey())
 	const mcpPass = "MCPVaultAuth!2026"

@@ -373,15 +373,7 @@ func parseMCPHTTPReadyAddr(line string) (string, error) {
 
 func buildVaultAgentTestBinary(t *testing.T) string {
 	t.Helper()
-	binPath := filepath.Join(t.TempDir(), "xops")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", binPath, ".")
-	cmd.Env = mergeVaultAgentEnv(os.Environ(), map[string]string{"CGO_ENABLED": "0"})
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("编译真实 xops 二进制失败: %v\n%s", err, string(out))
-	}
-	return binPath
+	return resolveCompiledXopsMainBinary(t)
 }
 
 func newVaultAgentIsolatedEnv(t *testing.T, binPath string) vaultAgentTestEnv {

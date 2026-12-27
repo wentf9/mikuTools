@@ -117,7 +117,7 @@ func waitExitCode(cmd *exec.Cmd) (int, error) {
 
 func TestE2E_ZModemLocalStdioPipesAndInitFree(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-zmodem-stdio'")
+	binPath := buildCompiledXops(t, "")
 
 	// Non-existent XOPS_HOME with NO config.yaml to prove init-free contract.
 	emptyXopsHome := filepath.Join(t.TempDir(), "never-created-xops-home")
@@ -353,7 +353,7 @@ func assertLocalStdioForgedHostileZFile(t *testing.T, binPath string, env []stri
 
 func TestE2E_ZModemCLIHelpAndUsageBoundaries(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-zmodem-help'")
+	binPath := buildCompiledXops(t, "")
 
 	emptyXopsHome := filepath.Join(t.TempDir(), "help-xops-home")
 	env := mergeEnv(os.Environ(), map[string]string{

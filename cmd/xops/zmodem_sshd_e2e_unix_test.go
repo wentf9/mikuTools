@@ -52,7 +52,7 @@ func TestRealSSHD_ZModem(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startRealSSHDSandboxWithX11(t, tools, false)
 	defer sb.Close()
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-zmodem-sshd-e2e'")
+	binPath := buildCompiledXops(t, "")
 
 	cases := []struct {
 		name string

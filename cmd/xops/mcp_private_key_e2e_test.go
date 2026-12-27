@@ -98,7 +98,7 @@ func callMCPToolRaw(t *testing.T, sess *mcpStdioSession, name string, arguments 
 
 func TestE2E_MCPConfiguredPrivateKeysAndSandboxIsolation(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-mcpkeys'")
+	binPath := buildCompiledXops(t, "")
 
 	plainSigner, plainPEM, _ := generateE2EKeyMaterial(t, "")
 	const encPass = "MCPEncKey!Vault#2026"

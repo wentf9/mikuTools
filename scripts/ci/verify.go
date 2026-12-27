@@ -36,6 +36,8 @@ type cmdStep struct {
 	args []string
 }
 
+const e2ePrebuiltBinEnv = "XOPS_E2E_PREBUILT_BIN"
+
 var golangciLintArgs = []string{"run", "--max-issues-per-linter=0", "--max-same-issues=0", "./..."}
 
 func main() {
@@ -430,15 +432,32 @@ func (r *verifyRunner) runE2EStage(pkg string) error {
 		label = "e2e (GOWORK=off)"
 	}
 	fmt.Printf("[verify] === Stage: %s, pkg=%s ===\n", label, e2ePkg)
-	var steps []cmdStep
+	var preSteps []cmdStep
 	if hasVet && vettool != "" {
-		steps = append(steps, cmdStep{"go", []string{"vet", "-tags=e2e", "-vettool=" + vettool, e2ePkg}})
+		preSteps = append(preSteps, cmdStep{"go", []string{"vet", "-tags=e2e", "-vettool=" + vettool, e2ePkg}})
 	}
 	if !r.opts.skipLint {
-		steps = append(steps, cmdStep{"golangci-lint", []string{"run", "--max-issues-per-linter=0", "--max-same-issues=0", e2ePkg}})
+		preSteps = append(preSteps, cmdStep{"golangci-lint", []string{"run", "--max-issues-per-linter=0", "--max-same-issues=0", e2ePkg}})
 	}
-	steps = append(steps, cmdStep{"go", goTestWithTagsArgs(r.opts.verbose, "e2e", e2ePkg)})
-	return runSteps(r.repoRoot, buildEnv(r.opts.goworkOff), steps)
+	if err := runSteps(r.repoRoot, buildEnv(r.opts.goworkOff), preSteps); err != nil {
+		return err
+	}
+	return withTempDir("xops-verify-e2e-bin-*", func(tmpDir string) error {
+		var testExtraEnv []string
+		if hasGoFiles(filepath.Join(r.repoRoot, "cmd", "xops")) {
+			buildStep, prebuilt := e2ePrebuildStep(tmpDir, runtime.GOOS)
+			if err := runCmd(r.repoRoot, buildEnv(r.opts.goworkOff, "CGO_ENABLED=0"), buildStep.name, buildStep.args...); err != nil {
+				return err
+			}
+			testExtraEnv = append(testExtraEnv, e2ePrebuiltBinEnv+"="+prebuilt)
+		}
+		return runCmd(r.repoRoot, buildEnv(r.opts.goworkOff, testExtraEnv...), "go", goTestWithTagsArgs(r.opts.verbose, "e2e", e2ePkg)...)
+	})
+}
+
+func e2ePrebuildStep(outDir, goos string) (cmdStep, string) {
+	prebuilt := filepath.Join(outDir, exeName(goos, "xops"))
+	return cmdStep{"go", []string{"build", "-o", prebuilt, "./cmd/xops"}}, prebuilt
 }
 
 func resolveE2EStagePkg(pkg string) string {
@@ -708,6 +727,7 @@ func runInternalSelfTest(repoRoot string) error {
 	c2, r2, e2 := resolveAllStagePkgs(repoRoot, "conc")
 	c3, r3, e3 := resolveAllStagePkgs(repoRoot, "./cmd/xops-migrate")
 	winBins := binaryBuildSteps("/tmp/out", "windows", []string{"./cmd/xops", "./cmd/xops-migrate"})
+	e2eStep, e2eBin := e2ePrebuildStep("/tmp/e2e", "windows")
 	xsFull, xsNoLint, xsBuildOnly := crossTargetSteps("/tmp/xopsvet", true, true, true, winBins), crossTargetSteps("/tmp/xopsvet", true, false, false, nil), crossTargetSteps("/tmp/xopsvet", false, false, false, nil)
 	pm, pv := parseGoModHeader("module github.com/wentf9/xops-cli/core\n\ngo 1.27.4\n")
 	for i, ok := range []bool{
@@ -730,6 +750,8 @@ func runInternalSelfTest(repoRoot string) error {
 		len(winBins) == 2 &&
 			slices.Equal(winBins[0].args, []string{"build", "-o", filepath.Join("/tmp/out", "xops.exe"), "./cmd/xops"}) &&
 			slices.Equal(winBins[1].args, []string{"build", "-o", filepath.Join("/tmp/out", "xops-migrate.exe"), "./cmd/xops-migrate"}),
+		e2eBin == filepath.Join("/tmp/e2e", "xops.exe") &&
+			e2eStep.name == "go" && slices.Equal(e2eStep.args, []string{"build", "-o", e2eBin, "./cmd/xops"}),
 		len(xsFull) == 6 &&
 			slices.Equal(xsFull[3].args, []string{"vet", "-vettool=/tmp/xopsvet", "./..."}) &&
 			slices.Equal(xsFull[4].args, []string{"vet", "-tags=e2e", "-vettool=/tmp/xopsvet", "./cmd/..."}) &&

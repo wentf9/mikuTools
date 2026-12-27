@@ -48,7 +48,12 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	cleanup := setupE2ECacheDir()
+	code := m.Run()
+	if cleanup != nil {
+		cleanup()
+	}
+	os.Exit(code)
 }
 
 func TestTUITakeover_RealEngineInteractiveSSH(t *testing.T) {

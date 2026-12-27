@@ -5,10 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -18,15 +15,7 @@ import (
 
 func TestRegress_CompiledBinaryShellAndSudoVaultE2E(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := filepath.Join(t.TempDir(), "xops")
-	if runtime.GOOS == "windows" {
-		binPath += ".exe"
-	}
-	buildCmd := exec.Command("go", "build", "-o", binPath, ".")
-	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("编译 xops 二进制失败: %v\n%s", err, string(out))
-	}
+	binPath := resolveCompiledXopsMainBinary(t)
 
 	homeDir, xopsHome := setupIsolatedRootEnv(t)
 	clientKey, keyPEM := generateGracefulEd25519Key(t)

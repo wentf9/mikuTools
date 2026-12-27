@@ -72,7 +72,7 @@ func TestSFTPOverhaul_SSHDCoreSessionRecursiveDualProgressAndExecCD(t *testing.T
 	defer goleak.VerifyNone(t)
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.7.0-m3'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)
@@ -167,7 +167,7 @@ func TestSFTPOverhaul_SSHDMultiLevelGlobEscapeAndRmConfirm(t *testing.T) {
 	defer goleak.VerifyNone(t)
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.7.0-m3'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)
@@ -263,7 +263,7 @@ func TestSFTPOverhaul_SSHDSudoSessionAndExecCD(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
 	installFakeSudo(t, sb.fakeBinDir, paritySudoPass)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.7.0-m3'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)

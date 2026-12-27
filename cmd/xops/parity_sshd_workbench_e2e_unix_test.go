@@ -26,7 +26,7 @@ func TestParity_SSHDSFTPShellPTYAndHistory(t *testing.T) {
 	defer goleak.VerifyNone(t)
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)
@@ -166,7 +166,7 @@ func TestParity_SSHDDockerContainersAndTUISmoke(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startParitySSHDSandbox(t, tools)
 	installFakeDocker(t, sb.fakeBinDir)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-p5'")
+	binPath := buildCompiledXops(t, "")
 
 	iso := newShortIsolatedEnv(t)
 	knownHosts := sb.writeKnownHostLine(t, iso)

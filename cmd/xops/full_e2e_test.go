@@ -53,7 +53,7 @@ func reserveFreeLoopbackAddr(t *testing.T) string {
 
 func TestE2E_CompiledBinarySCPAndSFTP(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-full'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startFullE2ESSHServer(t, clientSigner.PublicKey())
 	defer srv.Close()
@@ -129,7 +129,7 @@ func TestE2E_CompiledBinarySCPAndSFTP(t *testing.T) {
 
 func TestE2E_CompiledBinaryTunnelLocalForward(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-full'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startFullE2ESSHServer(t, clientSigner.PublicKey())
 	defer srv.Close()
@@ -194,7 +194,7 @@ func TestE2E_CompiledBinaryTunnelLocalForward(t *testing.T) {
 
 func TestE2E_CompiledBinaryMuxDaemonReuseAndFinitePersist(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-full'")
+	binPath := buildCompiledXops(t, "")
 	clientSigner, keyPEM := generateE2EEd25519Key(t)
 	srv := startFullE2ESSHServer(t, clientSigner.PublicKey())
 	defer srv.Close()
@@ -293,7 +293,7 @@ func TestE2E_CompiledBinaryMuxDaemonReuseAndFinitePersist(t *testing.T) {
 
 func TestE2E_CompiledBinaryMCPStdioAndHTTP(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-full'")
+	binPath := buildCompiledXops(t, "")
 	iso := newIsolatedOwnerOnlyEnv(t)
 
 	initReq := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"e2e","version":"1.0"}}}` + "\n"
@@ -494,7 +494,7 @@ func waitShortBackoff(ctx context.Context, d time.Duration) error {
 
 func TestE2E_CompiledBinaryHostsConfigImportAndAuditQuery(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-full'")
+	binPath := buildCompiledXops(t, "")
 	iso := newIsolatedOwnerOnlyEnv(t)
 
 	assertConfigImportE2E(t, binPath, iso.homeDir.String(), iso.env)

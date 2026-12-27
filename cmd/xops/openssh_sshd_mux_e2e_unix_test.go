@@ -21,7 +21,7 @@ func TestRealOpenSSH(t *testing.T) {
 	tools := requireRealOpenSSHTools(t)
 	sb := startRealSSHDSandbox(t, tools)
 	defer sb.Close()
-	binPath := buildCompiledXops(t, "-X 'main.buildVersion=v2.5.0-openssh-e2e'")
+	binPath := buildCompiledXops(t, "")
 
 	cases := []struct {
 		name string
