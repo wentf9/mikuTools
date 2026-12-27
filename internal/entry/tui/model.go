@@ -130,7 +130,7 @@ func (m Model) MetricsSortAsc() bool                     { return m.metrics.sort
 func (m Model) LogsActive() bool                         { return m.logs.slot.active }
 func (m Model) LogFilterOnly() bool                      { return m.logs.filterOnly }
 func (m Model) LogHighlight() bool                       { return m.logs.highlight }
-func (m Model) IsDarkTheme() bool                        { return m.chrome.theme.IsDark }
+func (m Model) IsDarkTheme() bool                        { return m.chrome.theme != nil && m.chrome.theme.IsDark }
 func (m Model) ColorProfile() termstyle.Profile          { return m.chrome.colorProfile }
 func (m Model) PendingTakeover() (TakeoverRequest, bool) { return m.session.pendingTakeover.Get() }
 func (m Model) LatestMetricsFrame() (engine.HostMetricsFrame, bool) {

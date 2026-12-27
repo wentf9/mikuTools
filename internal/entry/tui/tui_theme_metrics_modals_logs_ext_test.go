@@ -174,20 +174,33 @@ func (f *fullP4FakeEngine) ListDockerContainers(ctx context.Context, req engine.
 }
 
 func TestModel_AdaptiveLightDarkThemeSwitch(t *testing.T) {
-	m := tui.NewModel(tui.ModelOptions{InitialWidth: 100, InitialHeight: 30})
-	if !m.IsDarkTheme() {
+	darkModel := tui.NewModel(tui.ModelOptions{InitialWidth: 100, InitialHeight: 30})
+	if !darkModel.IsDarkTheme() {
 		t.Fatalf("默认应为深色主题")
 	}
-	m = sendMsgToModel(m, tea.BackgroundColorMsg{Color: color.RGBA{R: 255, G: 255, B: 255, A: 255}})
-	if m.IsDarkTheme() {
+	darkViewBefore := darkModel.View().Content
+
+	lightModel := sendMsgToModel(darkModel, tea.BackgroundColorMsg{Color: color.RGBA{R: 255, G: 255, B: 255, A: 255}})
+	if lightModel.IsDarkTheme() {
 		t.Fatalf("浅色背景消息应切换至浅色主题")
 	}
-	if !strings.Contains(m.View().Content, "XOps") {
+	if !darkModel.IsDarkTheme() || darkModel.View().Content != darkViewBefore {
+		t.Fatalf("切换主题必须替换 *Theme 指针而非原地篡改旧 Model 主题")
+	}
+	if !strings.Contains(lightModel.View().Content, "XOps") {
 		t.Fatalf("浅色主题视图渲染异常")
 	}
-	m = sendMsgToModel(m, tea.BackgroundColorMsg{Color: color.RGBA{R: 0, G: 0, B: 0, A: 255}})
-	if !m.IsDarkTheme() {
+	backDark := sendMsgToModel(lightModel, tea.BackgroundColorMsg{Color: color.RGBA{R: 0, G: 0, B: 0, A: 255}})
+	if !backDark.IsDarkTheme() {
 		t.Fatalf("深色背景消息应切回深色主题")
+	}
+
+	var zeroModel tui.Model
+	if zeroModel.IsDarkTheme() {
+		t.Fatalf("零值 Model.IsDarkTheme() 期望为 false")
+	}
+	if zeroModel.View().Content == "" {
+		t.Fatalf("零值 Model.View() 不得 panic 且应输出非空视图")
 	}
 }
 

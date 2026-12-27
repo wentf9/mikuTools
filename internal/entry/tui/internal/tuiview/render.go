@@ -48,7 +48,7 @@ type Snapshot struct {
 	Section            SectionKind
 	ActiveViewLabelKey domi18n.MessageID
 	Tabs               []TabSpec
-	Theme              tuitheme.Theme
+	Theme              *tuitheme.Theme
 	TotalEvents        uint64
 	DroppedEvents      uint64
 	ActiveStreams      int
@@ -97,6 +97,7 @@ type Snapshot struct {
 }
 
 func RenderWorkbench(loc *i18n.Localizer, snap Snapshot) tea.View {
+	snap.Theme = tuitheme.OrDefault(snap.Theme)
 	var b strings.Builder
 	curRow := 0
 

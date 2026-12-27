@@ -55,7 +55,7 @@ type Model struct {
 	height       int
 	altScreen    bool
 	colorProfile termstyle.Profile
-	theme        tuitheme.Theme
+	theme        *tuitheme.Theme
 	catalog      *i18n.Catalog
 	locale       domi18n.Locale
 

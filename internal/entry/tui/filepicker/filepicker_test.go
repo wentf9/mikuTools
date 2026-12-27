@@ -3,6 +3,7 @@ package filepicker_test
 import (
 	"context"
 	"errors"
+	"image/color"
 	"io/fs"
 	"slices"
 	"strings"
@@ -387,5 +388,31 @@ func TestModelFailClosedValidation(t *testing.T) {
 		MaxFiles:    2,
 	}); !errors.Is(err, filepicker.ErrInvalidConfig) {
 		t.Fatalf("single-select with MaxFiles=2 expected ErrInvalidConfig, got %v", err)
+	}
+}
+
+func TestModelZeroValueThemeSafetyAndBackgroundColorImmutability(t *testing.T) {
+	var zeroModel filepicker.Model
+	if zeroModel.View().Content == "" {
+		t.Fatalf("zero-value filepicker.Model.View() must not panic and should render fallback view")
+	}
+
+	m, err := filepicker.NewModel(context.Background(), filepicker.Config{
+		Browser:      newSampleBrowser(),
+		InitialDir:   mustLocalDir(t, "/home/alice/work"),
+		ColorProfile: algebraic.Some(termstyle.ProfileTrueColor),
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+	darkViewBefore := m.View().Content
+
+	next, _ := m.Update(tea.BackgroundColorMsg{Color: color.RGBA{R: 255, G: 255, B: 255, A: 255}})
+	lightModel := next.(filepicker.Model)
+	if m.View().Content != darkViewBefore {
+		t.Fatalf("BackgroundColorMsg must replace *Theme pointer without mutating previous Model value")
+	}
+	if lightModel.View().Content == darkViewBefore {
+		t.Fatalf("TrueColor filepicker should switch palette on light BackgroundColorMsg")
 	}
 }

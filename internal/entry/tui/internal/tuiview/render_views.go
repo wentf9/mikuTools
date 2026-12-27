@@ -261,10 +261,11 @@ func FormatMetricsFrame(loc *i18n.Localizer, f engine.HostMetricsFrame) string {
 func FormatMetricsFrameStyled(
 	loc *i18n.Localizer,
 	f engine.HostMetricsFrame,
-	theme tuitheme.Theme,
+	theme *tuitheme.Theme,
 	sortKey MetricsSortKey,
 	asc bool,
 ) string {
+	theme = tuitheme.OrDefault(theme)
 	var b strings.Builder
 	b.WriteString(loc.T(
 		i18n.KeyTUIMetricsFrameSummary,

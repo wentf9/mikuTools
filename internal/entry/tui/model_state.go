@@ -17,7 +17,7 @@ type chromeState struct {
 	altScreen         bool
 	requestColorProbe bool
 	colorProfile      termstyle.Profile
-	theme             tuitheme.Theme
+	theme             *tuitheme.Theme
 	activeView        ViewKind
 	prevView          ViewKind
 	catalog           *i18n.Catalog

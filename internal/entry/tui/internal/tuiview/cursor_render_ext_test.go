@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
+	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/entry/internal/termkit"
 	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuiform"
 	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuitheme"
@@ -256,5 +257,40 @@ func assertCursorXY(t *testing.T, label string, cur *tea.Cursor, wantX, wantY in
 	}
 	if cur.X != wantX || cur.Y != wantY {
 		t.Fatalf("%s: 光标坐标失配: got=(%d, %d) want=(%d, %d)", label, cur.X, cur.Y, wantX, wantY)
+	}
+}
+
+func TestRenderWorkbench_NilThemeFallbackAllSectionsAndMetrics(t *testing.T) {
+	enLoc := mustLoc(t, domi18n.LocaleEn)
+	sections := []tuiview.SectionKind{
+		tuiview.SectionInvalid,
+		tuiview.SectionHosts,
+		tuiview.SectionMetrics,
+		tuiview.SectionLogs,
+		tuiview.SectionOperations,
+		tuiview.SectionHelp,
+	}
+	for _, sec := range sections {
+		nilSnap := tuiview.Snapshot{
+			Width:   100,
+			Height:  24,
+			Section: sec,
+		}
+		defSnap := nilSnap
+		defSnap.Theme = tuitheme.NewDefaultTheme()
+		if got, want := tuiview.RenderWorkbench(enLoc, nilSnap).Content, tuiview.RenderWorkbench(enLoc, defSnap).Content; got != want {
+			t.Fatalf("section=%v nil Theme 回退渲染与默认主题不一致", sec)
+		}
+	}
+
+	frame := engine.HostMetricsFrame{
+		NodeID:     "app-01",
+		Hostname:   "app-prod",
+		CPUPercent: 42.0,
+		MemPercent: 75.0,
+		Disks:      []engine.DiskMetric{{Mount: "/", UsedPercent: 91.0}},
+	}
+	if got, want := tuiview.FormatMetricsFrameStyled(enLoc, frame, nil, tuiview.MetricsSortCPU, false), tuiview.FormatMetricsFrame(enLoc, frame); got != want {
+		t.Fatalf("FormatMetricsFrameStyled(nil theme) 输出与 FormatMetricsFrame 不一致")
 	}
 }

@@ -2,6 +2,7 @@
 package tuitheme
 
 import (
+	"image/color"
 	"math"
 	"strings"
 
@@ -15,6 +16,8 @@ const (
 	barCritThreshold        = 85.0
 )
 
+// Theme 保存 TUI 渲染所需的全量 Lipgloss 样式表。
+// 由构造函数返回的 *Theme 视为不可变值：调用方严禁原地修改字段，切换主题时应整体替换指针。
 type Theme struct {
 	IsDark        bool
 	Profile       termstyle.Profile
@@ -42,15 +45,23 @@ type Theme struct {
 	PausedBadge   lipgloss.Style
 }
 
-func NewDefaultTheme() Theme {
+// OrDefault 在 t 非空时原样返回，否则构造并返回默认主题，保证零值模型/快照永不空指针解引用。
+func OrDefault(t *Theme) *Theme {
+	if t != nil {
+		return t
+	}
+	return NewDefaultTheme()
+}
+
+func NewDefaultTheme() *Theme {
 	return NewTheme(true)
 }
 
-func NewTheme(isDark bool) Theme {
+func NewTheme(isDark bool) *Theme {
 	return NewThemeWithProfile(isDark, termstyle.ProfileTrueColor)
 }
 
-func NewThemeWithProfile(isDark bool, profile termstyle.Profile) Theme {
+func NewThemeWithProfile(isDark bool, profile termstyle.Profile) *Theme {
 	switch profile {
 	case termstyle.ProfileANSI16, termstyle.ProfileANSI256, termstyle.ProfileTrueColor:
 		return newColoredTheme(isDark, profile)
@@ -61,94 +72,154 @@ func NewThemeWithProfile(isDark bool, profile termstyle.Profile) Theme {
 	}
 }
 
-func newMonochromeTheme(isDark bool) Theme {
-	return Theme{
-		IsDark:        isDark,
-		Profile:       termstyle.ProfileNone,
-		Title:         lipgloss.NewStyle().Bold(true),
-		TabActive:     lipgloss.NewStyle().Bold(true).Reverse(true).Padding(0, 1),
-		TabIdle:       lipgloss.NewStyle().Padding(0, 1),
-		BannerErr:     lipgloss.NewStyle().Bold(true).Reverse(true).Padding(0, 1),
-		BannerWrn:     lipgloss.NewStyle().Bold(true).Underline(true).Padding(0, 1),
-		Selected:      lipgloss.NewStyle().Bold(true).Reverse(true),
-		MultiSelected: lipgloss.NewStyle().Bold(true).Underline(true),
-		Muted:         lipgloss.NewStyle().Faint(true),
-		Section:       lipgloss.NewStyle().Bold(true).Underline(true),
-		Footer:        lipgloss.NewStyle(),
-		BarLow:        lipgloss.NewStyle().Bold(true),
-		BarWarn:       lipgloss.NewStyle().Bold(true),
-		BarCrit:       lipgloss.NewStyle().Bold(true),
-		BarTrack:      lipgloss.NewStyle().Faint(true),
-		ModalBorder:   lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1),
-		ModalTitle:    lipgloss.NewStyle().Bold(true),
-		FieldActive:   lipgloss.NewStyle().Bold(true),
-		FieldIdle:     lipgloss.NewStyle(),
-		FieldErr:      lipgloss.NewStyle().Bold(true),
-		Success:       lipgloss.NewStyle().Bold(true),
-		LogHighlight:  lipgloss.NewStyle().Bold(true).Reverse(true),
-		PausedBadge:   lipgloss.NewStyle().Bold(true).Reverse(true).Padding(0, 1),
+func pickColor(isDark bool, lightHex, darkHex string) color.Color {
+	if isDark {
+		return lipgloss.Color(darkHex)
 	}
+	return lipgloss.Color(lightHex)
 }
 
-func newColoredTheme(isDark bool, profile termstyle.Profile) Theme {
-	pick := lipgloss.LightDark(isDark)
-	accent := pick(lipgloss.Color("#1D4ED8"), lipgloss.Color("#7AA2F7"))
-	accentFg := pick(lipgloss.Color("#FFFFFF"), lipgloss.Color("#1A1B26"))
-	titleFg := pick(lipgloss.Color("#0369A1"), lipgloss.Color("#7DCFFF"))
-	idleFg := pick(lipgloss.Color("#475569"), lipgloss.Color("#A9B1D6"))
-	mutedFg := pick(lipgloss.Color("#64748B"), lipgloss.Color("#787C99"))
-	sectionFg := pick(lipgloss.Color("#6D28D9"), lipgloss.Color("#BB9AF7"))
-	footerFg := pick(lipgloss.Color("#0F172A"), lipgloss.Color("#C0CAF5"))
-	okFg := pick(lipgloss.Color("#15803D"), lipgloss.Color("#9ECE6A"))
-	warnFg := pick(lipgloss.Color("#B45309"), lipgloss.Color("#E0AF68"))
-	critFg := pick(lipgloss.Color("#B91C1C"), lipgloss.Color("#F7768E"))
-	trackFg := pick(lipgloss.Color("#CBD5E1"), lipgloss.Color("#3B4261"))
-	multiFg := pick(lipgloss.Color("#0F766E"), lipgloss.Color("#2AC3DE"))
-	hlBg := pick(lipgloss.Color("#FDE047"), lipgloss.Color("#E0AF68"))
-	hlFg := pick(lipgloss.Color("#0F172A"), lipgloss.Color("#1A1B26"))
-
-	return Theme{
-		IsDark:        isDark,
-		Profile:       profile,
-		Title:         lipgloss.NewStyle().Bold(true).Foreground(titleFg),
-		TabActive:     lipgloss.NewStyle().Bold(true).Foreground(accentFg).Background(accent).Padding(0, 1),
-		TabIdle:       lipgloss.NewStyle().Foreground(idleFg).Padding(0, 1),
-		BannerErr:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(critFg).Padding(0, 1),
-		BannerWrn:     lipgloss.NewStyle().Bold(true).Foreground(hlFg).Background(warnFg).Padding(0, 1),
-		Selected:      lipgloss.NewStyle().Bold(true).Foreground(okFg),
-		MultiSelected: lipgloss.NewStyle().Bold(true).Foreground(multiFg),
-		Muted:         lipgloss.NewStyle().Foreground(mutedFg),
-		Section:       lipgloss.NewStyle().Bold(true).Foreground(sectionFg),
-		Footer:        lipgloss.NewStyle().Foreground(footerFg),
-		BarLow:        lipgloss.NewStyle().Foreground(okFg),
-		BarWarn:       lipgloss.NewStyle().Foreground(warnFg),
-		BarCrit:       lipgloss.NewStyle().Foreground(critFg),
-		BarTrack:      lipgloss.NewStyle().Foreground(trackFg),
-		ModalBorder:   lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).Padding(0, 1),
-		ModalTitle:    lipgloss.NewStyle().Bold(true).Foreground(accent),
-		FieldActive:   lipgloss.NewStyle().Bold(true).Foreground(accent),
-		FieldIdle:     lipgloss.NewStyle().Foreground(footerFg),
-		FieldErr:      lipgloss.NewStyle().Bold(true).Foreground(critFg),
-		Success:       lipgloss.NewStyle().Bold(true).Foreground(okFg),
-		LogHighlight:  lipgloss.NewStyle().Bold(true).Foreground(hlFg).Background(hlBg),
-		PausedBadge:   lipgloss.NewStyle().Bold(true).Foreground(hlFg).Background(warnFg).Padding(0, 1),
+func setColoredStyle(dst *lipgloss.Style, fg, bg color.Color, bold, padH bool) {
+	s := lipgloss.NewStyle()
+	if bold {
+		s = s.Bold(true)
 	}
+	if fg != nil {
+		s = s.Foreground(fg)
+	}
+	if bg != nil {
+		s = s.Background(bg)
+	}
+	if padH {
+		s = s.Padding(0, 1)
+	}
+	*dst = s
 }
 
-func (t Theme) ProgressStyle(percent float64) lipgloss.Style {
+func setModalBorderStyle(dst *lipgloss.Style, borderFg color.Color) {
+	s := lipgloss.NewStyle().Border(lipgloss.RoundedBorder())
+	if borderFg != nil {
+		s = s.BorderForeground(borderFg)
+	}
+	*dst = s.Padding(0, 1)
+}
+
+func setMonoStyle(dst *lipgloss.Style, bold, rev, under, faint, padH bool) {
+	s := lipgloss.NewStyle()
+	if bold {
+		s = s.Bold(true)
+	}
+	if rev {
+		s = s.Reverse(true)
+	}
+	if under {
+		s = s.Underline(true)
+	}
+	if faint {
+		s = s.Faint(true)
+	}
+	if padH {
+		s = s.Padding(0, 1)
+	}
+	*dst = s
+}
+
+func newMonochromeTheme(isDark bool) *Theme {
+	t := &Theme{
+		IsDark:  isDark,
+		Profile: termstyle.ProfileNone,
+	}
+	setMonoStyle(&t.Title, true, false, false, false, false)
+	setMonoStyle(&t.TabActive, true, true, false, false, true)
+	setMonoStyle(&t.TabIdle, false, false, false, false, true)
+	setMonoStyle(&t.BannerWrn, true, false, true, false, true)
+	setMonoStyle(&t.Selected, true, true, false, false, false)
+	setMonoStyle(&t.MultiSelected, true, false, true, false, false)
+	setMonoStyle(&t.Muted, false, false, false, true, false)
+	setModalBorderStyle(&t.ModalBorder, nil)
+
+	t.BannerErr = t.TabActive
+	t.PausedBadge = t.TabActive
+	t.Section = t.MultiSelected
+	t.Footer = lipgloss.NewStyle()
+	t.BarLow = t.Title
+	t.BarWarn = t.Title
+	t.BarCrit = t.Title
+	t.BarTrack = t.Muted
+	t.ModalTitle = t.Title
+	t.FieldActive = t.Title
+	t.FieldIdle = t.Footer
+	t.FieldErr = t.Title
+	t.Success = t.Title
+	t.LogHighlight = t.Selected
+	return t
+}
+
+func newColoredTheme(isDark bool, profile termstyle.Profile) *Theme {
+	accent := pickColor(isDark, "#1D4ED8", "#7AA2F7")
+	accentFg := pickColor(isDark, "#FFFFFF", "#1A1B26")
+	titleFg := pickColor(isDark, "#0369A1", "#7DCFFF")
+	idleFg := pickColor(isDark, "#475569", "#A9B1D6")
+	mutedFg := pickColor(isDark, "#64748B", "#787C99")
+	sectionFg := pickColor(isDark, "#6D28D9", "#BB9AF7")
+	footerFg := pickColor(isDark, "#0F172A", "#C0CAF5")
+	okFg := pickColor(isDark, "#15803D", "#9ECE6A")
+	warnFg := pickColor(isDark, "#B45309", "#E0AF68")
+	critFg := pickColor(isDark, "#B91C1C", "#F7768E")
+	trackFg := pickColor(isDark, "#CBD5E1", "#3B4261")
+	multiFg := pickColor(isDark, "#0F766E", "#2AC3DE")
+	hlBg := pickColor(isDark, "#FDE047", "#E0AF68")
+	hlFg := pickColor(isDark, "#0F172A", "#1A1B26")
+
+	t := &Theme{
+		IsDark:  isDark,
+		Profile: profile,
+	}
+	setColoredStyle(&t.Title, titleFg, nil, true, false)
+	setColoredStyle(&t.TabActive, accentFg, accent, true, true)
+	setColoredStyle(&t.TabIdle, idleFg, nil, false, true)
+	setColoredStyle(&t.BannerErr, lipgloss.Color("#FFFFFF"), critFg, true, true)
+	setColoredStyle(&t.BannerWrn, hlFg, warnFg, true, true)
+	setColoredStyle(&t.Selected, okFg, nil, true, false)
+	setColoredStyle(&t.MultiSelected, multiFg, nil, true, false)
+	setColoredStyle(&t.Muted, mutedFg, nil, false, false)
+	setColoredStyle(&t.Section, sectionFg, nil, true, false)
+	setColoredStyle(&t.Footer, footerFg, nil, false, false)
+	setColoredStyle(&t.BarLow, okFg, nil, false, false)
+	setColoredStyle(&t.BarWarn, warnFg, nil, false, false)
+	setColoredStyle(&t.BarCrit, critFg, nil, false, false)
+	setColoredStyle(&t.BarTrack, trackFg, nil, false, false)
+	setModalBorderStyle(&t.ModalBorder, accent)
+	setColoredStyle(&t.ModalTitle, accent, nil, true, false)
+	setColoredStyle(&t.FieldErr, critFg, nil, true, false)
+	setColoredStyle(&t.LogHighlight, hlFg, hlBg, true, false)
+
+	t.FieldActive = t.ModalTitle
+	t.FieldIdle = t.Footer
+	t.Success = t.Selected
+	t.PausedBadge = t.BannerWrn
+	return t
+}
+
+func (t *Theme) progressStylePtr(percent float64) *lipgloss.Style {
 	switch {
 	case math.IsNaN(percent) || math.IsInf(percent, 0):
-		return t.Muted
+		return &t.Muted
 	case percent > barCritThreshold:
-		return t.BarCrit
+		return &t.BarCrit
 	case percent >= barWarnThreshold:
-		return t.BarWarn
+		return &t.BarWarn
 	default:
-		return t.BarLow
+		return &t.BarLow
 	}
 }
 
-func RenderProgressBar(t Theme, percent float64, width int) string {
+func (t *Theme) ProgressStyle(percent float64) lipgloss.Style {
+	return *OrDefault(t).progressStylePtr(percent)
+}
+
+func RenderProgressBar(t *Theme, percent float64, width int) string {
+	t = OrDefault(t)
 	if width <= 0 {
 		width = DefaultProgressBarWidth
 	}
@@ -163,7 +234,7 @@ func RenderProgressBar(t Theme, percent float64, width int) string {
 	var b strings.Builder
 	b.WriteByte('[')
 	if filled > 0 {
-		b.WriteString(t.ProgressStyle(clamped).Render(strings.Repeat("█", filled)))
+		b.WriteString(t.progressStylePtr(clamped).Render(strings.Repeat("█", filled)))
 	}
 	if empty > 0 {
 		b.WriteString(t.BarTrack.Render(strings.Repeat("░", empty)))

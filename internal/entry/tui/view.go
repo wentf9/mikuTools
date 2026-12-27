@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuitheme"
 	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuiview"
 )
 
@@ -39,7 +40,7 @@ func (m Model) viewSnapshot() tuiview.Snapshot {
 		Section:            sectionForView(m.chrome.activeView),
 		ActiveViewLabelKey: m.chrome.activeView.LabelKey(),
 		Tabs:               tabSpecs,
-		Theme:              m.chrome.theme,
+		Theme:              tuitheme.OrDefault(m.chrome.theme),
 		TotalEvents:        m.telemetry.totalEvents,
 		DroppedEvents:      m.telemetry.droppedEvents,
 		ActiveStreams:      m.telemetry.activeStreams,

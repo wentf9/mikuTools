@@ -7,13 +7,19 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/wentf9/xops-cli/internal/entry/internal/termkit"
 	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuiform"
+	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuitheme"
 	"github.com/wentf9/xops-cli/internal/entry/tui/internal/tuiview"
 	"github.com/wentf9/xops-cli/internal/i18n"
 )
 
 const inputSlotMarker = "__XOPS_FP_INPUT_SLOT__"
 
+func (m Model) resolvedTheme() *tuitheme.Theme {
+	return tuitheme.OrDefault(m.theme)
+}
+
 func (m Model) View() tea.View {
+	m.theme = m.resolvedTheme()
 	loc := m.loc()
 	var b strings.Builder
 	curRow := 0
@@ -66,12 +72,13 @@ func (m Model) renderHeader(loc *i18n.Localizer) string {
 	} else {
 		badge = loc.T(i18n.KeyTUIFilePickerSelectedCount, i18n.Int("count", len(m.selectedOrder)))
 	}
-	return m.theme.Title.Render(termkit.SanitizeDisplay(titleText)) + "  " + m.theme.MultiSelected.Render(badge)
+	th := m.resolvedTheme()
+	return th.Title.Render(termkit.SanitizeDisplay(titleText)) + "  " + th.MultiSelected.Render(badge)
 }
 
 func (m Model) renderPathLine(loc *i18n.Localizer) string {
 	text := loc.T(i18n.KeyTUIFilePickerPathLabel, i18n.BoundStr("dir", termkit.SanitizeDisplay(m.currentDir.String())))
-	return m.theme.Section.Render(tuiview.TruncateColsEllipsis(text, m.width))
+	return m.resolvedTheme().Section.Render(tuiview.TruncateColsEllipsis(text, m.width))
 }
 
 func (m Model) renderInputBar(loc *i18n.Localizer) (line string, cursorX int, hasCursor bool) {
@@ -83,7 +90,7 @@ func (m Model) renderInputBar(loc *i18n.Localizer) (line string, cursorX int, ha
 	default:
 		if q := strings.TrimSpace(m.filterBuf.Text()); q != "" {
 			txt := loc.T(i18n.KeyTUIFilePickerFilterLabel, i18n.BoundStr("query", termkit.SanitizeDisplay(q)))
-			return m.theme.Muted.Render(tuiview.TruncateColsEllipsis(txt, m.width)), 0, false
+			return m.resolvedTheme().Muted.Render(tuiview.TruncateColsEllipsis(txt, m.width)), 0, false
 		}
 		return "", 0, false
 	}
@@ -98,16 +105,18 @@ func (m Model) renderEditableBar(template string, buf termkit.LineBuf) (string, 
 	avail := max(m.width-prefixCols-termkit.StringWidth(suffix), 1)
 	cp := buf
 	visible, col := cp.VisibleWindow(avail)
-	return m.theme.FieldActive.Render(prefix) + visible + m.theme.Muted.Render(suffix), prefixCols + col, true
+	th := m.resolvedTheme()
+	return th.FieldActive.Render(prefix) + visible + th.Muted.Render(suffix), prefixCols + col, true
 }
 
 func (m Model) renderEntries(loc *i18n.Localizer) string {
 	vis := m.VisibleEntries()
 	if len(vis) == 0 {
+		th := m.resolvedTheme()
 		if strings.TrimSpace(m.filterBuf.Text()) != "" {
-			return m.theme.Muted.Render("  " + loc.T(i18n.KeyTUIFilePickerNoMatch))
+			return th.Muted.Render("  " + loc.T(i18n.KeyTUIFilePickerNoMatch))
 		}
-		return m.theme.Muted.Render("  " + loc.T(i18n.KeyTUIFilePickerEmptyDir))
+		return th.Muted.Render("  " + loc.T(i18n.KeyTUIFilePickerEmptyDir))
 	}
 	maxRows := m.listRows()
 	cur := tuiform.ClampIndex(m.cursor, len(vis))
@@ -157,30 +166,32 @@ func (m Model) renderEntryRow(loc *i18n.Localizer, e Entry, isCurrent bool) stri
 	nameBudget := max(m.width-defaultFileSizeWidth-10, 16)
 	displayName := tuiview.TruncateColsEllipsis(safeName, nameBudget)
 	row := fmt.Sprintf("%s %s %-*s %*s", pointer, check, nameBudget, displayName, defaultFileSizeWidth, meta)
+	th := m.resolvedTheme()
 	switch {
 	case isCurrent:
-		return m.theme.Selected.Render(row)
+		return th.Selected.Render(row)
 	case isSelected:
-		return m.theme.MultiSelected.Render(row)
+		return th.MultiSelected.Render(row)
 	case !e.IsRegular() && !e.IsDir():
-		return m.theme.Muted.Render(row)
+		return th.Muted.Render(row)
 	default:
 		return row
 	}
 }
 
 func (m Model) renderFooter(loc *i18n.Localizer) string {
+	th := m.resolvedTheme()
 	status := loc.Render(m.statusMsg)
 	if m.lastErr != nil {
-		status = m.theme.FieldErr.Render(loc.T(i18n.KeyTUIFooterErrPrefix, i18n.BoundStr("err", loc.RenderError(m.lastErr))))
+		status = th.FieldErr.Render(loc.T(i18n.KeyTUIFooterErrPrefix, i18n.BoundStr("err", loc.RenderError(m.lastErr))))
 	} else {
-		status = m.theme.Footer.Render(tuiview.TruncateColsEllipsis(status, m.width))
+		status = th.Footer.Render(tuiview.TruncateColsEllipsis(status, m.width))
 	}
 	hintKey := i18n.KeyTUIFilePickerHintSingle
 	if m.multiSelect {
 		hintKey = i18n.KeyTUIFilePickerHintMulti
 	}
-	hint := m.theme.Muted.Render(tuiview.TruncateColsEllipsis(loc.T(hintKey), m.width))
+	hint := th.Muted.Render(tuiview.TruncateColsEllipsis(loc.T(hintKey), m.width))
 	return status + "\n" + hint
 }
 
