@@ -5,11 +5,16 @@ import (
 
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	uccred "github.com/wentf9/xops-cli/core/internal/usecase/credential"
-	ucinv "github.com/wentf9/xops-cli/core/internal/usecase/inventory"
 )
 
 func (f *VaultFacade) InspectVault(ctx context.Context, req VaultInspectRequest) (VaultInspectReport, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).InspectVault, req)
+	var out VaultInspectReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.InspectVault(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) RewrapVault(
@@ -19,19 +24,33 @@ func (f *VaultFacade) RewrapVault(
 	//xops:borrowed
 	newPass *secret.SecretBox,
 ) (VaultRewrapCallResult, error) {
-	return runCredOp(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) (VaultRewrapCallResult, error) {
-		return svc.RewrapVault(c, req, currentPass, newPass)
+	var out VaultRewrapCallResult
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.RewrapVault(c, req, currentPass, newPass)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *VaultFacade) RewrapVaultFromBytes(ctx context.Context, req VaultRewrapCallRequest, currentRaw, newRaw []byte) (VaultRewrapCallResult, error) {
-	return runCredOp(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) (VaultRewrapCallResult, error) {
-		return svc.RewrapVaultFromBytes(c, req, currentRaw, newRaw)
+	var out VaultRewrapCallResult
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.RewrapVaultFromBytes(c, req, currentRaw, newRaw)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *VaultFacade) RewrapVaultInteractive(ctx context.Context, req InteractiveVaultRewrapRequest) (VaultRewrapCallResult, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).RewrapVaultInteractive, req)
+	var out VaultRewrapCallResult
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.RewrapVaultInteractive(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) ReencryptVault(
@@ -39,39 +58,83 @@ func (f *VaultFacade) ReencryptVault(
 	//xops:borrowed
 	pass *secret.SecretBox,
 ) (VaultReencryptReport, error) {
-	return runCredOp(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) (VaultReencryptReport, error) {
-		return svc.ReencryptVault(c, req, pass)
+	var out VaultReencryptReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.ReencryptVault(c, req, pass)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *VaultFacade) ReencryptVaultFromBytes(ctx context.Context, req VaultReencryptCallRequest, rawPass []byte) (VaultReencryptReport, error) {
-	return runCredOp(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) (VaultReencryptReport, error) {
-		return svc.ReencryptVaultFromBytes(c, req, rawPass)
+	var out VaultReencryptReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.ReencryptVaultFromBytes(c, req, rawPass)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *VaultFacade) ReencryptVaultInteractive(ctx context.Context, req InteractiveVaultReencryptRequest) (VaultReencryptReport, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).ReencryptVaultInteractive, req)
+	var out VaultReencryptReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.ReencryptVaultInteractive(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) CloneVault(ctx context.Context, req VaultCloneCallRequest) (VaultCloneReport, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).CloneVault, req)
+	var out VaultCloneReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.CloneVault(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) RestoreVault(ctx context.Context, req VaultRestoreCallRequest) (VaultRestoreReport, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).RestoreVault, req)
+	var out VaultRestoreReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.RestoreVault(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) PruneVault(ctx context.Context, req VaultPruneCallRequest) (VaultPruneReport, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).PruneVault, req)
+	var out VaultPruneReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.PruneVault(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) MigrateSecrets(ctx context.Context, req MigrateSecretsRequest) (MigrateSecretsResult, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).MigrateSecrets, req)
+	var out MigrateSecretsResult
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.MigrateSecrets(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) DoctorFix(ctx context.Context, req DoctorFixRequest) (DoctorFixReport, error) {
-	return callCred(f.engine(), ctx, req.OperationStream, (*uccred.Service).DoctorFix, req)
+	var out DoctorFixReport
+	err := runCredOpErr(f.engine(), ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.DoctorFix(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *VaultFacade) EnrollTOTP(
@@ -80,18 +143,33 @@ func (f *VaultFacade) EnrollTOTP(
 	seed *secret.SecretBox,
 ) (EnrollTOTPResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (EnrollTOTPResult, error) {
-		return e.inventory.EnrollTOTP(c, req, seed)
+	var out EnrollTOTPResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.EnrollTOTP(c, req, seed)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *VaultFacade) EnrollTOTPFromBytes(ctx context.Context, req EnrollTOTPRequest, rawSeed []byte) (EnrollTOTPResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (EnrollTOTPResult, error) {
-		return e.inventory.EnrollTOTPFromBytes(c, req, rawSeed)
+	var out EnrollTOTPResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.EnrollTOTPFromBytes(c, req, rawSeed)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *VaultFacade) EnrollChallenge(ctx context.Context, req EnrollChallengeRequest) (EnrollChallengeResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).EnrollChallenge, req)
+	e := f.engine()
+	var out EnrollChallengeResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.EnrollChallenge(c, req)
+		return rErr
+	})
+	return out, err
 }

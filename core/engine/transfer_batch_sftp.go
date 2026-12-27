@@ -13,15 +13,16 @@ import (
 func (f *TransferFacade) BatchSCPUpload(ctx context.Context, req BatchSCPUploadRequest) (BatchSCPUploadReport, error) {
 	defer engineutil.CloseOpStreams(req.OperationStream, req.NodeStreams)
 	e := f.engine()
-	return runOp(e, ctx, func(c context.Context) (BatchSCPUploadReport, error) {
+	var out BatchSCPUploadReport
+	err := runOpErr(e, ctx, func(c context.Context) error {
 		targets, err := engineutil.ToBatchSCPTargets(req.Targets, req.Privilege)
 		if err != nil {
-			return BatchSCPUploadReport{}, err
+			return err
 		}
 		if uErr := e.ensureBatchSCPVaultsUnlockedInteractive(c, req.Targets, targets, req.Privilege, req.Approver); uErr != nil {
-			return BatchSCPUploadReport{}, uErr
+			return uErr
 		}
-		return e.transfer.BatchSCPUpload(c, uctrans.BatchSCPUploadRequest{
+		out, err = e.transfer.BatchSCPUpload(c, uctrans.BatchSCPUploadRequest{
 			Targets: targets, Source: req.Source, RemoteDest: req.RemoteDest,
 			Recursive: req.Recursive, ExpandIntoDir: req.ExpandIntoDir, NoClobber: req.NoClobber,
 			OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
@@ -32,36 +33,39 @@ func (f *TransferFacade) BatchSCPUpload(ctx context.Context, req BatchSCPUploadR
 			FailFast: req.FailFast, Privilege: req.Privilege,
 			Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream, NodeStreams: req.NodeStreams,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *TransferFacade) RelayRemoteTransfer(ctx context.Context, req RelayRemoteTransferRequest) (RelayRemoteTransferResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (RelayRemoteTransferResult, error) {
+	var out RelayRemoteTransferResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
 		src, err := e.resolveTargetInput(c, req.SrcTarget)
 		if err != nil {
-			return RelayRemoteTransferResult{}, err
+			return err
 		}
 		dst, err := e.resolveTargetInput(c, req.DstTarget)
 		if err != nil {
-			return RelayRemoteTransferResult{}, err
+			return err
 		}
 		srcPriv := engineutil.InheritTransferPrivilege(req.SrcPrivilege, src)
 		dstPriv := engineutil.InheritTransferPrivilege(req.DstPrivilege, dst)
 		if e.canPreUnlockInteractive() {
 			srcStores, sErr := e.collectTargetUnlockStores(c, src, false, engineutil.ResolveTransferPrivilegeUnlockRef(src, srcPriv), req.SrcPrivilege.PasswordRef)
 			if sErr != nil {
-				return RelayRemoteTransferResult{}, sErr
+				return sErr
 			}
 			dstStores, dErr := e.collectTargetUnlockStores(c, dst, false, engineutil.ResolveTransferPrivilegeUnlockRef(dst, dstPriv), req.DstPrivilege.PasswordRef)
 			if dErr != nil {
-				return RelayRemoteTransferResult{}, dErr
+				return dErr
 			}
 			if uErr := e.ensureStoresUnlockedInteractive(c, engineutil.MergeSecretStores(srcStores, dstStores), req.Approver); uErr != nil {
-				return RelayRemoteTransferResult{}, uErr
+				return uErr
 			}
 		}
-		return e.transfer.RelayRemoteTransfer(c, uctrans.RelayRemoteTransferRequest{
+		out, err = e.transfer.RelayRemoteTransfer(c, uctrans.RelayRemoteTransferRequest{
 			SrcPlan: src.Plan(), SrcNodeID: src.NodeID(), SrcPath: req.SrcPath, SrcPrivilege: srcPriv,
 			DstPlan: dst.Plan(), DstNodeID: dst.NodeID(), DstPath: req.DstPath, DstPrivilege: dstPriv,
 			Recursive: req.Recursive, ExpandIntoDir: req.ExpandIntoDir, NoClobber: req.NoClobber,
@@ -70,74 +74,98 @@ func (f *TransferFacade) RelayRemoteTransfer(ctx context.Context, req RelayRemot
 			ChunkSize: req.ChunkSize, MaxFiles: req.MaxFiles, MaxTotalBytes: req.MaxTotalBytes,
 			ExpectedDigest: req.ExpectedDigest, Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *TransferFacade) CopyRemoteFile(ctx context.Context, req CopyRemoteFileRequest) (CopyRemoteFileResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (CopyRemoteFileResult, error) {
-		return e.transfer.CopyRemoteFile(c, uctrans.CopyRemoteFileRequest{
+	var out CopyRemoteFileResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.CopyRemoteFile(c, uctrans.CopyRemoteFileRequest{
 			CallBase: b, SrcPath: req.SrcPath, DstPath: req.DstPath,
 			NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
 			PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes,
 			ChunkSize: req.ChunkSize, ExpectedAnchor: req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) StatTree(ctx context.Context, req RemoteStatTreeRequest) (StatTreeResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (StatTreeResult, error) {
-		return e.transfer.StatTree(c, uctrans.StatTreeRequest{
+	var out StatTreeResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.StatTree(c, uctrans.StatTreeRequest{
 			CallBase: b, Path: req.Path, FollowSymlinks: req.FollowSymlinks,
 			TreeDepth: req.TreeDepth, MaxEntries: req.MaxEntries, IgnorePatterns: req.IgnorePatterns,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) RemoveRemoteTree(ctx context.Context, req RemoveRemoteTreeRequest) (RemoveTreeResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (RemoveTreeResult, error) {
-		return e.transfer.RemoveTree(c, uctrans.RemoveTreeRequest{CallBase: b, Path: req.Path, MaxEntries: req.MaxEntries})
+	var out RemoveTreeResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.RemoveTree(c, uctrans.RemoveTreeRequest{CallBase: b, Path: req.Path, MaxEntries: req.MaxEntries})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) CopyRemoteTree(ctx context.Context, req CopyRemoteTreeRequest) (CopyTreeResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (CopyTreeResult, error) {
-		return e.transfer.CopyTree(c, uctrans.CopyRemoteTreeRequest{
+	var out CopyTreeResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.CopyTree(c, uctrans.CopyRemoteTreeRequest{
 			CallBase: b, SrcPath: req.SrcPath, DstPath: req.DstPath, ExpandIntoDir: req.ExpandIntoDir,
 			NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
 			PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes,
 			SymlinkPolicy: req.SymlinkPolicy, ChunkSize: req.ChunkSize, MaxFiles: req.MaxFiles,
 			MaxTotalBytes: req.MaxTotalBytes, ExpectedAnchor: req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) LocalFsOp(ctx context.Context, req LocalFsOpRequest) (LocalFsOpResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (LocalFsOpResult, error) {
+	var out LocalFsOpResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
 		if e.isMCPSandboxRestricted() {
-			return e.mcpTransfer.LocalFsOp(c, req)
+			out, rErr = e.mcpTransfer.LocalFsOp(c, req)
+			return rErr
 		}
-		return e.transfer.LocalFsOp(c, req)
+		out, rErr = e.transfer.LocalFsOp(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) OpenSFTPSession(ctx context.Context, req OpenSFTPSessionRequest) (*SFTPSession, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (res *SFTPSession, err error) {
+	var out *SFTPSession
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) (err error) {
 		if e.isMCPSandboxRestricted() || !req.ExplicitCLI {
-			return nil, domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "open_sftp_session"))
+			return domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "open_sftp_session"))
 		}
 		kaInterval, err := engineutil.ResolveOptionalPosDuration(req.KeepAliveInterval, "KeepAliveInterval")
 		if err != nil {
-			return nil, err
+			return err
 		}
 		resolved, err := e.resolveTargetInput(c, req.TargetInput)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		effPriv := engineutil.InheritTransferPrivilege(req.Privilege, resolved)
 		if uErr := e.ensureTargetVaultsUnlockedInteractive(
@@ -148,7 +176,7 @@ func (f *TransferFacade) OpenSFTPSession(ctx context.Context, req OpenSFTPSessio
 			engineutil.ResolveTransferPrivilegeUnlockRef(resolved, effPriv),
 			req.Privilege.PasswordRef,
 		); uErr != nil {
-			return nil, uErr
+			return uErr
 		}
 		remCtx, remFinish, remErr := e.remember.BeginOp(c, assembly.RememberOpSpec{
 			Resolved: resolved, CLIOptions: req.CLIOptions, ModeOverride: req.RememberMode,
@@ -156,7 +184,7 @@ func (f *TransferFacade) OpenSFTPSession(ctx context.Context, req OpenSFTPSessio
 			Alias:               req.RememberAlias, Approver: req.Approver, Stream: req.OperationStream,
 		})
 		if remErr != nil {
-			return nil, remErr
+			return remErr
 		}
 		defer func() { remFinish(err == nil) }()
 		lease, err := e.transfer.OpenSFTPSession(remCtx, uctrans.OpenSFTPSessionRequest{
@@ -169,10 +197,12 @@ func (f *TransferFacade) OpenSFTPSession(ctx context.Context, req OpenSFTPSessio
 			KeepAliveCountMax: req.KeepAliveCountMax,
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return e.wrapAndRegisterSFTPSession(resolved, effPriv, lease)
+		out, err = e.wrapAndRegisterSFTPSession(resolved, effPriv, lease)
+		return err
 	})
+	return out, err
 }
 
 func (e *Engine) wrapAndRegisterSFTPSession(resolved ResolvedTarget, priv TransferPrivilegeOptions, lease uctrans.SFTPSessionLease) (*SFTPSession, error) {

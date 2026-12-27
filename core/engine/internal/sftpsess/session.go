@@ -237,39 +237,22 @@ func (s *Session) callBase(req engineutil.CallOptions) uctrans.CallBase {
 }
 
 //xops:syncclosure
-func runSessionTrans[T any](
-	s *Session,
-	ctx context.Context,
-	opts engineutil.CallOptions,
-	fn func(context.Context, uctrans.CallBase) (T, error),
-) (T, error) {
-	defer engineutil.CloseStreamIfNonNil(opts.OperationStream)
-	if err := s.checkOpenCtx(ctx); err != nil {
-		return algebraic.Zero[T](), err
-	}
-	var out T
-	err := s.deps.RunOp(ctx, func(runCtx context.Context) error {
-		if s.closed.Load() {
-			return closedSessionErr()
-		}
-		var rErr error
-		out, rErr = fn(runCtx, s.callBase(opts))
-		return rErr
-	})
-	return out, err
-}
-
-//xops:syncclosure
 func runSessionTransErr(
 	s *Session,
 	ctx context.Context,
 	opts engineutil.CallOptions,
 	fn func(context.Context, uctrans.CallBase) error,
 ) error {
-	_, err := runSessionTrans(s, ctx, opts, func(c context.Context, b uctrans.CallBase) (struct{}, error) {
-		return struct{}{}, fn(c, b)
+	defer engineutil.CloseStreamIfNonNil(opts.OperationStream)
+	if err := s.checkOpenCtx(ctx); err != nil {
+		return err
+	}
+	return s.deps.RunOp(ctx, func(runCtx context.Context) error {
+		if s.closed.Load() {
+			return closedSessionErr()
+		}
+		return fn(runCtx, s.callBase(opts))
 	})
-	return err
 }
 
 func closedSessionErr() error {

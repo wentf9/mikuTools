@@ -88,7 +88,13 @@ func (p *Projection) Snapshot() ProjectionSnapshot {
 }
 
 func (p *Projection) WaitUpdate(ctx context.Context, sinceVersion uint64) (ProjectionSnapshot, error) {
-	return runChildVal(p != nil && p.valid, ErrProjectionNotInitialized, func() (ProjectionSnapshot, error) { return p.inner.WaitUpdate(ctx, sinceVersion) })
+	var out ProjectionSnapshot
+	err := runChildErr(p != nil && p.valid, ErrProjectionNotInitialized, func() error {
+		var rErr error
+		out, rErr = p.inner.WaitUpdate(ctx, sinceVersion)
+		return rErr
+	})
+	return out, err
 }
 
 func (p *Projection) Close() error {
@@ -137,7 +143,13 @@ func (e *Engine) NewMCPServer(cfg MCPConfig) (*MCPServer, error) {
 }
 
 func (s *MCPServer) Prepare(ctx context.Context) (MCPStartupReport, error) {
-	return runChildVal(s != nil && s.valid, ErrMCPServerNotInitialized, func() (MCPStartupReport, error) { return s.inner.Prepare(ctx) })
+	var out MCPStartupReport
+	err := runChildErr(s != nil && s.valid, ErrMCPServerNotInitialized, func() error {
+		var rErr error
+		out, rErr = s.inner.Prepare(ctx)
+		return rErr
+	})
+	return out, err
 }
 
 func (s *MCPServer) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -145,7 +157,12 @@ func (s *MCPServer) ServeStdio(ctx context.Context, in io.Reader, out io.Writer)
 }
 
 func (s *MCPServer) ListenHTTP(ctx context.Context, addr string) (net.Listener, error) {
-	ln, err := runChildVal(s != nil && s.valid, ErrMCPServerNotInitialized, func() (net.Listener, error) { return s.inner.ListenHTTP(ctx, addr) })
+	var ln net.Listener
+	err := runChildErr(s != nil && s.valid, ErrMCPServerNotInitialized, func() error {
+		var rErr error
+		ln, rErr = s.inner.ListenHTTP(ctx, addr)
+		return rErr
+	})
 	return ln, engineutil.MapMCPError(err)
 }
 
@@ -211,15 +228,9 @@ func ResolveMCPEnabledTools(raw []string) ([]string, error) {
 }
 
 //xops:syncclosure
-func runChildVal[T any](ready bool, notInitErr error, fn func() (T, error)) (T, error) {
-	if !ready {
-		return algebraic.Zero[T](), notInitErr
-	}
-	return mapRes(fn())
-}
-
-//xops:syncclosure
 func runChildErr(ready bool, notInitErr error, fn func() error) error {
-	_, err := runChildVal(ready, notInitErr, func() (struct{}, error) { return struct{}{}, fn() })
-	return err
+	if !ready {
+		return notInitErr
+	}
+	return mapEngineError(fn())
 }

@@ -42,7 +42,7 @@ func (s *Service) OpenSFTPSession(ctx context.Context, req OpenSFTPSessionReques
 		defaultRisk: security.RiskSafe, summary: "sftp open_session " + nodeID,
 	}
 	var openedLease SFTPSessionLease
-	lease, err := runAuthorizedVal[security.CapFileRead](ctx, s, spec, func(authCtx context.Context, auth gate.Authorized[security.CapFileRead], _ *xfrcore.Emitter) (SFTPSessionLease, error) {
+	err := runAuthorized[security.CapFileRead](ctx, s, spec, func(authCtx context.Context, auth gate.Authorized[security.CapFileRead], _ *xfrcore.Emitter) error {
 		l, openErr := xfrsess.Open(authCtx, s.pool, s.privPorts(), s.clock, auth.Binding(), xfrsess.OpenParams{
 			Plan: req.Plan, TargetHop: hop, NodeID: nodeID, Privilege: resolvedPriv,
 			KeepAliveInterval: kaInterval, KeepAliveCountMax: kaCount,
@@ -51,7 +51,7 @@ func (s *Service) OpenSFTPSession(ctx context.Context, req OpenSFTPSessionReques
 		if openErr == nil {
 			openedLease = l
 		}
-		return l, openErr
+		return openErr
 	})
 	if err != nil {
 		if openedLease.IsValid() {
@@ -59,7 +59,7 @@ func (s *Service) OpenSFTPSession(ctx context.Context, req OpenSFTPSessionReques
 		}
 		return algebraic.Zero[SFTPSessionLease](), err
 	}
-	return lease, nil
+	return openedLease, nil
 }
 
 func (s *Service) CloseSFTPSession(ctx context.Context, handle SFTPSessionHandle) error {

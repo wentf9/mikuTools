@@ -9,8 +9,10 @@ import (
 
 func (f *ObservabilityFacade) StreamMetrics(ctx context.Context, req MetricsStreamRequest) (MetricsStreamResult, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (MetricsStreamResult, error) {
-		return e.observability.StreamMetrics(c, ucobs.MetricsStreamRequest{
+	var out MetricsStreamResult
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.observability.StreamMetrics(c, ucobs.MetricsStreamRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			Profile:         req.Profile,
@@ -24,13 +26,17 @@ func (f *ObservabilityFacade) StreamMetrics(ctx context.Context, req MetricsStre
 			Approver:        req.Approver,
 			OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *ObservabilityFacade) StreamLogs(ctx context.Context, req LogStreamRequest) (LogStreamResult, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (LogStreamResult, error) {
-		return e.observability.StreamLogs(c, ucobs.LogStreamRequest{
+	var out LogStreamResult
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.observability.StreamLogs(c, ucobs.LogStreamRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			Profile:         req.Profile,
@@ -44,13 +50,17 @@ func (f *ObservabilityFacade) StreamLogs(ctx context.Context, req LogStreamReque
 			Approver:        req.Approver,
 			OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *ObservabilityFacade) ExecuteGUI(ctx context.Context, req GUIExecRequest) (GUIExecResult, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (GUIExecResult, error) {
-		return e.observability.ExecuteGUI(c, ucobs.GUIExecRequest{
+	var out GUIExecResult
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.observability.ExecuteGUI(c, ucobs.GUIExecRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			Profile:         req.Profile,
@@ -61,13 +71,17 @@ func (f *ObservabilityFacade) ExecuteGUI(ctx context.Context, req GUIExecRequest
 			Approver:        req.Approver,
 			OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *ObservabilityFacade) OpenGUISession(ctx context.Context, req OpenGUISessionRequest) (GUISessionInfo, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (GUISessionInfo, error) {
-		return e.observability.OpenGUISession(c, ucobs.OpenGUISessionRequest{
+	var out GUISessionInfo
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.observability.OpenGUISession(c, ucobs.OpenGUISessionRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			Spec:            req.Spec,
@@ -75,12 +89,20 @@ func (f *ObservabilityFacade) OpenGUISession(ctx context.Context, req OpenGUISes
 			Approver:        req.Approver,
 			OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *ObservabilityFacade) InspectGUISession(ctx context.Context, handle plan.ManagedHandle[plan.KindTunnel]) (GUISessionStatus, error) {
 	e := f.engine()
-	return runOp(e, ctx, func(c context.Context) (GUISessionStatus, error) { return e.observability.InspectGUISession(c, handle) })
+	var out GUISessionStatus
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.observability.InspectGUISession(c, handle)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *ObservabilityFacade) CloseGUISession(ctx context.Context, handle plan.ManagedHandle[plan.KindTunnel]) error {
@@ -90,11 +112,15 @@ func (f *ObservabilityFacade) CloseGUISession(ctx context.Context, handle plan.M
 
 func (f *ObservabilityFacade) ListDockerContainers(ctx context.Context, req ListDockerContainersRequest) (ListDockerContainersResult, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (ListDockerContainersResult, error) {
-		return e.observability.ListDockerContainers(c, ucobs.ListDockerContainersRequest{
+	var out ListDockerContainersResult
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.observability.ListDockerContainers(c, ucobs.ListDockerContainersRequest{
 			Plan: r.Plan(), NodeID: r.NodeID(), IncludeStopped: req.IncludeStopped,
 			MaxContainers: req.MaxContainers, Profile: req.Profile, Timeout: req.Timeout,
 			Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }

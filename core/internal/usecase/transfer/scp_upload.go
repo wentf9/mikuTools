@@ -56,18 +56,22 @@ func (s *Service) SCPUpload(ctx context.Context, req SCPUploadRequest) (SCPUploa
 		expandBase: expandBase, defaultRisk: security.RiskModerate,
 		summary: "scp upload -> " + req.RemoteDest.String(), canonicalize: true,
 	}
-	return runAuthorizedRemoteFS[security.CapTransfer](ctx, s, spec, func(
+	var out SCPUploadResult
+	err = runAuthorizedRemoteFS[security.CapTransfer](ctx, s, spec, func(
 		opCtx context.Context,
 		auth gate.Authorized[security.CapTransfer],
 		rfs ports.RemoteFSPort,
 		emitter *xfrcore.Emitter,
-	) (SCPUploadResult, error) {
+	) (rErr error) {
 		params.transferID, params.startedAt = auth.OperationID(), s.clock.Now().UTC().Round(0)
 		if req.Recursive {
-			return s.executeRecursiveSCPUpload(opCtx, auth.Binding(), rfs, emitter, params)
+			out, rErr = s.executeRecursiveSCPUpload(opCtx, auth.Binding(), rfs, emitter, params)
+			return rErr
 		}
-		return s.executeSingleSCPUpload(opCtx, auth.Binding(), rfs, emitter, params)
+		out, rErr = s.executeSingleSCPUpload(opCtx, auth.Binding(), rfs, emitter, params)
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Service) executeSingleSCPUpload(ctx context.Context, binding security.OperationBinding, rfs ports.RemoteFSPort, emitter *xfrcore.Emitter, params uploadExecParams) (SCPUploadResult, error) {

@@ -17,14 +17,6 @@ import (
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
-func callSess[A, R any](e *Engine, ctx context.Context, fn func(*ucsess.Service, context.Context, A) (R, error), arg A) (R, error) {
-	return runOp(e, ctx, func(c context.Context) (R, error) { return fn(e.session, c, arg) })
-}
-
-func callSessErr[A any](e *Engine, ctx context.Context, fn func(*ucsess.Service, context.Context, A) error, arg A) error {
-	return runOpErr(e, ctx, func(c context.Context) error { return fn(e.session, c, arg) })
-}
-
 func (f *SessionFacade) CanSuspendProcessGroup() (security.Verdict, error) {
 	e := f.engine()
 	if e == nil || !e.initialized {
@@ -70,20 +62,24 @@ func buildSessionPrivilegeExecRequest(resolved ResolvedTarget, ttyMode ucsess.Re
 // 与零隐式提权的 Exec 不同，ExecPrivileged 在未指定 Method 时回退节点提权策略，且 sudo/doas 无独立口令时回退登录密码引用。
 func (f *SessionFacade) ExecPrivileged(ctx context.Context, req PrivilegeExecRequest) (execution.ExecutionOutcome, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (res execution.ExecutionOutcome, err error) {
+	var out execution.ExecutionOutcome
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) (err error) {
 		ttyMode, err := engineutil.RequestTTYToSession(req.RequestTTY)
 		if err != nil {
-			return notStartedOutcome(execution.StartPhaseValidate, "invalid_request_tty", err), err
+			out = notStartedOutcome(execution.StartPhaseValidate, "invalid_request_tty", err)
+			return err
 		}
 		resolved, err := e.resolveTargetInput(c, req.TargetInput)
 		if err != nil {
 			err = mapEngineError(err)
-			return notStartedOutcome(execution.StartPhaseValidate, "resolve_target_failed", err), err
+			out = notStartedOutcome(execution.StartPhaseValidate, "resolve_target_failed", err)
+			return err
 		}
 		effPrivPassRef := engineutil.ResolvePrivilegeExecUnlockRef(resolved, req.Policy, req.UseNodePrivilegeDefault, req.Privilege, req.PasswordRef, req.PromptMode)
 		if uErr := e.ensureTargetVaultsUnlockedInteractive(c, resolved, false, req.Approver, effPrivPassRef); uErr != nil {
 			uErr = mapEngineError(uErr)
-			return notStartedOutcome(execution.StartPhaseValidate, "vault_unlock_failed", uErr), uErr
+			out = notStartedOutcome(execution.StartPhaseValidate, "vault_unlock_failed", uErr)
+			return uErr
 		}
 		remCtx, remFinish, remErr := e.remember.BeginOp(c, assembly.RememberOpSpec{
 			Resolved: resolved, CLIOptions: req.CLIOptions, ModeOverride: req.RememberMode,
@@ -91,29 +87,36 @@ func (f *SessionFacade) ExecPrivileged(ctx context.Context, req PrivilegeExecReq
 			Alias:               req.RememberAlias, Approver: req.Approver, Stream: req.OperationStream,
 		})
 		if remErr != nil {
-			return notStartedOutcome(execution.StartPhaseValidate, "invalid_remember_options", remErr), remErr
+			out = notStartedOutcome(execution.StartPhaseValidate, "invalid_remember_options", remErr)
+			return remErr
 		}
 		defer func() { remFinish(err == nil) }()
-		return e.session.ExecPrivileged(remCtx, buildSessionPrivilegeExecRequest(resolved, ttyMode, req))
+		out, err = e.session.ExecPrivileged(remCtx, buildSessionPrivilegeExecRequest(resolved, ttyMode, req))
+		return err
 	})
+	return out, err
 }
 
 func (f *SessionFacade) ExecPrivilegedWithSpill(ctx context.Context, req PrivilegeExecRequest, spill RemoteSpillSpec) (ExecSpillResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (res ExecSpillResult, err error) {
+	var out ExecSpillResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) (err error) {
 		ttyMode, err := engineutil.RequestTTYToSession(req.RequestTTY)
 		if err != nil {
-			return ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "invalid_request_tty", err)}, err
+			out = ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "invalid_request_tty", err)}
+			return err
 		}
 		resolved, err := e.resolveTargetInput(c, req.TargetInput)
 		if err != nil {
 			err = mapEngineError(err)
-			return ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "resolve_target_failed", err)}, err
+			out = ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "resolve_target_failed", err)}
+			return err
 		}
 		effPrivPassRef := engineutil.ResolvePrivilegeExecUnlockRef(resolved, req.Policy, req.UseNodePrivilegeDefault, req.Privilege, req.PasswordRef, req.PromptMode)
 		if uErr := e.ensureTargetVaultsUnlockedInteractive(c, resolved, false, req.Approver, effPrivPassRef); uErr != nil {
 			uErr = mapEngineError(uErr)
-			return ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "vault_unlock_failed", uErr)}, uErr
+			out = ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "vault_unlock_failed", uErr)}
+			return uErr
 		}
 		remCtx, remFinish, remErr := e.remember.BeginOp(c, assembly.RememberOpSpec{
 			Resolved: resolved, CLIOptions: req.CLIOptions, ModeOverride: req.RememberMode,
@@ -121,27 +124,36 @@ func (f *SessionFacade) ExecPrivilegedWithSpill(ctx context.Context, req Privile
 			Alias:               req.RememberAlias, Approver: req.Approver, Stream: req.OperationStream,
 		})
 		if remErr != nil {
-			return ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "invalid_remember_options", remErr)}, remErr
+			out = ExecSpillResult{Outcome: notStartedOutcome(execution.StartPhaseValidate, "invalid_remember_options", remErr)}
+			return remErr
 		}
 		defer func() { remFinish(err == nil) }()
-		return e.session.ExecPrivilegedWithSpill(remCtx, buildSessionPrivilegeExecRequest(resolved, ttyMode, req), spill)
+		out, err = e.session.ExecPrivilegedWithSpill(remCtx, buildSessionPrivilegeExecRequest(resolved, ttyMode, req), spill)
+		return err
 	})
+	return out, err
 }
 
 func (f *SessionFacade) ProbePrivilegeMethod(ctx context.Context, req ProbeShellRequest) (PrivilegeMethod, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (PrivilegeMethod, error) {
-		return e.session.ProbePrivilegeMethod(c, ucsess.ProbeShellRequest{
+	var out PrivilegeMethod
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.ProbePrivilegeMethod(c, ucsess.ProbeShellRequest{
 			Plan: r.Plan(), NodeID: r.NodeID(), Timeout: req.Timeout,
 			Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) ProbeShell(ctx context.Context, req ProbeShellRequest) (ShellProbeResult, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (ShellProbeResult, error) {
-		return e.session.ProbeShell(c, ucsess.ProbeShellRequest{
+	var out ShellProbeResult
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.ProbeShell(c, ucsess.ProbeShellRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			Timeout:         req.Timeout,
@@ -149,13 +161,17 @@ func (f *SessionFacade) ProbeShell(ctx context.Context, req ProbeShellRequest) (
 			Approver:        req.Approver,
 			OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) OpenPTY(ctx context.Context, req OpenPTYRequest) (plan.ManagedHandle[plan.KindPTY], error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (plan.ManagedHandle[plan.KindPTY], error) {
-		return e.session.OpenPTY(c, ucsess.OpenPTYRequest{
+	var out plan.ManagedHandle[plan.KindPTY]
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.OpenPTY(c, ucsess.OpenPTYRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			Term:            req.Term,
@@ -165,16 +181,31 @@ func (f *SessionFacade) OpenPTY(ctx context.Context, req OpenPTYRequest) (plan.M
 			Approver:        req.Approver,
 			OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) ReadPTY(ctx context.Context, req PTYReadRequest) (PTYReadResult, error) {
-	return callSess(f.engine(), ctx, (*ucsess.Service).ReadPTY, req)
+	e := f.engine()
+	var out PTYReadResult
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.session.ReadPTY(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *SessionFacade) WritePTY(ctx context.Context, handle plan.ManagedHandle[plan.KindPTY], data []byte) (int, error) {
 	e := f.engine()
-	return runOp(e, ctx, func(c context.Context) (int, error) { return e.session.WritePTY(c, handle, data) })
+	var out int
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.session.WritePTY(c, handle, data)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *SessionFacade) ResizePTY(ctx context.Context, handle plan.ManagedHandle[plan.KindPTY], size TerminalSize) error {
@@ -188,29 +219,42 @@ func (f *SessionFacade) SignalPTY(ctx context.Context, handle plan.ManagedHandle
 }
 
 func (f *SessionFacade) InspectPTY(ctx context.Context, handle plan.ManagedHandle[plan.KindPTY]) (PTYStatus, error) {
-	return callSess(f.engine(), ctx, (*ucsess.Service).InspectPTY, handle)
+	e := f.engine()
+	var out PTYStatus
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.session.InspectPTY(c, handle)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *SessionFacade) ClosePTY(ctx context.Context, handle plan.ManagedHandle[plan.KindPTY]) error {
-	return callSessErr(f.engine(), ctx, (*ucsess.Service).ClosePTY, handle)
+	e := f.engine()
+	return runOpErr(e, ctx, func(c context.Context) error { return e.session.ClosePTY(c, handle) })
 }
 
 func (f *SessionFacade) StartForward(ctx context.Context, req StartForwardRequest) (ForwardInfo, error) {
 	e := f.engine()
-	return runTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (ForwardInfo, error) {
-		return e.session.StartForward(c, ucsess.StartForwardRequest{
+	var out ForwardInfo
+	err := runTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.StartForward(c, ucsess.StartForwardRequest{
 			Plan: r.Plan(), Spec: req.Spec, BindOptions: req.BindOptions,
 			NodeID: r.NodeID(), Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 // 须显式置 ExplicitCLI=true；硬错误或 ExitOnForwardFailure==true 时原子回滚，否则运行期绑定失败记录于 Failed()。
 func (f *SessionFacade) ActivateSSHPolicyForwards(ctx context.Context, req ActivateSSHForwardsRequest) (SSHForwardsActivationResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (res SSHForwardsActivationResult, err error) {
+	var out SSHForwardsActivationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) (err error) {
 		if !req.ExplicitCLI {
-			return algebraic.Zero[SSHForwardsActivationResult](), domi18n.EF(
+			return domi18n.EF(
 				ErrInvalidRequest,
 				domi18n.KeyCommonStateForbidden,
 				domi18n.Str("action", "activate_policy_forwards"),
@@ -219,12 +263,12 @@ func (f *SessionFacade) ActivateSSHPolicyForwards(ctx context.Context, req Activ
 		}
 		resolved, err := e.resolveTargetInput(c, req.TargetInput)
 		if err != nil {
-			return algebraic.Zero[SSHForwardsActivationResult](), err
+			return err
 		}
 		pol := req.Policy.OrElse(resolved.Policy())
 		if !pol.BatchMode() {
 			if uErr := e.ensureTargetVaultsUnlockedInteractive(c, resolved, false, req.Approver); uErr != nil {
-				return algebraic.Zero[SSHForwardsActivationResult](), uErr
+				return uErr
 			}
 		}
 		remCtx, remFinish, remErr := e.remember.BeginOp(c, assembly.RememberOpSpec{
@@ -233,22 +277,32 @@ func (f *SessionFacade) ActivateSSHPolicyForwards(ctx context.Context, req Activ
 			Alias:               req.RememberAlias, Approver: req.Approver, Stream: req.OperationStream,
 		})
 		if remErr != nil {
-			return algebraic.Zero[SSHForwardsActivationResult](), remErr
+			return remErr
 		}
 		defer func() { remFinish(err == nil) }()
-		return e.session.ActivateSSHPolicyForwards(remCtx, ucsess.ActivateSSHForwardsRequest{
+		out, err = e.session.ActivateSSHPolicyForwards(remCtx, ucsess.ActivateSSHForwardsRequest{
 			ExplicitCLI: req.ExplicitCLI, Plan: resolved.Plan(), Policy: pol,
 			NodeID: resolved.NodeID(), Risk: req.Risk, Approver: req.Approver,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *SessionFacade) InspectForward(ctx context.Context, handle plan.ManagedHandle[plan.KindTunnel]) (ForwardStatus, error) {
-	return callSess(f.engine(), ctx, (*ucsess.Service).InspectForward, handle)
+	e := f.engine()
+	var out ForwardStatus
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.session.InspectForward(c, handle)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *SessionFacade) StopForward(ctx context.Context, handle plan.ManagedHandle[plan.KindTunnel]) error {
-	return callSessErr(f.engine(), ctx, (*ucsess.Service).StopForward, handle)
+	e := f.engine()
+	return runOpErr(e, ctx, func(c context.Context) error { return e.session.StopForward(c, handle) })
 }
 
 func (f *SessionFacade) StartControlMaster(ctx context.Context, req ControlMasterRequest) (ControlMasterInfo, error) {
@@ -259,33 +313,44 @@ func (f *SessionFacade) StartControlMaster(ctx context.Context, req ControlMaste
 		!rc.Target.IsZero(), rc.CLIOptions, req.ForwardX11, req.ForwardX11Trusted,
 		algebraic.None[algebraic.Duration](), algebraic.None[option.XAuthLocationSpec](),
 	)
-	return runTargetOp(e, ctx, rc, func(c context.Context, r ResolvedTarget) (ControlMasterInfo, error) {
+	var out ControlMasterInfo
+	err := runTargetOpErr(e, ctx, rc, func(c context.Context, r ResolvedTarget) error {
 		polOpt := req.Policy
 		if polOpt.IsNone() {
 			polOpt = algebraic.Some(r.Policy())
 		}
-		info, err := e.session.StartControlMaster(c, ucsess.ControlMasterRequest{
+		info, rErr := e.session.StartControlMaster(c, ucsess.ControlMasterRequest{
 			Plan: r.Plan(), NodeID: r.NodeID(), Policy: polOpt,
 			ForwardAgent: req.ForwardAgent, IdentityAgent: req.IdentityAgent, ExplicitForwardAgent: req.ExplicitForwardAgent,
 			ForwardX11: req.ForwardX11, ForwardX11Trusted: req.ForwardX11Trusted, ExplicitForwardX11: req.ExplicitForwardX11,
 			ForwardBindOptions: req.ForwardBindOptions,
 			Risk:               req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 		})
-		if err == nil && !info.ReusedExisting() {
+		if rErr == nil && !info.ReusedExisting() {
 			if h, ok := info.Handle().Get(); ok && h.IsValid() {
 				e.muxActivity.Register(info.SocketPath().String(), h, info.Done())
 			}
 		}
-		return info, err
+		out = info
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) InspectControlMaster(ctx context.Context, handle plan.ManagedHandle[plan.KindMux]) (ControlMasterStatus, error) {
-	return callSess(f.engine(), ctx, (*ucsess.Service).InspectControlMaster, handle)
+	e := f.engine()
+	var out ControlMasterStatus
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.session.InspectControlMaster(c, handle)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *SessionFacade) TouchControlMaster(ctx context.Context, handle plan.ManagedHandle[plan.KindMux]) error {
-	return callSessErr(f.engine(), ctx, (*ucsess.Service).TouchControlMaster, handle)
+	e := f.engine()
+	return runOpErr(e, ctx, func(c context.Context) error { return e.session.TouchControlMaster(c, handle) })
 }
 
 func (f *SessionFacade) StopControlMaster(ctx context.Context, handle plan.ManagedHandle[plan.KindMux]) error {
@@ -293,46 +358,61 @@ func (f *SessionFacade) StopControlMaster(ctx context.Context, handle plan.Manag
 	if e != nil && e.initialized && e.muxActivity != nil {
 		e.muxActivity.UnregisterHandle(handle)
 	}
-	return callSessErr(e, ctx, (*ucsess.Service).StopControlMaster, handle)
+	return runOpErr(e, ctx, func(c context.Context) error { return e.session.StopControlMaster(c, handle) })
 }
 
 func (f *SessionFacade) ProbeMux(ctx context.Context, req MuxControlRequest) (MuxControlResponse, error) {
 	e := f.engine()
-	return runMuxTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (MuxControlResponse, error) {
-		return e.session.ProbeMux(c, toMuxReq(r, req))
+	var out MuxControlResponse
+	err := runMuxTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.ProbeMux(c, toMuxReq(r, req))
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) QueryMuxConnInfo(ctx context.Context, req MuxControlRequest) (MuxConnInfo, error) {
 	e := f.engine()
-	return runMuxTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (MuxConnInfo, error) {
-		return e.session.QueryMuxConnInfo(c, toMuxReq(r, req))
+	var out MuxConnInfo
+	err := runMuxTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.QueryMuxConnInfo(c, toMuxReq(r, req))
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) QueryMuxChannels(ctx context.Context, req MuxControlRequest) (ActiveChannelSnapshot, error) {
 	e := f.engine()
-	return runMuxTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (ActiveChannelSnapshot, error) {
-		return e.session.QueryMuxChannels(c, toMuxReq(r, req))
+	var out ActiveChannelSnapshot
+	err := runMuxTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.QueryMuxChannels(c, toMuxReq(r, req))
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) ControlMux(ctx context.Context, req MuxControlRequest) (MuxControlResponse, error) {
 	e := f.engine()
-	return runMuxTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (MuxControlResponse, error) {
-		return e.session.ControlMux(c, ucsess.MuxControlRequest{
+	var out MuxControlResponse
+	err := runMuxTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		var rErr error
+		out, rErr = e.session.ControlMux(c, ucsess.MuxControlRequest{
 			Target: toMuxReq(r, req), Action: req.Action, Forward: req.Forward,
 			Forwards: req.Forwards, ExitOnForwardFailure: req.ExitOnForwardFailure,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) RunMuxProxy(ctx context.Context, req MuxControlRequest, stdin io.ReadCloser, stdout io.Writer) error {
 	e := f.engine()
-	_, err := runMuxTargetOp(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) (struct{}, error) {
-		return struct{}{}, e.session.RunMuxProxy(c, toMuxReq(r, req), stdin, stdout)
+	return runMuxTargetOpErr(e, ctx, req.RemoteCall, func(c context.Context, r ResolvedTarget) error {
+		return e.session.RunMuxProxy(c, toMuxReq(r, req), stdin, stdout)
 	})
-	return err
 }
 
 func toMuxReq(r ResolvedTarget, req MuxControlRequest) ucsess.MuxRequest {

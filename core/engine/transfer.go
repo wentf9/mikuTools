@@ -14,68 +14,69 @@ func callBaseOf(r ResolvedTarget, o CallOptions, priv uctrans.PrivilegeOptions) 
 }
 
 //xops:syncclosure
-func runTrans[T any](e *Engine, ctx context.Context, rc RemoteCall, priv uctrans.PrivilegeOptions, fn func(context.Context, uctrans.CallBase) (T, error)) (T, error) {
-	return runTargetOpWithTransferPriv(e, ctx, rc, priv, func(c context.Context, r ResolvedTarget) (T, error) {
+func runTransErr(e *Engine, ctx context.Context, rc RemoteCall, priv uctrans.PrivilegeOptions, fn func(context.Context, uctrans.CallBase) error) error {
+	return runTargetOpWithTransferPrivErr(e, ctx, rc, priv, func(c context.Context, r ResolvedTarget) error {
 		return fn(c, callBaseOf(r, rc.CallOptions, priv))
 	})
 }
 
-//xops:syncclosure
-func runTransErr(e *Engine, ctx context.Context, rc RemoteCall, priv uctrans.PrivilegeOptions, fn func(context.Context, uctrans.CallBase) error) error {
-	_, err := runTrans(e, ctx, rc, priv, func(c context.Context, b uctrans.CallBase) (struct{}, error) { return struct{}{}, fn(c, b) })
-	return err
-}
-
-func callTransPath[R any](e *Engine, ctx context.Context, req RemotePathOpRequest, fn func(*uctrans.Service, context.Context, uctrans.RemotePathRequest) (R, error)) (R, error) {
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (R, error) {
+func callTransPathErr(e *Engine, ctx context.Context, req RemotePathOpRequest, fn func(*uctrans.Service, context.Context, uctrans.RemotePathRequest) error) error {
+	return runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
 		return fn(e.transfer, c, uctrans.RemotePathRequest{CallBase: b, Path: req.Path})
 	})
 }
 
-func callTransPathErr(e *Engine, ctx context.Context, req RemotePathOpRequest, fn func(*uctrans.Service, context.Context, uctrans.RemotePathRequest) error) error {
-	_, err := callTransPath(e, ctx, req, func(s *uctrans.Service, c context.Context, a uctrans.RemotePathRequest) (struct{}, error) {
-		return struct{}{}, fn(s, c, a)
-	})
-	return err
-}
-
 func (f *TransferFacade) SCPUpload(ctx context.Context, req SCPUploadRequest) (SCPUploadResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (SCPUploadResult, error) {
-		return e.transfer.SCPUpload(c, uctrans.SCPUploadRequest{
+	var out SCPUploadResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.SCPUpload(c, uctrans.SCPUploadRequest{
 			CallBase: b, Source: req.Source, RemoteDest: req.RemoteDest, Recursive: req.Recursive, ExpandIntoDir: req.ExpandIntoDir,
 			NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
 			Resume: req.Resume, PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes,
 			SymlinkPolicy: req.SymlinkPolicy, Perm: req.Perm, ModTime: req.ModTime, ChunkSize: req.ChunkSize,
 			Concurrency: req.Concurrency, MaxFiles: req.MaxFiles, MaxTotalBytes: req.MaxTotalBytes, ExpectedDigest: req.ExpectedDigest,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) SCPDownload(ctx context.Context, req SCPDownloadRequest) (SCPDownloadResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (SCPDownloadResult, error) {
-		return e.transfer.SCPDownload(c, uctrans.SCPDownloadRequest{
+	var out SCPDownloadResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.SCPDownload(c, uctrans.SCPDownloadRequest{
 			CallBase: b, RemoteSource: req.RemoteSource, LocalRoot: req.LocalRoot, LocalDest: req.LocalDest,
 			Recursive: req.Recursive, NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy,
 			OverwritePrompt: req.OverwritePrompt, Resume: req.Resume, PreserveTimes: req.PreserveTimes,
 			SymlinkPolicy: req.SymlinkPolicy, ChunkSize: req.ChunkSize, Concurrency: req.Concurrency,
 			MaxFiles: req.MaxFiles, MaxTotalBytes: req.MaxTotalBytes, ExpectedDigest: req.ExpectedDigest,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) ReadRemoteFile(ctx context.Context, req RemoteFileReadRequest) (ReadFileResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (ReadFileResult, error) {
-		return e.transfer.ReadFile(c, uctrans.ReadFileRequest{CallBase: b, Path: req.Path, MaxBytes: req.MaxBytes})
+	var out ReadFileResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.ReadFile(c, uctrans.ReadFileRequest{CallBase: b, Path: req.Path, MaxBytes: req.MaxBytes})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) WriteRemoteFile(ctx context.Context, req RemoteFileWriteRequest) (WriteFileResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (WriteFileResult, error) {
-		return e.transfer.WriteFile(c, uctrans.WriteFileRequest{
+	var out WriteFileResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.WriteFile(c, uctrans.WriteFileRequest{
 			CallBase:        b,
 			Path:            req.Path,
 			Content:         req.Content,
@@ -86,13 +87,17 @@ func (f *TransferFacade) WriteRemoteFile(ctx context.Context, req RemoteFileWrit
 			OverwritePrompt: req.OverwritePrompt,
 			ExpectedAnchor:  req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) PatchRemoteFile(ctx context.Context, req RemoteFilePatchRequest) (PatchFileResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (PatchFileResult, error) {
-		return e.transfer.PatchFile(c, uctrans.PatchFileRequest{
+	var out PatchFileResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.PatchFile(c, uctrans.PatchFileRequest{
 			CallBase:       b,
 			Path:           req.Path,
 			Edits:          req.Edits,
@@ -100,14 +105,20 @@ func (f *TransferFacade) PatchRemoteFile(ctx context.Context, req RemoteFilePatc
 			ExpectedDigest: req.ExpectedDigest,
 			MaxBytes:       req.MaxBytes,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) StatRemoteFile(ctx context.Context, req RemoteStatRequest) (RemoteFileStat, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (RemoteFileStat, error) {
-		return e.transfer.Stat(c, uctrans.StatRequest{CallBase: b, Path: req.Path, FollowSymlinks: req.FollowSymlinks})
+	var out RemoteFileStat
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.Stat(c, uctrans.StatRequest{CallBase: b, Path: req.Path, FollowSymlinks: req.FollowSymlinks})
+		return rErr
 	})
+	return out, err
 }
 
 type RenameFileResult = uctrans.RenameFileResult
@@ -119,8 +130,10 @@ func (f *TransferFacade) RenameRemoteFile(ctx context.Context, req RemoteRenameR
 
 func (f *TransferFacade) RenameRemoteFileWithResult(ctx context.Context, req RemoteRenameRequest) (RenameFileResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (RenameFileResult, error) {
-		return e.transfer.RenameFileWithResult(c, uctrans.RenameFileRequest{
+	var out RenameFileResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.RenameFileWithResult(c, uctrans.RenameFileRequest{
 			CallBase:        b,
 			OldPath:         req.OldPath,
 			NewPath:         req.NewPath,
@@ -129,11 +142,20 @@ func (f *TransferFacade) RenameRemoteFileWithResult(ctx context.Context, req Rem
 			OverwritePrompt: req.OverwritePrompt,
 			ExpectedAnchor:  req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) ListRemoteDir(ctx context.Context, req RemotePathOpRequest) (ListDirResult, error) {
-	return callTransPath(f.engine(), ctx, req, (*uctrans.Service).ListDir)
+	e := f.engine()
+	var out ListDirResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.ListDir(c, uctrans.RemotePathRequest{CallBase: b, Path: req.Path})
+		return rErr
+	})
+	return out, err
 }
 
 func (f *TransferFacade) MkdirRemoteAll(ctx context.Context, req RemotePathOpRequest) error {
@@ -166,21 +188,44 @@ func (f *TransferFacade) ChtimesRemote(ctx context.Context, req RemotePathOpRequ
 }
 
 func (f *TransferFacade) RealPathRemote(ctx context.Context, req RemotePathOpRequest) (pathalg.RemotePath, error) {
-	return callTransPath(f.engine(), ctx, req, (*uctrans.Service).RealPath)
+	e := f.engine()
+	var out pathalg.RemotePath
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.RealPath(c, uctrans.RemotePathRequest{CallBase: b, Path: req.Path})
+		return rErr
+	})
+	return out, err
 }
 
 func (f *TransferFacade) ReadLinkRemote(ctx context.Context, req RemotePathOpRequest) (string, error) {
-	return callTransPath(f.engine(), ctx, req, (*uctrans.Service).ReadLink)
+	e := f.engine()
+	var out string
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.ReadLink(c, uctrans.RemotePathRequest{CallBase: b, Path: req.Path})
+		return rErr
+	})
+	return out, err
 }
 
 func (f *TransferFacade) StatRemoteVFS(ctx context.Context, req RemotePathOpRequest) (RemoteStatVFS, error) {
-	return callTransPath(f.engine(), ctx, req, (*uctrans.Service).StatVFS)
+	e := f.engine()
+	var out RemoteStatVFS
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.StatVFS(c, uctrans.RemotePathRequest{CallBase: b, Path: req.Path})
+		return rErr
+	})
+	return out, err
 }
 
 func (f *TransferFacade) StartTransfer(ctx context.Context, req StartTransferRequest) (TransferHandleInfo, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (TransferHandleInfo, error) {
-		return e.transfer.StartTransfer(c, uctrans.StartTransferRequest{
+	var out TransferHandleInfo
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.StartTransfer(c, uctrans.StartTransferRequest{
 			CallBase:               b,
 			TransferID:             req.TransferID,
 			Dest:                   req.Dest,
@@ -188,28 +233,42 @@ func (f *TransferFacade) StartTransfer(ctx context.Context, req StartTransferReq
 			ExpectedDigest:         req.ExpectedDigest,
 			TransferSessionOptions: req.TransferSessionOptions,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) WriteTransferChunk(ctx context.Context, req WriteTransferChunkRequest) (WriteTransferChunkRes, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (WriteTransferChunkRes, error) {
-		return e.transfer.WriteTransferChunk(c, uctrans.WriteTransferChunkRequest{CallBase: b, Handle: req.Handle, Offset: req.Offset, Data: req.Data})
+	var out WriteTransferChunkRes
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.WriteTransferChunk(c, uctrans.WriteTransferChunkRequest{CallBase: b, Handle: req.Handle, Offset: req.Offset, Data: req.Data})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) PullTransferChunk(ctx context.Context, req PullTransferChunkRequest) (PullTransferChunkResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (PullTransferChunkResult, error) {
-		return e.transfer.PullTransferChunk(c, uctrans.PullTransferChunkRequest{CallBase: b, Handle: req.Handle, MaxChunkBytes: req.MaxChunkBytes})
+	var out PullTransferChunkResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.PullTransferChunk(c, uctrans.PullTransferChunkRequest{CallBase: b, Handle: req.Handle, MaxChunkBytes: req.MaxChunkBytes})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) CommitTransfer(ctx context.Context, req TransferHandleOpRequest) (CommitTransferResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (CommitTransferResult, error) {
-		return e.transfer.CommitTransfer(c, uctrans.CommitTransferRequest{CallBase: b, Handle: req.Handle})
+	var out CommitTransferResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.CommitTransfer(c, uctrans.CommitTransferRequest{CallBase: b, Handle: req.Handle})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) AbortTransfer(ctx context.Context, req TransferHandleOpRequest) error {
@@ -221,33 +280,54 @@ func (f *TransferFacade) AbortTransfer(ctx context.Context, req TransferHandleOp
 
 func (f *TransferFacade) ResumeTransfer(ctx context.Context, req ResumeTransferRequest) (TransferHandleInfo, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (TransferHandleInfo, error) {
-		return e.transfer.ResumeTransfer(c, uctrans.ResumeTransferRequest{
+	var out TransferHandleInfo
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.ResumeTransfer(c, uctrans.ResumeTransferRequest{
 			CallBase:               b,
 			TransferID:             req.TransferID,
 			StartNextGen:           req.StartNextGen,
 			TransferSessionOptions: req.TransferSessionOptions,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) RecoverTransfer(ctx context.Context, req RecoverTransferRequest) (TransferRecoveryResult, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (TransferRecoveryResult, error) {
-		return e.transfer.RecoverTransfer(c, uctrans.RecoverTransferRequest{CallBase: b, TransferID: req.TransferID, PruneSuperseded: req.PruneSuperseded, LocalRootForClean: req.LocalRootForClean})
+	var out TransferRecoveryResult
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.RecoverTransfer(c, uctrans.RecoverTransferRequest{
+			CallBase:          b,
+			TransferID:        req.TransferID,
+			PruneSuperseded:   req.PruneSuperseded,
+			LocalRootForClean: req.LocalRootForClean,
+		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) RecoverAllTransfers(ctx context.Context, req RecoverAllTransfersRequest) (RecoverAllResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (RecoverAllResult, error) {
-		return e.transfer.RecoverAllTransfersAuthorized(c, req)
+	var out RecoverAllResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.transfer.RecoverAllTransfersAuthorized(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *TransferFacade) InspectTransfer(ctx context.Context, req InspectTransferRequest) (TransferStatusSnapshot, error) {
 	e := f.engine()
-	return runTrans(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) (TransferStatusSnapshot, error) {
-		return e.transfer.InspectTransfer(c, uctrans.InspectTransferRequest{CallBase: b, TransferID: req.TransferID, Handle: req.Handle})
+	var out TransferStatusSnapshot
+	err := runTransErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = e.transfer.InspectTransfer(c, uctrans.InspectTransferRequest{CallBase: b, TransferID: req.TransferID, Handle: req.Handle})
+		return rErr
 	})
+	return out, err
 }

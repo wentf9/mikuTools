@@ -27,8 +27,10 @@ func (f *ZModemFacade) EffectiveZModemConfig(override algebraic.Option[domzmodem
 // SendRemote transfers local files to a remote host over SSH via rz / ZMODEM.
 func (f *ZModemFacade) SendRemote(ctx context.Context, req ZModemSendRemoteRequest) (ZModemTransferSummary, error) {
 	e := f.engine()
-	return runTargetOpWithZModemPriv(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, r ResolvedTarget, effPriv uczmodem.PrivilegeOptions) (ZModemTransferSummary, error) {
-		return e.zmodem.SendRemote(c, uczmodem.RemoteSendRequest{
+	var out ZModemTransferSummary
+	err := runTargetOpWithZModemPrivErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, r ResolvedTarget, effPriv uczmodem.PrivilegeOptions) error {
+		var rErr error
+		out, rErr = e.zmodem.SendRemote(c, uczmodem.RemoteSendRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			LocalFiles:      req.LocalFiles,
@@ -46,14 +48,18 @@ func (f *ZModemFacade) SendRemote(ctx context.Context, req ZModemSendRemoteReque
 			OperationStream: req.OperationStream,
 			OnProgress:      req.OnProgress,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 // RecvRemote downloads files from a remote host over SSH via sz / ZMODEM.
 func (f *ZModemFacade) RecvRemote(ctx context.Context, req ZModemRecvRemoteRequest) (ZModemTransferSummary, error) {
 	e := f.engine()
-	return runTargetOpWithZModemPriv(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, r ResolvedTarget, effPriv uczmodem.PrivilegeOptions) (ZModemTransferSummary, error) {
-		return e.zmodem.RecvRemote(c, uczmodem.RemoteRecvRequest{
+	var out ZModemTransferSummary
+	err := runTargetOpWithZModemPrivErr(e, ctx, req.RemoteCall, req.Privilege, func(c context.Context, r ResolvedTarget, effPriv uczmodem.PrivilegeOptions) error {
+		var rErr error
+		out, rErr = e.zmodem.RecvRemote(c, uczmodem.RemoteRecvRequest{
 			Plan:            r.Plan(),
 			NodeID:          r.NodeID(),
 			RemoteFiles:     req.RemoteFiles,
@@ -72,25 +78,35 @@ func (f *ZModemFacade) RecvRemote(ctx context.Context, req ZModemRecvRemoteReque
 			OperationStream: req.OperationStream,
 			OnProgress:      req.OnProgress,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 // RunLocalRZ runs a local stdio ZMODEM receiver using the engine's configured
 // local filesystem, terminal, clock, entropy, and default ZMODEM config.
 func (f *ZModemFacade) RunLocalRZ(ctx context.Context, req ZModemLocalRZRequest) (ZModemTransferSummary, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (ZModemTransferSummary, error) {
-		return e.zmodem.RunLocalRZ(c, req)
+	var out ZModemTransferSummary
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.zmodem.RunLocalRZ(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 // RunLocalSZ runs a local stdio ZMODEM sender using the engine's configured
 // local filesystem, terminal, clock, entropy, and default ZMODEM config.
 func (f *ZModemFacade) RunLocalSZ(ctx context.Context, req ZModemLocalSZRequest) (ZModemTransferSummary, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (ZModemTransferSummary, error) {
-		return e.zmodem.RunLocalSZ(c, req)
+	var out ZModemTransferSummary
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.zmodem.RunLocalSZ(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 // RunLocalRZ executes a standalone init-free local stdio ZMODEM receiver (xops rz)
@@ -106,17 +122,17 @@ func RunLocalSZ(ctx context.Context, deps ZModemLocalStdioDeps, req ZModemLocalS
 }
 
 //xops:syncclosure
-func runTargetOpWithZModemPriv[T any](
+func runTargetOpWithZModemPrivErr(
 	e *Engine,
 	ctx context.Context,
 	rc RemoteCall,
 	priv uczmodem.PrivilegeOptions,
-	fn func(context.Context, ResolvedTarget, uczmodem.PrivilegeOptions) (T, error),
-) (T, error) {
-	return runOpStream(e, ctx, rc.OperationStream, func(c context.Context) (res T, err error) {
+	fn func(context.Context, ResolvedTarget, uczmodem.PrivilegeOptions) error,
+) error {
+	return runOpStreamErr(e, ctx, rc.OperationStream, func(c context.Context) (err error) {
 		resolved, err := e.resolveTargetInput(c, rc.TargetInput)
 		if err != nil {
-			return algebraic.Zero[T](), err
+			return err
 		}
 		effPriv := engineutil.InheritZModemPrivilege(priv, resolved)
 		extraRefs := []algebraic.Option[secret.Ref]{
@@ -124,7 +140,7 @@ func runTargetOpWithZModemPriv[T any](
 			priv.PasswordRef,
 		}
 		if uErr := e.ensureTargetVaultsUnlockedInteractive(c, resolved, false, rc.Approver, extraRefs...); uErr != nil {
-			return algebraic.Zero[T](), uErr
+			return uErr
 		}
 		remCtx, remFinish, remErr := e.remember.BeginOp(c, assembly.RememberOpSpec{
 			Resolved:            resolved,
@@ -136,7 +152,7 @@ func runTargetOpWithZModemPriv[T any](
 			Stream:              rc.OperationStream,
 		})
 		if remErr != nil {
-			return algebraic.Zero[T](), remErr
+			return remErr
 		}
 		defer func() { remFinish(err == nil) }()
 		return fn(remCtx, resolved, effPriv)

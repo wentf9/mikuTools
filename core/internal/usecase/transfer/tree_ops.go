@@ -27,14 +27,17 @@ func (s *Service) RemoveTree(ctx context.Context, req RemoveTreeRequest) (Remove
 		recursivePaths: []pathalg.RemotePath{req.Path}, defaultRisk: security.RiskDangerous,
 		summary: "sftp remove_tree " + req.Path.String(), canonicalize: true,
 	}
-	return runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
+	var out RemoveTreeResult
+	err := runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
 		opCtx context.Context,
 		auth gate.Authorized[security.CapFileMut],
 		rfs ports.RemoteFSPort,
 		_ *xfrcore.Emitter,
-	) (RemoveTreeResult, error) {
-		return xfrtree.RemoveRemoteTree(opCtx, s.strictPaths(), auth.Binding(), rfs, req.Path, maxEntries)
+	) (rErr error) {
+		out, rErr = xfrtree.RemoveRemoteTree(opCtx, s.strictPaths(), auth.Binding(), rfs, req.Path, maxEntries)
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Service) CopyTree(ctx context.Context, req CopyRemoteTreeRequest) (CopyRemoteTreeResult, error) {
@@ -68,14 +71,15 @@ func (s *Service) CopyTree(ctx context.Context, req CopyRemoteTreeRequest) (Copy
 		summary:        "sftp copy_tree " + req.SrcPath.String() + " -> " + req.DstPath.String(),
 		canonicalize:   true,
 	}
-	return runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
+	var out CopyRemoteTreeResult
+	err := runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
 		opCtx context.Context,
 		auth gate.Authorized[security.CapFileMut],
 		rfs ports.RemoteFSPort,
 		emitter *xfrcore.Emitter,
-	) (CopyRemoteTreeResult, error) {
+	) (rErr error) {
 		buildStage := func(dst pathalg.RemotePath) (pathalg.RemotePath, error) { return s.buildUploadStagePath(dst, false) }
-		return xfrtree.CopyRemoteTree(opCtx, rfs, emitter, xfrtree.CopyRemoteTreeParams{
+		out, rErr = xfrtree.CopyRemoteTree(opCtx, rfs, emitter, xfrtree.CopyRemoteTreeParams{
 			SrcPath: req.SrcPath, DstPath: req.DstPath, ExpandIntoDir: req.ExpandIntoDir,
 			NoClobber: effNoClobber, OverwritePolicy: ovPol, Interaction: s.interaction, OverwritePrompt: req.OverwritePrompt,
 			PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes,
@@ -84,5 +88,7 @@ func (s *Service) CopyTree(ctx context.Context, req CopyRemoteTreeRequest) (Copy
 			OpID: auth.OperationID(), StartedAt: s.clock.Now().UTC().Round(0),
 			StrictPaths: s.strictPaths(), Binding: auth.Binding(), BuildStagePath: buildStage,
 		})
+		return rErr
 	})
+	return out, err
 }

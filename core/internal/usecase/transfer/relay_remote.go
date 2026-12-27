@@ -159,18 +159,21 @@ func (s *Service) CopyRemoteFile(ctx context.Context, req CopyRemoteFileRequest)
 		paths: []pathalg.RemotePath{req.SrcPath, req.DstPath}, defaultRisk: security.RiskModerate,
 		summary: "sftp copy " + req.SrcPath.String() + " -> " + req.DstPath.String(), canonicalize: true,
 	}
-	return runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
+	var out CopyRemoteFileResult
+	err := runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
 		opCtx context.Context,
 		auth gate.Authorized[security.CapFileMut],
 		rfs ports.RemoteFSPort,
 		emitter *xfrcore.Emitter,
-	) (CopyRemoteFileResult, error) {
+	) (rErr error) {
 		buildStage := func(dst pathalg.RemotePath) (pathalg.RemotePath, error) { return s.buildUploadStagePath(dst, false) }
-		return xfrrelay.ExecuteCopyRemoteFile(opCtx, xfrrelay.CopyRemoteFileExecParams{
+		out, rErr = xfrrelay.ExecuteCopyRemoteFile(opCtx, xfrrelay.CopyRemoteFileExecParams{
 			StrictPaths: s.strictPaths(), Binding: auth.Binding(), SrcPath: req.SrcPath, DstPath: req.DstPath,
 			PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes, ChunkSize: cs, RenameSpec: renameSpec,
 			OverwritePolicy: ovPol, Interaction: s.interaction, OverwritePrompt: req.OverwritePrompt,
 			OpID: auth.OperationID(), StartedAt: s.clock.Now().UTC().Round(0), BuildStagePath: buildStage,
 		}, rfs, emitter)
+		return rErr
 	})
+	return out, err
 }

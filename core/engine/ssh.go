@@ -46,7 +46,12 @@ func (f *SessionFacade) PlanSSHPolicyActivation(policy option.EffectivePolicy, h
 
 func (f *SessionFacade) ResolveTarget(ctx context.Context, req ResolveTargetRequest) (ResolvedTarget, error) {
 	e := f.engine()
-	resolved, err := callInv(e, ctx, nil, (*ucinv.Service).ResolveTarget, req)
+	var resolved ResolvedTarget
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		resolved, rErr = e.inventory.ResolveTarget(c, req)
+		return rErr
+	})
 	if err == nil {
 		e.remember.RecordResolvedCLIOptions(resolved, req.CLIOptions)
 	}
@@ -303,9 +308,10 @@ func (f *SessionFacade) RunSubsystem(ctx context.Context, req SubsystemRequest) 
 
 func (f *SessionFacade) ExecuteLocalCommand(ctx context.Context, req LocalCommandRequest) (ProcessResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (ProcessResult, error) {
+	var out ProcessResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
 		if !req.ExplicitCLI {
-			return algebraic.Zero[ProcessResult](), domi18n.EF(
+			return domi18n.EF(
 				ErrInvalidRequest,
 				domi18n.KeyCommonStateForbidden,
 				domi18n.Str("action", "execute_local_command"),
@@ -314,45 +320,59 @@ func (f *SessionFacade) ExecuteLocalCommand(ctx context.Context, req LocalComman
 		}
 		resolved, err := e.resolveTargetInput(c, req.TargetInput)
 		if err != nil {
-			return algebraic.Zero[ProcessResult](), err
+			return err
 		}
-		return e.session.ExecuteLocalCommand(c, ucsess.LocalCommandRequest{
+		out, err = e.session.ExecuteLocalCommand(c, ucsess.LocalCommandRequest{
 			ExplicitCLI: req.ExplicitCLI, Plan: resolved.Plan(), Policy: req.Policy.OrElse(resolved.Policy()),
 			NodeID: resolved.NodeID(), TunnelDevice: req.TunnelDevice, OnAuthorized: req.OnAuthorized,
 			ResolveExecPath: req.ResolveExecPath, Timeout: req.Timeout, MaxOutputBytes: req.MaxOutputBytes,
 			Risk: req.Risk, Approver: req.Approver, OperationStream: req.OperationStream,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *SessionFacade) ExecLocalCommandInShell(ctx context.Context, req LocalShellCommandRequest) (ProcessResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (ProcessResult, error) {
+	var out ProcessResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
 		if e.isMCPSandboxRestricted() {
-			return algebraic.Zero[ProcessResult](), domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "exec_local_shell_command"))
+			return domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "exec_local_shell_command"))
 		}
-		return e.session.ExecLocalCommandInShell(c, req)
+		var rErr error
+		out, rErr = e.session.ExecLocalCommandInShell(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) RunLocalShellCommand(ctx context.Context, req InteractiveLocalShellCommandRequest) (execution.ExitStatus, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (execution.ExitStatus, error) {
+	var out execution.ExitStatus
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
 		if e.isMCPSandboxRestricted() {
-			return nil, domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "run_local_shell_command"))
+			return domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "run_local_shell_command"))
 		}
-		return e.session.RunLocalShellCommand(c, req)
+		var rErr error
+		out, rErr = e.session.RunLocalShellCommand(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *SessionFacade) RunInteractiveLocalShell(ctx context.Context, req InteractiveLocalShellRequest) (execution.ExitStatus, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (execution.ExitStatus, error) {
+	var out execution.ExitStatus
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
 		if e.isMCPSandboxRestricted() {
-			return nil, domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "run_interactive_local_shell"))
+			return domi18n.EF(ErrAuthorizationDenied, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "run_interactive_local_shell"))
 		}
-		return e.session.RunInteractiveLocalShell(c, req)
+		var rErr error
+		out, rErr = e.session.RunInteractiveLocalShell(c, req)
+		return rErr
 	})
+	return out, err
 }
 
 type sessionRememberInput struct {

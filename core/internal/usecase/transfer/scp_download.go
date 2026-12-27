@@ -53,15 +53,18 @@ func (s *Service) SCPDownload(ctx context.Context, req SCPDownloadRequest) (SCPD
 		summary:        "scp download " + req.RemoteSource.String(),
 		canonicalize:   true,
 	}
-	return runAuthorizedRemoteFS[security.CapTransfer](ctx, s, spec, func(
+	var out SCPDownloadResult
+	err = runAuthorizedRemoteFS[security.CapTransfer](ctx, s, spec, func(
 		opCtx context.Context,
 		auth gate.Authorized[security.CapTransfer],
 		rfs ports.RemoteFSPort,
 		emitter *xfrcore.Emitter,
-	) (SCPDownloadResult, error) {
+	) (rErr error) {
 		baseSpec.authBinding, baseSpec.transferID, baseSpec.startedAt = auth.Binding(), auth.OperationID(), s.clock.Now().UTC().Round(0)
-		return s.executeSCPDownload(opCtx, rfs, emitter, baseSpec)
+		out, rErr = s.executeSCPDownload(opCtx, rfs, emitter, baseSpec)
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Service) validateSCPDownloadRequest(ctx context.Context, req SCPDownloadRequest) (hop plan.HopSpec, spec downloadFileSpec, err error) {

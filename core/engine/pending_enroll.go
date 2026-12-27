@@ -24,9 +24,13 @@ func (f *InventoryFacade) WithPendingEnrollment(ctx context.Context, req Pending
 	if fn == nil {
 		return algebraic.Zero[PendingEnrollmentResult](), domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonNilCallback)
 	}
-	return runOp(e, ctx, func(c context.Context) (PendingEnrollmentResult, error) {
-		return e.inventory.WithPendingEnrollment(c, req, func(lCtx context.Context, lease *PendingEnrollmentLease) error { return fn(lCtx, lease) })
+	var out PendingEnrollmentResult
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.WithPendingEnrollment(c, req, func(lCtx context.Context, lease *PendingEnrollmentLease) error { return fn(lCtx, lease) })
+		return rErr
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) ResolvePendingEnrollmentTarget(ctx context.Context,
@@ -35,9 +39,13 @@ func (f *InventoryFacade) ResolvePendingEnrollmentTarget(ctx context.Context,
 	cliOpts option.OptionLayer,
 ) (ResolvedTarget, error) {
 	e := f.engine()
-	return runOp(e, ctx, func(c context.Context) (ResolvedTarget, error) {
-		return e.inventory.ResolvePendingEnrollmentTarget(c, lease, cliOpts)
+	var out ResolvedTarget
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.ResolvePendingEnrollmentTarget(c, lease, cliOpts)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) ProbePendingEnrollmentTarget(ctx context.Context,
@@ -46,9 +54,13 @@ func (f *InventoryFacade) ProbePendingEnrollmentTarget(ctx context.Context,
 	req ProbePendingEnrollmentRequest,
 ) (inventory.KeyFingerprint, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (inventory.KeyFingerprint, error) {
-		return e.probePendingEnrollment(c, lease, req)
+	var out inventory.KeyFingerprint
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.probePendingEnrollment(c, lease, req)
+		return rErr
 	})
+	return out, err
 }
 
 func (e *Engine) probePendingEnrollment(ctx context.Context,

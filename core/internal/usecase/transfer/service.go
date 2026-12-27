@@ -217,12 +217,12 @@ type authOpSpec struct {
 }
 
 //xops:syncclosure
-func runAuthorizedVal[C security.Capability, T any](
+func runAuthorized[C security.Capability](
 	ctx context.Context,
 	s *Service,
 	spec authOpSpec,
-	fn func(context.Context, gate.Authorized[C], *xfrcore.Emitter) (T, error),
-) (out T, finalErr error) {
+	fn func(context.Context, gate.Authorized[C], *xfrcore.Emitter) error,
+) (finalErr error) {
 	defer closeStream(spec.base.OperationStream)
 	capKind := security.CapabilityKindOf[C]()
 	nodeID := spec.base.NodeID
@@ -231,7 +231,7 @@ func runAuthorizedVal[C security.Capability, T any](
 	}
 	gateReq, err := buildGateRequest[C](s, spec, capKind, nodeID)
 	if err != nil {
-		return out, err
+		return err
 	}
 	var emitter *xfrcore.Emitter
 	startedAt, entered := s.clock.Now().UTC().Round(0), false
@@ -245,15 +245,28 @@ func runAuthorizedVal[C security.Capability, T any](
 	if spec.base.Plan.IsValid() {
 		planDig = algebraic.Some(spec.base.Plan.PlanDigest())
 	}
-	finalErr = gate.WithAuthorized[C](ctx, s.gate, gateReq, func(authCtx context.Context, auth gate.Authorized[C]) (fErr error) {
+	finalErr = gate.WithAuthorized[C](ctx, s.gate, gateReq, func(authCtx context.Context, auth gate.Authorized[C]) error {
 		entered, startedAt, emitter = true, s.clock.Now().UTC().Round(0), xfrcore.NewEmitter(spec.base.OperationStream, s.clock, auth.TraceID(), auth.OperationID(), capKind, nodeID)
 		emitter.EmitBuilt(authCtx, func(m events.EventMeta) (events.Event, error) {
 			return events.NewOperationStartedEvent(events.OperationStartedSpec{Meta: m, Capability: capKind, Tool: spec.tool, Action: spec.action, PlanDigest: planDig, Summary: spec.summary})
 		})
+		return fn(authCtx, auth, emitter)
+	})
+	return finalErr
+}
+
+//xops:syncclosure
+func runAuthorizedVal[C security.Capability, T any](
+	ctx context.Context,
+	s *Service,
+	spec authOpSpec,
+	fn func(context.Context, gate.Authorized[C], *xfrcore.Emitter) (T, error),
+) (out T, err error) {
+	err = runAuthorized[C](ctx, s, spec, func(authCtx context.Context, auth gate.Authorized[C], emitter *xfrcore.Emitter) (fErr error) {
 		out, fErr = fn(authCtx, auth, emitter)
 		return fErr
 	})
-	return out, finalErr
+	return out, err
 }
 
 //xops:syncclosure
@@ -274,26 +287,25 @@ func (s *Service) withLeasedRemoteFS(ctx context.Context, base CallBase, nodeID 
 }
 
 //xops:syncclosure
-func runAuthorizedRemoteFS[C security.Capability, T any](
+func runAuthorizedRemoteFS[C security.Capability](
 	ctx context.Context,
 	s *Service,
 	spec authOpSpec,
-	fn func(context.Context, gate.Authorized[C], ports.RemoteFSPort, *xfrcore.Emitter) (T, error),
-) (T, error) {
+	fn func(context.Context, gate.Authorized[C], ports.RemoteFSPort, *xfrcore.Emitter) error,
+) error {
 	nodeID := spec.base.NodeID
 	if nodeID == "" {
 		nodeID = spec.targetHop.NodeID()
 	}
-	return runAuthorizedVal[C](ctx, s, spec, func(authCtx context.Context, auth gate.Authorized[C], emitter *xfrcore.Emitter) (out T, err error) {
-		return out, s.withLeasedRemoteFS(authCtx, spec.base, nodeID, func(leaseCtx context.Context, rfs ports.RemoteFSPort) error {
-			out, err = fn(leaseCtx, auth, rfs, emitter)
-			return err
+	return runAuthorized[C](ctx, s, spec, func(authCtx context.Context, auth gate.Authorized[C], emitter *xfrcore.Emitter) error {
+		return s.withLeasedRemoteFS(authCtx, spec.base, nodeID, func(leaseCtx context.Context, rfs ports.RemoteFSPort) error {
+			return fn(leaseCtx, auth, rfs, emitter)
 		})
 	})
 }
 
 //xops:syncclosure
-func runRemotePathOp[C security.Capability, T any](
+func runRemotePathOp[C security.Capability](
 	ctx context.Context,
 	s *Service,
 	base CallBase,
@@ -302,12 +314,12 @@ func runRemotePathOp[C security.Capability, T any](
 	defaultRisk security.RiskLevel,
 	params map[string]string,
 	preErr error,
-	fn func(context.Context, ports.RemoteFSPort) (T, error),
-) (T, error) {
+	fn func(context.Context, ports.RemoteFSPort) error,
+) error {
 	defer closeStream(base.OperationStream)
 	hop, err := s.validateRemotePathOp(ctx, base, p)
 	if err = cmp.Or(err, preErr); err != nil {
-		return algebraic.Zero[T](), err
+		return err
 	}
 	spec := authOpSpec{
 		base:         base,
@@ -320,7 +332,7 @@ func runRemotePathOp[C security.Capability, T any](
 		summary:      tool + " " + action + " " + p.String(),
 		canonicalize: true,
 	}
-	return runAuthorizedRemoteFS[C](ctx, s, spec, func(opCtx context.Context, _ gate.Authorized[C], rfs ports.RemoteFSPort, _ *xfrcore.Emitter) (T, error) {
+	return runAuthorizedRemoteFS[C](ctx, s, spec, func(opCtx context.Context, _ gate.Authorized[C], rfs ports.RemoteFSPort, _ *xfrcore.Emitter) error {
 		return fn(opCtx, rfs)
 	})
 }

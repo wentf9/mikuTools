@@ -7,120 +7,220 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/secret"
-	"github.com/wentf9/xops-cli/core/events"
 	"github.com/wentf9/xops-cli/core/internal/foundation/textcodec"
 	ucinv "github.com/wentf9/xops-cli/core/internal/usecase/inventory"
 )
 
-func callInv[A, R any](e *Engine, ctx context.Context, stream *events.OperationStream, fn func(*ucinv.Service, context.Context, A) (R, error), arg A) (R, error) {
-	return runOpStream(e, ctx, stream, func(c context.Context) (R, error) { return fn(e.inventory, c, arg) })
-}
-
-func callInvItemRev[A, R any](e *Engine, ctx context.Context, stream *events.OperationStream, fn func(*ucinv.Service, context.Context, A) (R, Revision, error), arg A) (R, Revision, error) {
-	type res struct {
-		item R
-		rev  Revision
-	}
-	out, err := runOpStream(e, ctx, stream, func(c context.Context) (res, error) {
-		item, rev, fErr := fn(e.inventory, c, arg)
-		return res{item, rev}, fErr
-	})
-	return out.item, out.rev, err
-}
-
-func callInvByID[ID, R any](
-	e *Engine,
-	ctx context.Context,
-	fn func(*ucinv.Service, context.Context, ID, InventoryQueryRequest) (R, Revision, error),
-	id ID,
-	req InventoryQueryRequest,
-) (R, Revision, error) {
-	return callInvItemRev(e, ctx, req.OperationStream, func(s *ucinv.Service, c context.Context, q InventoryQueryRequest) (R, Revision, error) {
-		return fn(s, c, id, q)
-	}, req)
-}
-
-//xops:syncclosure
-func runDeleteAsset[ID any](e *Engine, ctx context.Context, req DeleteAssetRequest, parse func(string) (ID, error), del func(context.Context, ID) (MutationResult, error)) (MutationResult, error) {
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (MutationResult, error) {
-		id, err := parse(req.ID)
-		if err != nil {
-			return algebraic.Zero[MutationResult](), domi18n.WrapSentinel(ErrInvalidRequest, err)
-		}
-		return del(c, id)
-	})
-}
-
 func (f *InventoryFacade) GetInventorySnapshot(ctx context.Context, req InventoryQueryRequest) (InventorySnapshot, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).GetSnapshot, req)
+	e := f.engine()
+	var out InventorySnapshot
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.GetSnapshot(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) GetHost(ctx context.Context, id inventory.HostID, req InventoryQueryRequest) (inventory.Host, Revision, error) {
-	return callInvByID(f.engine(), ctx, (*ucinv.Service).GetHost, id, req)
+	e := f.engine()
+	var (
+		out inventory.Host
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.GetHost(c, id, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) LookupHost(ctx context.Context, idOrAlias string, req InventoryQueryRequest) (inventory.Host, Revision, error) {
-	return callInvByID(f.engine(), ctx, (*ucinv.Service).LookupHost, idOrAlias, req)
+	e := f.engine()
+	var (
+		out inventory.Host
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.LookupHost(c, idOrAlias, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) GetIdentity(ctx context.Context, id inventory.IdentityID, req InventoryQueryRequest) (inventory.Identity, Revision, error) {
-	return callInvByID(f.engine(), ctx, (*ucinv.Service).GetIdentity, id, req)
+	e := f.engine()
+	var (
+		out inventory.Identity
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.GetIdentity(c, id, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) GetProfile(ctx context.Context, id inventory.ProfileID, req InventoryQueryRequest) (inventory.Profile, Revision, error) {
-	return callInvByID(f.engine(), ctx, (*ucinv.Service).GetProfile, id, req)
+	e := f.engine()
+	var (
+		out inventory.Profile
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.GetProfile(c, id, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) GetNode(ctx context.Context, id inventory.NodeID, req InventoryQueryRequest) (inventory.Node, Revision, error) {
-	return callInvByID(f.engine(), ctx, (*ucinv.Service).GetNode, id, req)
+	e := f.engine()
+	var (
+		out inventory.Node
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.GetNode(c, id, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) LookupNode(ctx context.Context, idOrAlias string, req InventoryQueryRequest) (inventory.Node, Revision, error) {
-	return callInvByID(f.engine(), ctx, (*ucinv.Service).LookupNode, idOrAlias, req)
+	e := f.engine()
+	var (
+		out inventory.Node
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.LookupNode(c, idOrAlias, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) ResolveAssetRef(ctx context.Context, kind AssetKind, idOrAlias string, req InventoryQueryRequest) (ResolvedAsset, Revision, error) {
-	return callInvItemRev(f.engine(), ctx, req.OperationStream, func(s *ucinv.Service, c context.Context, q InventoryQueryRequest) (ResolvedAsset, Revision, error) {
-		return s.ResolveAssetRef(c, kind, idOrAlias, q)
-	}, req)
+	e := f.engine()
+	var (
+		out ResolvedAsset
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.ResolveAssetRef(c, kind, idOrAlias, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) ResolveSelection(ctx context.Context, req SelectionRequest) (SelectionResult, error) {
-	return callInv(f.engine(), ctx, nil, (*ucinv.Service).ResolveSelection, req)
+	e := f.engine()
+	var out SelectionResult
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.ResolveSelection(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) ListHosts(ctx context.Context, req InventoryQueryRequest) ([]inventory.Host, Revision, error) {
-	return callInvItemRev(f.engine(), ctx, req.OperationStream, (*ucinv.Service).ListHosts, req)
+	e := f.engine()
+	var (
+		out []inventory.Host
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.ListHosts(c, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) ListIdentities(ctx context.Context, req InventoryQueryRequest) ([]inventory.Identity, Revision, error) {
-	return callInvItemRev(f.engine(), ctx, req.OperationStream, (*ucinv.Service).ListIdentities, req)
+	e := f.engine()
+	var (
+		out []inventory.Identity
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.ListIdentities(c, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) ListProfiles(ctx context.Context, req InventoryQueryRequest) ([]inventory.Profile, Revision, error) {
-	return callInvItemRev(f.engine(), ctx, req.OperationStream, (*ucinv.Service).ListProfiles, req)
+	e := f.engine()
+	var (
+		out []inventory.Profile
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.ListProfiles(c, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) ListNodes(ctx context.Context, req InventoryQueryRequest) ([]inventory.Node, Revision, error) {
-	return callInvItemRev(f.engine(), ctx, req.OperationStream, (*ucinv.Service).ListNodes, req)
+	e := f.engine()
+	var (
+		out []inventory.Node
+		rev Revision
+	)
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rev, rErr = e.inventory.ListNodes(c, req)
+		return rErr
+	})
+	return out, rev, err
 }
 
 func (f *InventoryFacade) CreateHost(ctx context.Context, req HostMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).CreateHost, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.CreateHost(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) UpdateHost(ctx context.Context, req HostMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).UpdateHost, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.UpdateHost(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) DeleteHost(ctx context.Context, req DeleteAssetRequest) (MutationResult, error) {
 	e := f.engine()
-	return runDeleteAsset(e, ctx, req, inventory.ParseHostID, func(c context.Context, id inventory.HostID) (MutationResult, error) {
-		return e.inventory.DeleteHost(c, ucinv.DeleteHostRequest{
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		id, err := inventory.ParseHostID(req.ID)
+		if err != nil {
+			return domi18n.WrapSentinel(ErrInvalidRequest, err)
+		}
+		out, err = e.inventory.DeleteHost(c, ucinv.DeleteHostRequest{
 			ID:               id,
 			ExpectedRevision: req.ExpectedRevision,
 			ScopeSummary:     req.ScopeSummary,
@@ -128,21 +228,42 @@ func (f *InventoryFacade) DeleteHost(ctx context.Context, req DeleteAssetRequest
 			Approver:         req.Approver,
 			OperationStream:  req.OperationStream,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) CreateIdentity(ctx context.Context, req IdentityMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).CreateIdentity, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.CreateIdentity(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) UpdateIdentity(ctx context.Context, req IdentityMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).UpdateIdentity, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.UpdateIdentity(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) DeleteIdentity(ctx context.Context, req DeleteAssetRequest) (MutationResult, error) {
 	e := f.engine()
-	return runDeleteAsset(e, ctx, req, inventory.ParseIdentityID, func(c context.Context, id inventory.IdentityID) (MutationResult, error) {
-		return e.inventory.DeleteIdentity(c, ucinv.DeleteIdentityRequest{
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		id, err := inventory.ParseIdentityID(req.ID)
+		if err != nil {
+			return domi18n.WrapSentinel(ErrInvalidRequest, err)
+		}
+		out, err = e.inventory.DeleteIdentity(c, ucinv.DeleteIdentityRequest{
 			ID:                         id,
 			ExpectedRevision:           req.ExpectedRevision,
 			DeleteUnusedSecrets:        req.DeleteUnusedSecrets,
@@ -153,25 +274,53 @@ func (f *InventoryFacade) DeleteIdentity(ctx context.Context, req DeleteAssetReq
 			Approver:                   req.Approver,
 			OperationStream:            req.OperationStream,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) CreateProfile(ctx context.Context, req ProfileMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).CreateProfile, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.CreateProfile(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) UpdateProfile(ctx context.Context, req ProfileMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).UpdateProfile, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.UpdateProfile(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) UpsertProfile(ctx context.Context, req ProfileMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).UpsertProfile, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.UpsertProfile(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) DeleteProfile(ctx context.Context, req DeleteAssetRequest) (MutationResult, error) {
 	e := f.engine()
-	return runDeleteAsset(e, ctx, req, inventory.ParseProfileID, func(c context.Context, id inventory.ProfileID) (MutationResult, error) {
-		return e.inventory.DeleteProfile(c, ucinv.DeleteProfileRequest{
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		id, err := inventory.ParseProfileID(req.ID)
+		if err != nil {
+			return domi18n.WrapSentinel(ErrInvalidRequest, err)
+		}
+		out, err = e.inventory.DeleteProfile(c, ucinv.DeleteProfileRequest{
 			ID:                         id,
 			ExpectedRevision:           req.ExpectedRevision,
 			DeleteUnusedSecrets:        req.DeleteUnusedSecrets,
@@ -182,37 +331,86 @@ func (f *InventoryFacade) DeleteProfile(ctx context.Context, req DeleteAssetRequ
 			Approver:                   req.Approver,
 			OperationStream:            req.OperationStream,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) BatchAttachProfile(ctx context.Context, req BatchProfileRequest) (BatchProfileResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).BatchAttachProfile, req)
+	e := f.engine()
+	var out BatchProfileResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.BatchAttachProfile(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) BatchDetachProfile(ctx context.Context, req BatchProfileRequest) (BatchProfileResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).BatchDetachProfile, req)
+	e := f.engine()
+	var out BatchProfileResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.BatchDetachProfile(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) SetDefaultIdentity(ctx context.Context, req SetDefaultIdentityRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).SetDefaultIdentity, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.SetDefaultIdentity(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) CreateNode(ctx context.Context, req NodeMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).CreateNode, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.CreateNode(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) UpdateNode(ctx context.Context, req NodeMutationRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).UpdateNode, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.UpdateNode(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) RenameNode(ctx context.Context, req RenameNodeRequest) (RenameNodeResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).RenameNode, req)
+	e := f.engine()
+	var out RenameNodeResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.RenameNode(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) DeleteNode(ctx context.Context, req DeleteAssetRequest) (MutationResult, error) {
 	e := f.engine()
-	return runDeleteAsset(e, ctx, req, inventory.ParseNodeID, func(c context.Context, id inventory.NodeID) (MutationResult, error) {
-		return e.inventory.DeleteNode(c, ucinv.DeleteNodeRequest{
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		id, err := inventory.ParseNodeID(req.ID)
+		if err != nil {
+			return domi18n.WrapSentinel(ErrInvalidRequest, err)
+		}
+		out, err = e.inventory.DeleteNode(c, ucinv.DeleteNodeRequest{
 			ID:                         id,
 			ExpectedRevision:           req.ExpectedRevision,
 			DeleteUnusedSecrets:        req.DeleteUnusedSecrets,
@@ -224,24 +422,28 @@ func (f *InventoryFacade) DeleteNode(ctx context.Context, req DeleteAssetRequest
 			Approver:                   req.Approver,
 			OperationStream:            req.OperationStream,
 		})
+		return err
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) BatchDeleteNodes(ctx context.Context, req BatchDeleteNodesRequest) (MutationResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (MutationResult, error) {
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
 		if len(req.IDs) == 0 {
-			return algebraic.Zero[MutationResult](), domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "IDs"))
+			return domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "IDs"))
 		}
 		ids := make([]inventory.NodeID, 0, len(req.IDs))
 		for _, raw := range req.IDs {
 			id, err := inventory.ParseNodeID(raw)
 			if err != nil {
-				return algebraic.Zero[MutationResult](), domi18n.WrapSentinel(ErrInvalidRequest, err)
+				return domi18n.WrapSentinel(ErrInvalidRequest, err)
 			}
 			ids = append(ids, id)
 		}
-		return e.inventory.BatchDeleteNodes(c, ucinv.BatchDeleteNodesRequest{
+		var rErr error
+		out, rErr = e.inventory.BatchDeleteNodes(c, ucinv.BatchDeleteNodesRequest{
 			IDs:                        ids,
 			ExpectedRevision:           req.ExpectedRevision,
 			DeleteUnusedSecrets:        req.DeleteUnusedSecrets,
@@ -253,19 +455,42 @@ func (f *InventoryFacade) BatchDeleteNodes(ctx context.Context, req BatchDeleteN
 			Approver:                   req.Approver,
 			OperationStream:            req.OperationStream,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) ValidateDAG(ctx context.Context, req InventoryQueryRequest) (inventory.DAGReport, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).ValidateDAG, req)
+	e := f.engine()
+	var out inventory.DAGReport
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.ValidateDAG(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) CheckSecretReferences(ctx context.Context, req SecretRefCheckRequest) ([]inventory.SecretReference, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).CheckSecretReferences, req)
+	e := f.engine()
+	var out []inventory.SecretReference
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.CheckSecretReferences(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) InventoryDoctor(ctx context.Context, req InventoryDoctorRequest) (InventoryDoctorRep, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).Doctor, req)
+	e := f.engine()
+	var out InventoryDoctorRep
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.Doctor(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) SupportedImportFormats() []string {
@@ -277,16 +502,30 @@ func (f *InventoryFacade) SupportedImportFormats() []string {
 }
 
 func (f *InventoryFacade) PlanImport(ctx context.Context, req ImportRequest) (ImportPreview, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).PlanImport, toImportSourceReq(req))
+	e := f.engine()
+	var out ImportPreview
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.PlanImport(c, toImportSourceReq(req))
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) ApplyImport(ctx context.Context, req ImportRequest) (ImportResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).ApplyImport, ucinv.ApplyImportRequest{
-		Source:           toImportSourceReq(req),
-		ExpectedRevision: req.ExpectedRevision,
-		DryRun:           req.DryRun,
-		ScopeSummary:     req.ScopeSummary,
+	e := f.engine()
+	var out ImportResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.ApplyImport(c, ucinv.ApplyImportRequest{
+			Source:           toImportSourceReq(req),
+			ExpectedRevision: req.ExpectedRevision,
+			DryRun:           req.DryRun,
+			ScopeSummary:     req.ScopeSummary,
+		})
+		return rErr
 	})
+	return out, err
 }
 
 func toImportSourceReq(req ImportRequest) ucinv.ImportSourceRequest {
@@ -381,14 +620,25 @@ func decodeSampleUTF16(payload []byte, bo binary.ByteOrder) (string, bool) {
 }
 
 func (f *InventoryFacade) EnrollEncryptedPrivateKeyIdentity(ctx context.Context, req EnrollEncryptedPrivateKeyRequest) (EnrollEncryptedPrivateKeyResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).EnrollEncryptedPrivateKeyIdentity, req)
+	e := f.engine()
+	var out EnrollEncryptedPrivateKeyResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.EnrollEncryptedPrivateKeyIdentity(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) EnrollEncryptedPrivateKeyIdentityFromBytes(ctx context.Context, req EnrollEncryptedPrivateKeyRequest, rawPassphrase []byte) (EnrollEncryptedPrivateKeyResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (EnrollEncryptedPrivateKeyResult, error) {
-		return e.inventory.EnrollEncryptedPrivateKeyIdentityFromBytes(c, req, rawPassphrase)
+	var out EnrollEncryptedPrivateKeyResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.EnrollEncryptedPrivateKeyIdentityFromBytes(c, req, rawPassphrase)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) EnrollEncryptedPrivateKeyIdentityWithSecret(ctx context.Context, req EnrollEncryptedPrivateKeyRequest,
@@ -396,15 +646,33 @@ func (f *InventoryFacade) EnrollEncryptedPrivateKeyIdentityWithSecret(ctx contex
 	passphrase *secret.SecretBox,
 ) (EnrollEncryptedPrivateKeyResult, error) {
 	e := f.engine()
-	return runOpStream(e, ctx, req.OperationStream, func(c context.Context) (EnrollEncryptedPrivateKeyResult, error) {
-		return e.inventory.EnrollEncryptedPrivateKeyIdentityWithSecret(c, req, passphrase)
+	var out EnrollEncryptedPrivateKeyResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.EnrollEncryptedPrivateKeyIdentityWithSecret(c, req, passphrase)
+		return rErr
 	})
+	return out, err
 }
 
 func (f *InventoryFacade) UpsertManagedNodeBundle(ctx context.Context, req UpsertManagedNodeBundleRequest) (MutationResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).UpsertManagedNodeBundle, req)
+	e := f.engine()
+	var out MutationResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.UpsertManagedNodeBundle(c, req)
+		return rErr
+	})
+	return out, err
 }
 
 func (f *InventoryFacade) RememberTarget(ctx context.Context, req RememberTargetRequest) (RememberTargetResult, error) {
-	return callInv(f.engine(), ctx, req.OperationStream, (*ucinv.Service).RememberTarget, req)
+	e := f.engine()
+	var out RememberTargetResult
+	err := runOpStreamErr(e, ctx, req.OperationStream, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.inventory.RememberTarget(c, req)
+		return rErr
+	})
+	return out, err
 }

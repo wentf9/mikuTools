@@ -68,18 +68,21 @@ func (s *Service) PlanImport(ctx context.Context, req ImportSourceRequest) (Impo
 		closeIfNonNil(req.OperationStream)
 		return ImportPreview{}, err
 	}
-	return runInspect(ctx, s, "plan_import", "plan inventory import", req.Risk, req.Approver, req.OperationStream, func(c context.Context) (ImportPreview, error) {
+	var out ImportPreview
+	err = runInspect(ctx, s, "plan_import", "plan inventory import", req.Risk, req.Approver, req.OperationStream, func(c context.Context) error {
 		prep, rErr := invmutate.ResolveImportBundle(c, s.importers, req, mode)
 		if rErr != nil {
-			return ImportPreview{}, rErr
+			return rErr
 		}
 		snap, pErr := s.loadSnapshotAt(c, algebraic.None[ports.Revision]())
 		if pErr != nil {
-			return ImportPreview{}, pErr
+			return pErr
 		}
 		planRes, pErr := s.planImportOnGraph(c, snap.Graph(), prep)
-		return ImportPreview{baseRevision: snap.Revision(), bundle: prep.Bundle, report: planRes.Report, valid: pErr == nil}, pErr
+		out = ImportPreview{baseRevision: snap.Revision(), bundle: prep.Bundle, report: planRes.Report, valid: pErr == nil}
+		return pErr
 	})
+	return out, err
 }
 
 func (s *Service) ApplyImport(ctx context.Context, req ApplyImportRequest) (ImportResult, error) {
@@ -88,11 +91,15 @@ func (s *Service) ApplyImport(ctx context.Context, req ApplyImportRequest) (Impo
 		closeIfNonNil(req.Source.OperationStream)
 		return ImportResult{}, err
 	}
-	return runMutate(ctx, s, "apply_import", target, params, cmp.Or(req.ScopeSummary, "apply inventory import"),
-		req.Source.Risk, req.Source.Approver, req.Source.OperationStream, func(c context.Context, guard invmutate.GuardInput) (ImportResult, string, string, error) {
-			res, unkCode, err := s.execApplyImport(c, req, prep, guard)
-			return res, unkCode, invresolve.ErrMsg(err), err
+	var out ImportResult
+	err = runMutate(ctx, s, "apply_import", target, params, cmp.Or(req.ScopeSummary, "apply inventory import"),
+		req.Source.Risk, req.Source.Approver, req.Source.OperationStream, func(c context.Context, guard invmutate.GuardInput) (string, string, error) {
+			var unkCode string
+			var rErr error
+			out, unkCode, rErr = s.execApplyImport(c, req, prep, guard)
+			return unkCode, invresolve.ErrMsg(rErr), rErr
 		})
+	return out, err
 }
 
 func (s *Service) prepareApplyImport(ctx context.Context, req ApplyImportRequest) (prep invmutate.PreparedImportSource, target credential.GateTargetBinding, params map[string]string, err error) {

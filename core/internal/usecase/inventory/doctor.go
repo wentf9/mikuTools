@@ -32,13 +32,16 @@ func (s *Service) Doctor(ctx context.Context, req DoctorRequest) (DoctorReport, 
 		closeIfNonNil(req.OperationStream)
 		return DoctorReport{}, err
 	}
-	return runInspect(ctx, s, "doctor", "inventory read-only doctor", req.Risk, req.Approver, req.OperationStream, func(c context.Context) (DoctorReport, error) {
-		pending, err := s.mergePendingRefsExcluding(algebraic.Zero[security.OperationID](), req.ExtraPending)
-		if err != nil {
-			return DoctorReport{}, err
+	var out DoctorReport
+	err := runInspect(ctx, s, "doctor", "inventory read-only doctor", req.Risk, req.Approver, req.OperationStream, func(c context.Context) error {
+		pending, pErr := s.mergePendingRefsExcluding(algebraic.Zero[security.OperationID](), req.ExtraPending)
+		if pErr != nil {
+			return pErr
 		}
-		return s.runDoctor(c, req, pending), nil
+		out = s.runDoctor(c, req, pending)
+		return nil
 	})
+	return out, err
 }
 
 func (s *Service) runDoctor(ctx context.Context, req DoctorRequest, pending []inventory.PendingSecretRef) DoctorReport {

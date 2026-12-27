@@ -118,23 +118,29 @@ func (s *Service) execBatchProfile(ctx context.Context, req BatchProfileRequest,
 		summary = action + " " + joinProfileIDCSV(profileIDs)
 	}
 	if req.DryRun {
-		return runInspect(ctx, s, action+"_plan", summary, req.Risk, req.Approver, req.OperationStream, func(c context.Context) (BatchProfileResult, error) {
-			res, _, rErr := s.runBatchProfileCAS(c, profileIDs, req, isDetach, invmutate.GuardInput{}, false)
-			return res, rErr
+		var out BatchProfileResult
+		err = runInspect(ctx, s, action+"_plan", summary, req.Risk, req.Approver, req.OperationStream, func(c context.Context) (rErr error) {
+			out, _, rErr = s.runBatchProfileCAS(c, profileIDs, req, isDetach, invmutate.GuardInput{}, false)
+			return rErr
 		})
+		return out, err
 	}
 	target, params, err := s.prepareBatchProfileGateBinding(ctx, profileIDs, req, isDetach)
 	if err != nil {
 		closeIfNonNil(req.OperationStream)
 		return BatchProfileResult{}, err
 	}
-	return runMutate(ctx, s, action, target, params, summary, req.Risk, req.Approver, req.OperationStream, func(
+	var out BatchProfileResult
+	err = runMutate(ctx, s, action, target, params, summary, req.Risk, req.Approver, req.OperationStream, func(
 		c context.Context,
 		guard invmutate.GuardInput,
-	) (BatchProfileResult, string, string, error) {
-		res, unkCode, rErr := s.runBatchProfileCAS(c, profileIDs, req, isDetach, guard, true)
-		return res, unkCode, invresolve.ErrMsg(rErr), rErr
+	) (string, string, error) {
+		var unkCode string
+		var rErr error
+		out, unkCode, rErr = s.runBatchProfileCAS(c, profileIDs, req, isDetach, guard, true)
+		return unkCode, invresolve.ErrMsg(rErr), rErr
 	})
+	return out, err
 }
 
 func (s *Service) prepareBatchProfileGateBinding(

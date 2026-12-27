@@ -343,13 +343,17 @@ func (s *Service) runCASMutation(ctx context.Context, spec casMutationSpec) (Mut
 	if summary == "" {
 		summary = spec.action + " " + spec.targetID
 	}
-	return runMutate(ctx, s, spec.action, spec.target, params, summary, spec.risk, spec.approver, spec.stream, func(
+	var out MutationResult
+	err := runMutate(ctx, s, spec.action, spec.target, params, summary, spec.risk, spec.approver, spec.stream, func(
 		c context.Context,
 		guard invmutate.GuardInput,
-	) (MutationResult, string, string, error) {
-		res, unkCode, err := s.execCASMutation(c, spec, guard)
-		return res, unkCode, invresolve.ErrMsg(err), err
+	) (string, string, error) {
+		var unkCode string
+		var rErr error
+		out, unkCode, rErr = s.execCASMutation(c, spec, guard)
+		return unkCode, invresolve.ErrMsg(rErr), rErr
 	})
+	return out, err
 }
 
 func (s *Service) execCASMutation(ctx context.Context, spec casMutationSpec, guard invmutate.GuardInput) (MutationResult, string, error) {

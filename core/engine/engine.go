@@ -296,13 +296,23 @@ func (e *Engine) ZModem() *ZModemFacade {
 }
 
 func (e *Engine) ReconcileCrashedAudits(ctx context.Context) (ReconcileReport, error) {
-	return runOp(e, ctx, func(c context.Context) (ReconcileReport, error) { return e.gate.ReconcileCrashedAudits(c) })
+	var out ReconcileReport
+	err := runOpErr(e, ctx, func(c context.Context) error {
+		var rErr error
+		out, rErr = e.gate.ReconcileCrashedAudits(c)
+		return rErr
+	})
+	return out, err
 }
 
 func (e *Engine) NewOperationStream(ctx context.Context, buffer int) (*events.OperationStream, error) {
-	return runOp(e, ctx, func(context.Context) (*events.OperationStream, error) {
-		return engineutil.NewOperationStream(e.entropy, buffer)
+	var out *events.OperationStream
+	err := runOpErr(e, ctx, func(context.Context) error {
+		var rErr error
+		out, rErr = engineutil.NewOperationStream(e.entropy, buffer)
+		return rErr
 	})
+	return out, err
 }
 
 func (e *Engine) SystemBus() *events.SystemBus {
@@ -377,60 +387,54 @@ func (e *Engine) isMCPSandboxRestricted() bool {
 func closeStreamIfNonNil(s *events.OperationStream) { engineutil.CloseStreamIfNonNil(s) }
 
 //xops:syncclosure
-func runOpStream[T any](e *Engine, ctx context.Context, stream *events.OperationStream, fn func(context.Context) (T, error)) (T, error) {
+func runOpStreamErr(e *Engine, ctx context.Context, stream *events.OperationStream, fn func(context.Context) error) error {
 	defer closeStreamIfNonNil(stream)
 	runCtx, cleanup, err := e.beginOp(ctx)
 	if err != nil {
-		return algebraic.Zero[T](), err
+		return err
 	}
 	defer cleanup()
-	v, runErr := fn(runCtx)
+	runErr := fn(runCtx)
 	mapped := mapEngineError(runErr)
 	if mapped != nil && e.gate.IsHalted() && errors.Is(mapped, ports.ErrAuditPostWrite) && !errors.Is(mapped, ErrEngineHalted) {
 		mapped = domi18n.WrapSentinel(ErrEngineHalted, mapped)
 	}
-	return v, mapped
-}
-
-//xops:syncclosure
-func runOp[T any](e *Engine, ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
-	return runOpStream(e, ctx, nil, fn)
+	return mapped
 }
 
 //xops:syncclosure
 func runOpErr(e *Engine, ctx context.Context, fn func(context.Context) error) error {
-	_, err := runOpStream(e, ctx, nil, func(c context.Context) (struct{}, error) { return struct{}{}, fn(c) })
-	return err
+	return runOpStreamErr(e, ctx, nil, fn)
 }
 
 //xops:syncclosure
-func runTargetOp[T any](e *Engine, ctx context.Context, rc RemoteCall, fn func(context.Context, ResolvedTarget) (T, error)) (T, error) {
-	return runTargetOpCore(e, ctx, rc, true, false, uctrans.PrivilegeOptions{}, fn)
+func runTargetOpErr(e *Engine, ctx context.Context, rc RemoteCall, fn func(context.Context, ResolvedTarget) error) error {
+	return runTargetOpCoreErr(e, ctx, rc, true, false, uctrans.PrivilegeOptions{}, fn)
 }
 
 //xops:syncclosure
-func runTargetOpWithTransferPriv[T any](e *Engine, ctx context.Context, rc RemoteCall, priv uctrans.PrivilegeOptions, fn func(context.Context, ResolvedTarget) (T, error)) (T, error) {
-	return runTargetOpCore(e, ctx, rc, true, true, priv, fn)
+func runTargetOpWithTransferPrivErr(e *Engine, ctx context.Context, rc RemoteCall, priv uctrans.PrivilegeOptions, fn func(context.Context, ResolvedTarget) error) error {
+	return runTargetOpCoreErr(e, ctx, rc, true, true, priv, fn)
 }
 
 //xops:syncclosure
-func runMuxTargetOp[T any](e *Engine, ctx context.Context, rc RemoteCall, fn func(context.Context, ResolvedTarget) (T, error)) (T, error) {
-	return runTargetOpCore(e, ctx, rc, false, false, uctrans.PrivilegeOptions{}, fn)
+func runMuxTargetOpErr(e *Engine, ctx context.Context, rc RemoteCall, fn func(context.Context, ResolvedTarget) error) error {
+	return runTargetOpCoreErr(e, ctx, rc, false, false, uctrans.PrivilegeOptions{}, fn)
 }
 
 //xops:syncclosure
-func runTargetOpCore[T any](
+func runTargetOpCoreErr(
 	e *Engine,
 	ctx context.Context,
 	rc RemoteCall,
 	preUnlock, withTransferPriv bool,
 	priv uctrans.PrivilegeOptions,
-	fn func(context.Context, ResolvedTarget) (T, error),
-) (T, error) {
-	return runOpStream(e, ctx, rc.OperationStream, func(c context.Context) (res T, err error) {
+	fn func(context.Context, ResolvedTarget) error,
+) error {
+	return runOpStreamErr(e, ctx, rc.OperationStream, func(c context.Context) (err error) {
 		resolved, err := e.resolveTargetInput(c, rc.TargetInput)
 		if err != nil {
-			return algebraic.Zero[T](), err
+			return err
 		}
 		if preUnlock {
 			var extraRefs []algebraic.Option[secret.Ref]
@@ -439,7 +443,7 @@ func runTargetOpCore[T any](
 				extraRefs = []algebraic.Option[secret.Ref]{engineutil.ResolveTransferPrivilegeUnlockRef(resolved, effPriv), priv.PasswordRef}
 			}
 			if uErr := e.ensureTargetVaultsUnlockedInteractive(c, resolved, false, rc.Approver, extraRefs...); uErr != nil {
-				return algebraic.Zero[T](), uErr
+				return uErr
 			}
 		}
 		remCtx, remFinish, remErr := e.remember.BeginOp(c, assembly.RememberOpSpec{
@@ -452,7 +456,7 @@ func runTargetOpCore[T any](
 			Stream:              rc.OperationStream,
 		})
 		if remErr != nil {
-			return algebraic.Zero[T](), remErr
+			return remErr
 		}
 		defer func() { remFinish(err == nil) }()
 		return fn(remCtx, resolved)

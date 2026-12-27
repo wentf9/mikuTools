@@ -34,22 +34,23 @@ func runSFTPMut(
 	preErr error,
 	fn func(context.Context, ports.RemoteFSPort) error,
 ) error {
-	_, err := runRemotePathOp[security.CapFileMut](ctx, s, base, "sftp", action, p, security.RiskModerate, params, preErr, func(c context.Context, rfs ports.RemoteFSPort) (struct{}, error) {
-		return struct{}{}, fn(c, rfs)
-	})
-	return err
+	return runRemotePathOp[security.CapFileMut](ctx, s, base, "sftp", action, p, security.RiskModerate, params, preErr, fn)
 }
-func runSFTPPathRead[T any](ctx context.Context, s *Service, req RemotePathRequest, action string, fn func(ports.RemoteFSPort, context.Context, pathalg.RemotePath) (T, error)) (T, error) {
-	return runRemotePathOp[security.CapFileRead](ctx, s, req.CallBase, "sftp", action, req.Path, security.RiskSafe, nil, nil, func(c context.Context, rfs ports.RemoteFSPort) (T, error) {
-		return fn(rfs, c, req.Path)
+
+func runSFTPPathRead[T any](ctx context.Context, s *Service, req RemotePathRequest, action string, fn func(ports.RemoteFSPort, context.Context, pathalg.RemotePath) (T, error)) (out T, err error) {
+	err = runRemotePathOp[security.CapFileRead](ctx, s, req.CallBase, "sftp", action, req.Path, security.RiskSafe, nil, nil, func(c context.Context, rfs ports.RemoteFSPort) (rErr error) {
+		out, rErr = fn(rfs, c, req.Path)
+		return rErr
 	})
+	return out, err
 }
 func runSFTPPathMut(ctx context.Context, s *Service, req RemotePathRequest, action string, fn func(ports.RemoteFSPort, context.Context, pathalg.RemotePath) error) error {
 	return runSFTPMut(ctx, s, req.CallBase, action, req.Path, nil, nil, func(c context.Context, rfs ports.RemoteFSPort) error { return fn(rfs, c, req.Path) })
 }
 
 func (s *Service) ListDir(ctx context.Context, req ListDirRequest) (ListDirResult, error) {
-	return runRemotePathOp[security.CapFileRead](ctx,
+	var out ListDirResult
+	err := runRemotePathOp[security.CapFileRead](ctx,
 		s,
 		req.CallBase,
 		"sftp",
@@ -58,28 +59,34 @@ func (s *Service) ListDir(ctx context.Context, req ListDirRequest) (ListDirResul
 		security.RiskSafe,
 		nil,
 		nil,
-		func(c context.Context, rfs ports.RemoteFSPort) (ListDirResult, error) {
-			entries, err := rfs.ReadDir(c, req.Path)
-			if err != nil {
-				return ListDirResult{}, err
+		func(c context.Context, rfs ports.RemoteFSPort) error {
+			entries, rErr := rfs.ReadDir(c, req.Path)
+			if rErr != nil {
+				return rErr
 			}
 			sorted := slices.Clone(entries)
 			sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name().Compare(sorted[j].Name()) < 0 })
-			return ListDirResult{Path: req.Path, Entries: sorted}, nil
+			out = ListDirResult{Path: req.Path, Entries: sorted}
+			return nil
 		})
+	return out, err
 }
 func (s *Service) Stat(ctx context.Context, req StatRequest) (ports.RemoteFileStat, error) {
 	action := "lstat"
 	if req.FollowSymlinks {
 		action = "stat"
 	}
-	return runRemotePathOp[security.CapFileRead](ctx, s, req.CallBase, "sftp", action, req.Path, security.RiskSafe, nil, nil,
-		func(c context.Context, rfs ports.RemoteFSPort) (ports.RemoteFileStat, error) {
+	var out ports.RemoteFileStat
+	err := runRemotePathOp[security.CapFileRead](ctx, s, req.CallBase, "sftp", action, req.Path, security.RiskSafe, nil, nil,
+		func(c context.Context, rfs ports.RemoteFSPort) (rErr error) {
 			if req.FollowSymlinks {
-				return rfs.Stat(c, req.Path)
+				out, rErr = rfs.Stat(c, req.Path)
+				return rErr
 			}
-			return rfs.Lstat(c, req.Path)
+			out, rErr = rfs.Lstat(c, req.Path)
+			return rErr
 		})
+	return out, err
 }
 func (s *Service) RealPath(ctx context.Context, req RealPathRequest) (pathalg.RemotePath, error) {
 	return runSFTPPathRead(ctx, s, req, "realpath", ports.RemoteFSPort.RealPath)
@@ -123,7 +130,8 @@ func (s *Service) Chtimes(ctx context.Context, req ChtimesRequest) error {
 
 func (s *Service) ReadFile(ctx context.Context, req ReadFileRequest) (ReadFileResult, error) {
 	limits, preErr := s.resolveReadLimits(req.MaxBytes)
-	return runRemotePathOp[security.CapFileRead](ctx,
+	var out ReadFileResult
+	err := runRemotePathOp[security.CapFileRead](ctx,
 		s,
 		req.CallBase,
 		"file",
@@ -132,13 +140,15 @@ func (s *Service) ReadFile(ctx context.Context, req ReadFileRequest) (ReadFileRe
 		security.RiskSafe,
 		nil,
 		preErr,
-		func(c context.Context, rfs ports.RemoteFSPort) (ReadFileResult, error) {
-			st, data, dig, err := remotecanon.ReadBoundedFile(c, rfs, req.Path, limits)
-			if err != nil {
-				return ReadFileResult{}, err
+		func(c context.Context, rfs ports.RemoteFSPort) error {
+			st, data, dig, rErr := remotecanon.ReadBoundedFile(c, rfs, req.Path, limits)
+			if rErr != nil {
+				return rErr
 			}
-			return ReadFileResult{Stat: st, Content: data, Digest: dig}, nil
+			out = ReadFileResult{Stat: st, Content: data, Digest: dig}
+			return nil
 		})
+	return out, err
 }
 func (s *Service) WriteFile(ctx context.Context, req WriteFileRequest) (WriteFileResult, error) {
 	perm, e1 := resolvePerm(req.Perm, defaultRemoteFilePerm)
@@ -160,7 +170,8 @@ func (s *Service) WriteFile(ctx context.Context, req WriteFileRequest) (WriteFil
 		NoClobber:      xfrcore.EffectiveNoClobber(ovPol, req.NoClobber),
 		AtomicRename:   true,
 	})
-	return runRemotePathOp[security.CapFileMut](ctx,
+	var out WriteFileResult
+	err := runRemotePathOp[security.CapFileMut](ctx,
 		s,
 		req.CallBase,
 		"file",
@@ -169,22 +180,25 @@ func (s *Service) WriteFile(ctx context.Context, req WriteFileRequest) (WriteFil
 		security.RiskModerate,
 		nil,
 		cmp.Or(e1, e2, e3, e4),
-		func(c context.Context, rfs ports.RemoteFSPort) (WriteFileResult, error) {
+		func(c context.Context, rfs ports.RemoteFSPort) error {
 			proceed, oErr := xfrtree.PrecheckRemoteWrite(c, rfs, req.Path, ovPol, s.interaction, req.OverwritePrompt)
 			if oErr != nil || !proceed {
-				return WriteFileResult{Skipped: oErr == nil}, oErr
+				out = WriteFileResult{Skipped: oErr == nil}
+				return oErr
 			}
 			if dir := req.Path.Dir(); req.CreateParents && !dir.IsRoot() && dir.String() != "." {
 				if mErr := rfs.MkdirAll(c, dir, defaultDirPerm); mErr != nil {
-					return WriteFileResult{}, mErr
+					return mErr
 				}
 			}
 			st, wErr := rfs.WriteFileAtomic(c, req.Path, writeSpec, bytes.NewReader(req.Content))
 			if wErr != nil {
-				return WriteFileResult{}, wErr
+				return wErr
 			}
-			return WriteFileResult{Stat: st, BytesWritten: int64(len(req.Content)), Digest: security.DigestBytes(req.Content)}, nil
+			out = WriteFileResult{Stat: st, BytesWritten: int64(len(req.Content)), Digest: security.DigestBytes(req.Content)}
+			return nil
 		})
+	return out, err
 }
 func (s *Service) PatchFile(ctx context.Context, req PatchFileRequest) (PatchFileResult, error) {
 	anc, okA := req.ExpectedAnchor.Get()
@@ -199,7 +213,8 @@ func (s *Service) PatchFile(ctx context.Context, req PatchFileRequest) (PatchFil
 			domi18n.Str("field", "Edits/ExpectedAnchor/ExpectedDigest"),
 		)
 	}
-	return runRemotePathOp[security.CapFileMut](ctx,
+	var out PatchFileResult
+	err := runRemotePathOp[security.CapFileMut](ctx,
 		s,
 		req.CallBase,
 		"file",
@@ -208,9 +223,11 @@ func (s *Service) PatchFile(ctx context.Context, req PatchFileRequest) (PatchFil
 		security.RiskModerate,
 		nil,
 		preErr,
-		func(c context.Context, rfs ports.RemoteFSPort) (PatchFileResult, error) {
-			return executeAnchoredPatch(c, rfs, req, limits)
+		func(c context.Context, rfs ports.RemoteFSPort) (pErr error) {
+			out, pErr = executeAnchoredPatch(c, rfs, req, limits)
+			return pErr
 		})
+	return out, err
 }
 func executeAnchoredPatch(ctx context.Context, rfs ports.RemoteFSPort, req PatchFileRequest, limits ports.ReadLimits) (PatchFileResult, error) {
 	beforeStat, origBytes, beforeDigest, err := remotecanon.ReadBoundedRegularFile(ctx, rfs, req.Path, limits)
@@ -290,26 +307,29 @@ func (s *Service) RenameFileWithResult(ctx context.Context, req RenameFileReques
 		summary:      "file rename " + req.OldPath.String() + " -> " + req.NewPath.String(),
 		canonicalize: true,
 	}
-	return runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
+	var out RenameFileResult
+	err := runAuthorizedRemoteFS[security.CapFileMut](ctx, s, spec, func(
 		c context.Context,
 		_ gate.Authorized[security.CapFileMut],
 		rfs ports.RemoteFSPort,
 		_ *xfrcore.Emitter,
-	) (RenameFileResult, error) {
+	) error {
 		pre, preErr := xfrtree.PrecheckRemoteRename(c, rfs, req.OldPath, req.NewPath, req.ExpectedAnchor.IsSome(), ovPol, s.interaction, req.OverwritePrompt)
 		if preErr != nil || pre.Done || pre.Skipped {
-			return RenameFileResult{Skipped: pre.Skipped}, preErr
+			out = RenameFileResult{Skipped: pre.Skipped}
+			return preErr
 		}
 		execSpec := renameSpec
 		if pre.CaseOnlyRename && execSpec.NoClobber() {
 			// Exempt Windows SFTP case-only leaf renames from NoClobber since they rename in place.
 			var sErr error
 			if execSpec, sErr = ports.NewRemoteRenameSpec(ports.RemoteRenameSpecInput{ExpectedAnchor: req.ExpectedAnchor, NoClobber: false}); sErr != nil {
-				return RenameFileResult{}, sErr
+				return sErr
 			}
 		}
-		return RenameFileResult{}, rfs.RenameAtomic(c, req.OldPath, req.NewPath, execSpec)
+		return rfs.RenameAtomic(c, req.OldPath, req.NewPath, execSpec)
 	})
+	return out, err
 }
 
 func (s *Service) canonicalizeRemoteTargets(

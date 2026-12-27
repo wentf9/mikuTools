@@ -51,16 +51,19 @@ func (s *Service) StatTree(ctx context.Context, req StatTreeRequest) (StatTreeRe
 		summary:      "file stat_tree " + req.Path.String(),
 		canonicalize: true,
 	}
-	return runAuthorizedRemoteFS[security.CapFileRead](ctx, s, spec, func(
+	var out StatTreeResult
+	err = runAuthorizedRemoteFS[security.CapFileRead](ctx, s, spec, func(
 		opCtx context.Context,
 		_ gate.Authorized[security.CapFileRead],
 		rfs ports.RemoteFSPort,
 		_ *xfrcore.Emitter,
-	) (StatTreeResult, error) {
-		root, entries, truncated, err := xfrcore.RunStatTreeBFS(opCtx, rfs, req.Path, cfg)
-		if err != nil {
-			return StatTreeResult{}, err
+	) error {
+		root, entries, truncated, rErr := xfrcore.RunStatTreeBFS(opCtx, rfs, req.Path, cfg)
+		if rErr != nil {
+			return rErr
 		}
-		return StatTreeResult{Root: root, Entries: entries, Truncated: truncated}, nil
+		out = StatTreeResult{Root: root, Entries: entries, Truncated: truncated}
+		return nil
 	})
+	return out, err
 }

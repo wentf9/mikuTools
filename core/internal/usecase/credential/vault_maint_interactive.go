@@ -29,10 +29,15 @@ func (s *Service) RewrapVaultInteractive(ctx context.Context, req InteractiveVau
 	params, defaultSum := credutil.StoreGateParams("vault_rewrap", resolvedStore)
 	params["target_unlock_mode"] = req.Request.TargetUnlockMode().String()
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_rewrap", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, auth gate.Authorized[security.CapMutate]) (VaultRewrapCallResult, algebraic.Option[execution.ExecutionOutcome], error) {
-			return s.runInteractiveRewrapInGate(authCtx, auth, ctrl, maint, resolvedStore, req)
+	var out VaultRewrapCallResult
+	err = runVaultMaintMutation(ctx, s, "vault_rewrap", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, auth gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var unk algebraic.Option[execution.ExecutionOutcome]
+			var rErr error
+			out, unk, rErr = s.runInteractiveRewrapInGate(authCtx, auth, ctrl, maint, resolvedStore, req)
+			return unk, rErr
 		})
+	return out, err
 }
 
 func (s *Service) ReencryptVaultInteractive(ctx context.Context, req InteractiveVaultReencryptRequest) (ports.VaultReencryptReport, error) {
@@ -52,10 +57,15 @@ func (s *Service) ReencryptVaultInteractive(ctx context.Context, req Interactive
 	params, defaultSum := credutil.StoreGateParams("vault_reencrypt", resolvedStore)
 	params["dry_run"] = strconv.FormatBool(req.Request.DryRun())
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_reencrypt", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (ports.VaultReencryptReport, algebraic.Option[execution.ExecutionOutcome], error) {
-			return s.runInteractiveReencryptInGate(authCtx, ctrl, maint, req)
+	var out ports.VaultReencryptReport
+	err = runVaultMaintMutation(ctx, s, "vault_reencrypt", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var unk algebraic.Option[execution.ExecutionOutcome]
+			var rErr error
+			out, unk, rErr = s.runInteractiveReencryptInGate(authCtx, ctrl, maint, req)
+			return unk, rErr
 		})
+	return out, err
 }
 
 func (s *Service) runInteractiveRewrapInGate(

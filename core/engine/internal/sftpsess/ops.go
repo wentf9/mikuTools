@@ -14,17 +14,6 @@ import (
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
-func runPathRead[T any](
-	s *Session,
-	ctx context.Context,
-	path pathalg.RemotePath,
-	fn func(*uctrans.Service, context.Context, uctrans.RemotePathRequest) (T, error),
-) (T, error) {
-	return runSessionTrans(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) (T, error) {
-		return fn(s.deps.Transfer, c, uctrans.RemotePathRequest{CallBase: b, Path: path})
-	})
-}
-
 func runPathMut(
 	s *Session,
 	ctx context.Context,
@@ -37,42 +26,78 @@ func runPathMut(
 }
 
 func (s *Session) RealPath(ctx context.Context, path pathalg.RemotePath) (pathalg.RemotePath, error) {
-	return runPathRead(s, ctx, path, (*uctrans.Service).RealPath)
+	var out pathalg.RemotePath
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.RealPath(c, uctrans.RemotePathRequest{CallBase: b, Path: path})
+		return rErr
+	})
+	return out, err
 }
 
 func (s *Session) Stat(ctx context.Context, path pathalg.RemotePath, followSymlinks bool) (ports.RemoteFileStat, error) {
-	return runSessionTrans(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) (ports.RemoteFileStat, error) {
-		return s.deps.Transfer.Stat(c, uctrans.StatRequest{CallBase: b, Path: path, FollowSymlinks: followSymlinks})
+	var out ports.RemoteFileStat
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.Stat(c, uctrans.StatRequest{CallBase: b, Path: path, FollowSymlinks: followSymlinks})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) StatVFS(ctx context.Context, path pathalg.RemotePath) (ports.RemoteStatVFS, error) {
-	return runPathRead(s, ctx, path, (*uctrans.Service).StatVFS)
+	var out ports.RemoteStatVFS
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.StatVFS(c, uctrans.RemotePathRequest{CallBase: b, Path: path})
+		return rErr
+	})
+	return out, err
 }
 
 func (s *Session) ListDir(ctx context.Context, path pathalg.RemotePath) (uctrans.ListDirResult, error) {
-	return runPathRead(s, ctx, path, (*uctrans.Service).ListDir)
+	var out uctrans.ListDirResult
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.ListDir(c, uctrans.RemotePathRequest{CallBase: b, Path: path})
+		return rErr
+	})
+	return out, err
 }
 
 func (s *Session) ReadLink(ctx context.Context, path pathalg.RemotePath) (string, error) {
-	return runPathRead(s, ctx, path, (*uctrans.Service).ReadLink)
+	var out string
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.ReadLink(c, uctrans.RemotePathRequest{CallBase: b, Path: path})
+		return rErr
+	})
+	return out, err
 }
 
 func (s *Session) ReadFile(ctx context.Context, path pathalg.RemotePath, maxBytes int64) (uctrans.ReadFileResult, error) {
-	return runSessionTrans(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) (uctrans.ReadFileResult, error) {
-		return s.deps.Transfer.ReadFile(c, uctrans.ReadFileRequest{CallBase: b, Path: path, MaxBytes: maxBytes})
+	var out uctrans.ReadFileResult
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.ReadFile(c, uctrans.ReadFileRequest{CallBase: b, Path: path, MaxBytes: maxBytes})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) WriteFile(ctx context.Context, req WriteFileRequest) (uctrans.WriteFileResult, error) {
-	return runSessionTrans(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) (uctrans.WriteFileResult, error) {
-		return s.deps.Transfer.WriteFile(c, uctrans.WriteFileRequest{
+	var out uctrans.WriteFileResult
+	err := runSessionTransErr(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.WriteFile(c, uctrans.WriteFileRequest{
 			CallBase: b, Path: req.Path, Content: req.Content, Perm: req.Perm,
 			NoClobber: req.NoClobber, CreateParents: req.CreateParents,
 			OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
 			ExpectedAnchor: req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) MkdirAll(ctx context.Context, path pathalg.RemotePath, perm algebraic.Option[fs.FileMode]) error {
@@ -90,9 +115,13 @@ func (s *Session) RemoveDir(ctx context.Context, path pathalg.RemotePath) error 
 }
 
 func (s *Session) RemoveTree(ctx context.Context, req RemoveTreeRequest) (uctrans.RemoveTreeResult, error) {
-	return runSessionTrans(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) (uctrans.RemoveTreeResult, error) {
-		return s.deps.Transfer.RemoveTree(c, uctrans.RemoveTreeRequest{CallBase: b, Path: req.Path, MaxEntries: req.MaxEntries})
+	var out uctrans.RemoveTreeResult
+	err := runSessionTransErr(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.RemoveTree(c, uctrans.RemoveTreeRequest{CallBase: b, Path: req.Path, MaxEntries: req.MaxEntries})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) Rename(ctx context.Context, oldPath, newPath pathalg.RemotePath, noClobber bool) error {
@@ -108,35 +137,47 @@ func (s *Session) RenameWithOptions(
 	overwritePolicy uctrans.OverwritePolicy,
 	overwritePrompt uctrans.OverwritePromptFunc,
 ) (uctrans.RenameFileResult, error) {
-	return runSessionTrans(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) (uctrans.RenameFileResult, error) {
-		return s.deps.Transfer.RenameFileWithResult(c, uctrans.RenameFileRequest{
+	var out uctrans.RenameFileResult
+	err := runSessionTransErr(s, ctx, engineutil.CallOptions{}, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.RenameFileWithResult(c, uctrans.RenameFileRequest{
 			CallBase: b, OldPath: oldPath, NewPath: newPath, NoClobber: noClobber,
 			OverwritePolicy: overwritePolicy, OverwritePrompt: overwritePrompt,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) CopyFile(ctx context.Context, req CopyFileRequest) (uctrans.CopyRemoteFileResult, error) {
-	return runSessionTrans(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) (uctrans.CopyRemoteFileResult, error) {
-		return s.deps.Transfer.CopyRemoteFile(c, uctrans.CopyRemoteFileRequest{
+	var out uctrans.CopyRemoteFileResult
+	err := runSessionTransErr(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.CopyRemoteFile(c, uctrans.CopyRemoteFileRequest{
 			CallBase: b, SrcPath: req.SrcPath, DstPath: req.DstPath, NoClobber: req.NoClobber,
 			OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
 			PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes,
 			ChunkSize: req.ChunkSize, ExpectedAnchor: req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) CopyTree(ctx context.Context, req CopyTreeRequest) (uctrans.CopyRemoteTreeResult, error) {
-	return runSessionTrans(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) (uctrans.CopyRemoteTreeResult, error) {
-		return s.deps.Transfer.CopyTree(c, uctrans.CopyRemoteTreeRequest{
+	var out uctrans.CopyRemoteTreeResult
+	err := runSessionTransErr(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.CopyTree(c, uctrans.CopyRemoteTreeRequest{
 			CallBase: b, SrcPath: req.SrcPath, DstPath: req.DstPath, ExpandIntoDir: req.ExpandIntoDir,
 			NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy, OverwritePrompt: req.OverwritePrompt,
 			PreserveMode: req.PreserveMode, PreserveTimes: req.PreserveTimes,
 			SymlinkPolicy: req.SymlinkPolicy, ChunkSize: req.ChunkSize, MaxFiles: req.MaxFiles,
 			MaxTotalBytes: req.MaxTotalBytes, ExpectedAnchor: req.ExpectedAnchor,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) Chmod(ctx context.Context, path pathalg.RemotePath, perm fs.FileMode) error {
@@ -152,8 +193,10 @@ func (s *Session) Chtimes(ctx context.Context, path pathalg.RemotePath, atime, m
 }
 
 func (s *Session) Upload(ctx context.Context, req UploadRequest) (uctrans.SCPUploadResult, error) {
-	return runSessionTrans(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) (uctrans.SCPUploadResult, error) {
-		return s.deps.Transfer.SCPUpload(c, uctrans.SCPUploadRequest{
+	var out uctrans.SCPUploadResult
+	err := runSessionTransErr(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.SCPUpload(c, uctrans.SCPUploadRequest{
 			CallBase: b, Source: req.Source, RemoteDest: req.RemoteDest, Recursive: req.Recursive,
 			ExpandIntoDir: req.ExpandIntoDir, NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy,
 			OverwritePrompt: req.OverwritePrompt, Resume: req.Resume,
@@ -161,19 +204,25 @@ func (s *Session) Upload(ctx context.Context, req UploadRequest) (uctrans.SCPUpl
 			Perm: req.Perm, ModTime: req.ModTime, ChunkSize: req.ChunkSize, Concurrency: req.Concurrency,
 			MaxFiles: req.MaxFiles, MaxTotalBytes: req.MaxTotalBytes, ExpectedDigest: req.ExpectedDigest,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) Download(ctx context.Context, req DownloadRequest) (uctrans.SCPDownloadResult, error) {
-	return runSessionTrans(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) (uctrans.SCPDownloadResult, error) {
-		return s.deps.Transfer.SCPDownload(c, uctrans.SCPDownloadRequest{
+	var out uctrans.SCPDownloadResult
+	err := runSessionTransErr(s, ctx, req.CallOptions, func(c context.Context, b uctrans.CallBase) error {
+		var rErr error
+		out, rErr = s.deps.Transfer.SCPDownload(c, uctrans.SCPDownloadRequest{
 			CallBase: b, RemoteSource: req.RemoteSource, LocalRoot: req.LocalRoot, LocalDest: req.LocalDest,
 			Recursive: req.Recursive, NoClobber: req.NoClobber, OverwritePolicy: req.OverwritePolicy,
 			OverwritePrompt: req.OverwritePrompt, Resume: req.Resume, PreserveTimes: req.PreserveTimes,
 			SymlinkPolicy: req.SymlinkPolicy, ChunkSize: req.ChunkSize, Concurrency: req.Concurrency,
 			MaxFiles: req.MaxFiles, MaxTotalBytes: req.MaxTotalBytes, ExpectedDigest: req.ExpectedDigest,
 		})
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Session) Exec(ctx context.Context, req ExecRequest) (execution.ExecutionOutcome, error) {

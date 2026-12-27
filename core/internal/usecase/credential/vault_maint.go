@@ -82,10 +82,15 @@ func (s *Service) RewrapVault(
 	params, defaultSum := credutil.StoreGateParams("vault_rewrap", resolvedStore)
 	params["target_unlock_mode"] = req.Request.TargetUnlockMode().String()
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_rewrap", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, auth gate.Authorized[security.CapMutate]) (VaultRewrapCallResult, algebraic.Option[execution.ExecutionOutcome], error) {
-			return s.execRewrapAndSync(authCtx, auth, maint, resolvedStore, req.Request, currentPass, newPass)
+	var out VaultRewrapCallResult
+	err = runVaultMaintMutation(ctx, s, "vault_rewrap", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, auth gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var unk algebraic.Option[execution.ExecutionOutcome]
+			var rErr error
+			out, unk, rErr = s.execRewrapAndSync(authCtx, auth, maint, resolvedStore, req.Request, currentPass, newPass)
+			return unk, rErr
 		})
+	return out, err
 }
 
 func (s *Service) RewrapVaultFromBytes(ctx context.Context, req VaultRewrapCallRequest, currentRaw, newRaw []byte) (res VaultRewrapCallResult, err error) {
@@ -120,11 +125,14 @@ func (s *Service) ReencryptVault(
 	params, defaultSum := credutil.StoreGateParams("vault_reencrypt", resolvedStore)
 	params["dry_run"] = strconv.FormatBool(req.Request.DryRun())
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_reencrypt", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (ports.VaultReencryptReport, algebraic.Option[execution.ExecutionOutcome], error) {
-			rep, rErr := maint.Reencrypt(authCtx, req.Request, pass)
-			return rep, algebraic.None[execution.ExecutionOutcome](), rErr
+	var out ports.VaultReencryptReport
+	err = runVaultMaintMutation(ctx, s, "vault_reencrypt", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var rErr error
+			out, rErr = maint.Reencrypt(authCtx, req.Request, pass)
+			return algebraic.None[execution.ExecutionOutcome](), rErr
 		})
+	return out, err
 }
 
 func (s *Service) ReencryptVaultFromBytes(ctx context.Context, req VaultReencryptCallRequest, rawPass []byte) (res ports.VaultReencryptReport, err error) {
@@ -149,11 +157,14 @@ func (s *Service) CloneVault(ctx context.Context, req VaultCloneCallRequest) (po
 	params, defaultSum := credutil.StoreGateParams("vault_clone", resolvedStore)
 	params["dest_dir"], params["overwrite"] = req.Request.DestDir().String(), strconv.FormatBool(req.Request.Overwrite())
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_clone", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (ports.VaultCloneReport, algebraic.Option[execution.ExecutionOutcome], error) {
-			rep, cErr := maint.Clone(authCtx, req.Request)
-			return rep, algebraic.None[execution.ExecutionOutcome](), cErr
+	var out ports.VaultCloneReport
+	err = runVaultMaintMutation(ctx, s, "vault_clone", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var cErr error
+			out, cErr = maint.Clone(authCtx, req.Request)
+			return algebraic.None[execution.ExecutionOutcome](), cErr
 		})
+	return out, err
 }
 
 func (s *Service) RestoreVault(ctx context.Context, req VaultRestoreCallRequest) (ports.VaultRestoreReport, error) {
@@ -170,11 +181,14 @@ func (s *Service) RestoreVault(ctx context.Context, req VaultRestoreCallRequest)
 	params, defaultSum := credutil.StoreGateParams("vault_restore", resolvedStore)
 	params["source_dir"], params["force"] = req.Request.SourceDir().String(), strconv.FormatBool(req.Request.Force())
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_restore", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (ports.VaultRestoreReport, algebraic.Option[execution.ExecutionOutcome], error) {
-			rep, rErr := maint.Restore(authCtx, req.Request)
-			return rep, algebraic.None[execution.ExecutionOutcome](), rErr
+	var out ports.VaultRestoreReport
+	err = runVaultMaintMutation(ctx, s, "vault_restore", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var rErr error
+			out, rErr = maint.Restore(authCtx, req.Request)
+			return algebraic.None[execution.ExecutionOutcome](), rErr
 		})
+	return out, err
 }
 
 func (s *Service) PruneVault(ctx context.Context, req VaultPruneCallRequest) (ports.VaultPruneReport, error) {
@@ -191,11 +205,14 @@ func (s *Service) PruneVault(ctx context.Context, req VaultPruneCallRequest) (po
 	params, defaultSum := credutil.StoreGateParams("vault_prune", resolvedStore)
 	params["dry_run"] = strconv.FormatBool(req.Request.DryRun())
 	summary := cmp.Or(req.ScopeSummary, defaultSum)
-	return runVaultMaintMutation(ctx, s, "vault_prune", params, req.Risk, summary, req.Approver, req.OperationStream,
-		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (ports.VaultPruneReport, algebraic.Option[execution.ExecutionOutcome], error) {
-			rep, pErr := maint.Prune(authCtx, req.Request)
-			return rep, algebraic.None[execution.ExecutionOutcome](), pErr
+	var out ports.VaultPruneReport
+	err = runVaultMaintMutation(ctx, s, "vault_prune", params, req.Risk, summary, req.Approver, req.OperationStream,
+		func(authCtx context.Context, _ gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error) {
+			var pErr error
+			out, pErr = maint.Prune(authCtx, req.Request)
+			return algebraic.None[execution.ExecutionOutcome](), pErr
 		})
+	return out, err
 }
 
 func (s *Service) resolveVaultMaintenance(
@@ -245,7 +262,7 @@ func (s *Service) execRewrapAndSync(
 }
 
 //xops:syncclosure
-func runVaultMaintMutation[T any](
+func runVaultMaintMutation(
 	ctx context.Context,
 	s *Service,
 	action string,
@@ -254,12 +271,12 @@ func runVaultMaintMutation[T any](
 	summary string,
 	approver ports.ApprovalPort,
 	stream *events.OperationStream,
-	run func(authCtx context.Context, auth gate.Authorized[security.CapMutate]) (T, algebraic.Option[execution.ExecutionOutcome], error),
-) (out T, gateErr error) {
+	run func(authCtx context.Context, auth gate.Authorized[security.CapMutate]) (algebraic.Option[execution.ExecutionOutcome], error),
+) (gateErr error) {
 	effRisk := credutil.EnforceMinRisk(security.RiskDangerous, risk)
 	gateReq, err := buildMutateGateRequest(action, "", params, effRisk, summary, approver, stream)
 	if err != nil {
-		return out, domi18n.WrapSentinel(ErrInvalidRequest, err)
+		return domi18n.WrapSentinel(ErrInvalidRequest, err)
 	}
 	var emitter *OpEmitter
 	var startedAt time.Time
@@ -273,9 +290,9 @@ func runVaultMaintMutation[T any](
 		emitter = NewOpEmitter(stream, s.clock, toolCredential, auth.TraceID(), auth.OperationID(), "")
 		emitter.EmitStarted(authCtx, security.CapabilityMutate, action, summary)
 		var rErr error
-		out, termOutcome, rErr = run(authCtx, auth)
+		termOutcome, rErr = run(authCtx, auth)
 		return rErr
 	})
 	returnedNormally = true
-	return out, gateErr
+	return gateErr
 }

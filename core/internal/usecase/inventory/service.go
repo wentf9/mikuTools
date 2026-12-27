@@ -246,32 +246,30 @@ func (s *Service) isStrictAgentOrMCP() bool {
 }
 
 //xops:syncclosure
-func runInspect[T any](
+func runInspect(
 	ctx context.Context,
 	s *Service,
 	action, summary string,
 	risk algebraic.Option[security.RiskLevel],
 	approver ports.ApprovalPort,
 	stream *events.OperationStream,
-	fn func(context.Context) (T, error),
-) (out T, err error) {
+	fn func(context.Context) error,
+) error {
 	defer closeIfNonNil(stream)
-	if err = s.requireStoreAndGate(ctx, risk); err != nil {
-		return out, err
+	if err := s.requireStoreAndGate(ctx, risk); err != nil {
+		return err
 	}
 	gateReq, err := credential.BuildGateRequest[security.CapInspect](security.CapabilityInspect, toolInventory, action, "", nil, risk.OrElse(security.RiskSafe), summary, approver, stream)
 	if err != nil {
-		return out, domi18n.WrapSentinel(ErrInvalidRequest, err)
+		return domi18n.WrapSentinel(ErrInvalidRequest, err)
 	}
-	err = gate.WithAuthorized[security.CapInspect](ctx, s.gate, gateReq, func(c context.Context, _ gate.Authorized[security.CapInspect]) (rErr error) {
-		out, rErr = fn(c)
-		return rErr
+	return gate.WithAuthorized[security.CapInspect](ctx, s.gate, gateReq, func(c context.Context, _ gate.Authorized[security.CapInspect]) error {
+		return fn(c)
 	})
-	return out, err
 }
 
 //xops:syncclosure
-func runMutate[T any](
+func runMutate(
 	ctx context.Context,
 	s *Service,
 	action string,
@@ -281,24 +279,22 @@ func runMutate[T any](
 	risk algebraic.Option[security.RiskLevel],
 	approver ports.ApprovalPort,
 	stream *events.OperationStream,
-	fn func(context.Context, invmutate.GuardInput) (T, string, string, error),
-) (out T, err error) {
+	fn func(context.Context, invmutate.GuardInput) (string, string, error),
+) error {
 	defer closeIfNonNil(stream)
-	if err = s.requireStoreAndGate(ctx, risk); err != nil {
-		return out, err
+	if err := s.requireStoreAndGate(ctx, risk); err != nil {
+		return err
 	}
 	effRisk := credential.EnforceMinRisk(security.RiskModerate, risk)
 	gateReq, err := credential.BuildGateRequestWithTarget[security.CapMutate](security.CapabilityMutate, toolInventory, action, target, params, effRisk, summary, approver, stream)
 	if err != nil {
-		return out, domi18n.WrapSentinel(ErrInvalidRequest, err)
+		return domi18n.WrapSentinel(ErrInvalidRequest, err)
 	}
-	err = gate.WithAuthorized[security.CapMutate](ctx, s.gate, gateReq, func(c context.Context, auth gate.Authorized[security.CapMutate]) (rErr error) {
-		var unkCode, unkDetail string
-		out, unkCode, unkDetail, rErr = fn(c, s.buildMutationGuardInput(auth.Baseline()))
+	return gate.WithAuthorized[security.CapMutate](ctx, s.gate, gateReq, func(c context.Context, auth gate.Authorized[security.CapMutate]) error {
+		unkCode, unkDetail, rErr := fn(c, s.buildMutationGuardInput(auth.Baseline()))
 		_ = credential.ReportOutcomeUnknown(auth, unkCode, unkDetail)
 		return rErr
 	})
-	return out, err
 }
 
 func (s *Service) resolveAuthoritativeKnownStores(ctx context.Context, base inventory.Graph) ([]string, bool, error) {

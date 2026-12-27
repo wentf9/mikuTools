@@ -66,7 +66,10 @@ func (s *Service) LocalFsOp(ctx context.Context, req LocalFsOpRequest) (LocalFsO
 		defaultRisk:         defaultRisk,
 		params:              params,
 	}
-	return runAuthorizedVal[security.CapTransfer](ctx, s, spec, func(authCtx context.Context, _ gate.Authorized[security.CapTransfer], _ *xfrcore.Emitter) (LocalFsOpResult, error) {
-		return xfrlocal.ExecuteLocalFsOp(authCtx, s.scopedFS, s.interaction, anchorDir, req, ovPol, perm, s.localFlavor)
+	var out LocalFsOpResult
+	err = runAuthorized[security.CapTransfer](ctx, s, spec, func(authCtx context.Context, _ gate.Authorized[security.CapTransfer], _ *xfrcore.Emitter) (rErr error) {
+		out, rErr = xfrlocal.ExecuteLocalFsOp(authCtx, s.scopedFS, s.interaction, anchorDir, req, ovPol, perm, s.localFlavor)
+		return rErr
 	})
+	return out, err
 }

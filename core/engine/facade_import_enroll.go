@@ -39,8 +39,10 @@ func (f *InventoryFacade) ImportWithPasswordEnroll(ctx context.Context, req Impo
 		closeStreamIfNonNil(req.OperationStream)
 		return algebraic.Zero[ImportEnrollResult](), domi18n.EF(ErrAuthorizationDenied, domi18n.KeyUCCredEnrollBatchForbidden)
 	}
-	return runCredOp(e, ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) (ImportEnrollResult, error) {
-		return svc.EnrollImportBatch(c, uccred.EnrollImportHooks{
+	var out ImportEnrollResult
+	err := runCredOpErr(e, ctx, req.OperationStream, func(c context.Context, svc *uccred.Service) error {
+		var rErr error
+		out, rErr = svc.EnrollImportBatch(c, uccred.EnrollImportHooks{
 			StrictAgentOrMCP:  invCfg.StrictAgentOrMCP,
 			Importers:         invCfg.Importers,
 			MaxJumpDepth:      invCfg.MaxJumpDepth,
@@ -49,5 +51,7 @@ func (f *InventoryFacade) ImportWithPasswordEnroll(ctx context.Context, req Impo
 			ActiveEnrollNodes: invCfg.ActiveEnrollNodes,
 			ErrImportConflict: ucinv.ErrImportConflict,
 		}, req)
+		return rErr
 	})
+	return out, err
 }

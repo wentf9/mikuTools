@@ -36,16 +36,16 @@ func BindOnReady(in AttemptInput, method ports.PrivilegeMethod) func(secretSubmi
 }
 
 //xops:syncclosure
-func runPromptedSealedAttempt[T any](
+func runPromptedSealedAttempt(
 	ctx context.Context,
 	spec Spec,
 	label string,
 	unlock func(),
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	var (
 		entered       bool
-		res           AttemptResult[T]
+		res           attemptOutcome
 		verifiedReady bool
 		readyMethod   ports.PrivilegeMethod
 	)
@@ -65,10 +65,10 @@ func runPromptedSealedAttempt[T any](
 			onPrivReady := makeOnPrivReady(wipeAttempt, sealed.Wipe, &verifiedReady, &readyMethod)
 			entered = true
 			res = attempt(attemptBox, AttemptInput{OnPrivReady: onPrivReady})
-			return res.Err
+			return res.err
 		})
 		if verifiedReady && spec.OnVerifiedSecret != nil && ctx.Err() == nil {
-			method := resolveVerifiedMethod(readyMethod, res.ProbedMethod, label)
+			method := resolveVerifiedMethod(readyMethod, res.probedMethod, label)
 			_ = sealed.Open(func(verifiedBox *secret.SecretBox) error {
 				return spec.OnVerifiedSecret(ctx, method, verifiedBox)
 			})

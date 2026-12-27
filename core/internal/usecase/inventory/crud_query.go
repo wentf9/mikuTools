@@ -2,8 +2,6 @@ package inventory
 
 import (
 	"context"
-	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -35,50 +33,76 @@ type (
 )
 
 func (s *Service) GetSnapshot(ctx context.Context, req QueryRequest) (ports.InventorySnapshot, error) {
-	return runInspect(ctx, s, "get_snapshot", "load inventory snapshot", req.Risk, req.Approver, req.OperationStream, func(c context.Context) (ports.InventorySnapshot, error) {
-		return s.store.Load(c)
+	var out ports.InventorySnapshot
+	err := runInspect(ctx, s, "get_snapshot", "load inventory snapshot", req.Risk, req.Approver, req.OperationStream, func(c context.Context) (rErr error) {
+		out, rErr = s.store.Load(c)
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Service) ListHosts(ctx context.Context, req QueryRequest) ([]inventory.Host, ports.Revision, error) {
-	return listAssets(ctx, s, req, inventory.Graph.Hosts)
-}
-
-func (s *Service) ListIdentities(ctx context.Context, req QueryRequest) ([]inventory.Identity, ports.Revision, error) {
-	return listAssets(ctx, s, req, inventory.Graph.Identities)
-}
-
-func (s *Service) ListProfiles(ctx context.Context, req QueryRequest) ([]inventory.Profile, ports.Revision, error) {
-	return listAssets(ctx, s, req, inventory.Graph.Profiles)
-}
-
-func (s *Service) ListNodes(ctx context.Context, req QueryRequest) ([]inventory.Node, ports.Revision, error) {
-	return listAssets(ctx, s, req, inventory.Graph.Nodes)
-}
-
-func listAssets[T any](ctx context.Context, s *Service, req QueryRequest, extract func(inventory.Graph) []T) ([]T, ports.Revision, error) {
 	snap, err := s.GetSnapshot(ctx, req)
 	if err != nil {
 		return nil, algebraic.Zero[ports.Revision](), err
 	}
-	return extract(snap.Graph()), snap.Revision(), nil
+	return snap.Graph().Hosts(), snap.Revision(), nil
 }
 
-func (s *Service) GetHost(ctx context.Context, id inventory.HostID, req QueryRequest) (inventory.Host, ports.Revision, error) {
-	return getAssetByID(ctx, s, req, "host", id, id.IsValid(), inventory.Graph.Hosts, func(h inventory.Host) bool { return h.ID().Equal(id) })
-}
-
-func (s *Service) GetProfile(ctx context.Context, id inventory.ProfileID, req QueryRequest) (z inventory.Profile, rev ports.Revision, err error) {
-	if !id.IsValid() {
-		closeIfNonNil(req.OperationStream)
-		return z, rev, domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "profile_id"))
+func (s *Service) ListIdentities(ctx context.Context, req QueryRequest) ([]inventory.Identity, ports.Revision, error) {
+	snap, err := s.GetSnapshot(ctx, req)
+	if err != nil {
+		return nil, algebraic.Zero[ports.Revision](), err
 	}
-	items, rev, err := listAssets(ctx, s, req, inventory.Graph.Profiles)
+	return snap.Graph().Identities(), snap.Revision(), nil
+}
+
+func (s *Service) ListProfiles(ctx context.Context, req QueryRequest) ([]inventory.Profile, ports.Revision, error) {
+	snap, err := s.GetSnapshot(ctx, req)
+	if err != nil {
+		return nil, algebraic.Zero[ports.Revision](), err
+	}
+	return snap.Graph().Profiles(), snap.Revision(), nil
+}
+
+func (s *Service) ListNodes(ctx context.Context, req QueryRequest) ([]inventory.Node, ports.Revision, error) {
+	snap, err := s.GetSnapshot(ctx, req)
+	if err != nil {
+		return nil, algebraic.Zero[ports.Revision](), err
+	}
+	return snap.Graph().Nodes(), snap.Revision(), nil
+}
+
+func loadAssetSnapshot(ctx context.Context, s *Service, req QueryRequest, kind string, idValid bool) (ports.InventorySnapshot, error) {
+	if !idValid {
+		closeIfNonNil(req.OperationStream)
+		return algebraic.Zero[ports.InventorySnapshot](), domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", kind+"_id"))
+	}
+	return s.GetSnapshot(ctx, req)
+}
+
+func (s *Service) GetHost(ctx context.Context, id inventory.HostID, req QueryRequest) (z inventory.Host, rev ports.Revision, err error) {
+	snap, err := loadAssetSnapshot(ctx, s, req, "host", id.IsValid())
 	if err != nil {
 		return z, rev, err
 	}
-	if idx := slices.IndexFunc(items, func(p inventory.Profile) bool { return p.ID().Equal(id) }); idx >= 0 {
-		return items[idx], rev, nil
+	for _, h := range snap.Graph().Hosts() {
+		if h.ID().Equal(id) {
+			return h, snap.Revision(), nil
+		}
+	}
+	return z, algebraic.Zero[ports.Revision](), domi18n.WrapSentinelDetail(ErrAssetNotFound, nil, "host "+id.String())
+}
+
+func (s *Service) GetProfile(ctx context.Context, id inventory.ProfileID, req QueryRequest) (z inventory.Profile, rev ports.Revision, err error) {
+	snap, err := loadAssetSnapshot(ctx, s, req, "profile", id.IsValid())
+	if err != nil {
+		return z, rev, err
+	}
+	for _, p := range snap.Graph().Profiles() {
+		if p.ID().Equal(id) {
+			return p, snap.Revision(), nil
+		}
 	}
 	return z, algebraic.Zero[ports.Revision](), domi18n.EF(ErrAssetNotFound, domi18n.KeyUCInvProfileNotFound, domi18n.BoundStr("profile", id.String()))
 }
@@ -204,12 +228,30 @@ func (s *Service) LookupHost(ctx context.Context, idOrAlias string, req QueryReq
 	return h, rev, nil
 }
 
-func (s *Service) GetIdentity(ctx context.Context, id inventory.IdentityID, req QueryRequest) (inventory.Identity, ports.Revision, error) {
-	return getAssetByID(ctx, s, req, "identity", id, id.IsValid(), inventory.Graph.Identities, func(i inventory.Identity) bool { return i.ID().Equal(id) })
+func (s *Service) GetIdentity(ctx context.Context, id inventory.IdentityID, req QueryRequest) (z inventory.Identity, rev ports.Revision, err error) {
+	snap, err := loadAssetSnapshot(ctx, s, req, "identity", id.IsValid())
+	if err != nil {
+		return z, rev, err
+	}
+	for _, item := range snap.Graph().Identities() {
+		if item.ID().Equal(id) {
+			return item, snap.Revision(), nil
+		}
+	}
+	return z, algebraic.Zero[ports.Revision](), domi18n.WrapSentinelDetail(ErrAssetNotFound, nil, "identity "+id.String())
 }
 
-func (s *Service) GetNode(ctx context.Context, id inventory.NodeID, req QueryRequest) (inventory.Node, ports.Revision, error) {
-	return getAssetByID(ctx, s, req, "node", id, id.IsValid(), inventory.Graph.Nodes, func(n inventory.Node) bool { return n.ID().Equal(id) })
+func (s *Service) GetNode(ctx context.Context, id inventory.NodeID, req QueryRequest) (z inventory.Node, rev ports.Revision, err error) {
+	snap, err := loadAssetSnapshot(ctx, s, req, "node", id.IsValid())
+	if err != nil {
+		return z, rev, err
+	}
+	for _, n := range snap.Graph().Nodes() {
+		if n.ID().Equal(id) {
+			return n, snap.Revision(), nil
+		}
+	}
+	return z, algebraic.Zero[ports.Revision](), domi18n.WrapSentinelDetail(ErrAssetNotFound, nil, "node "+id.String())
 }
 
 func (s *Service) LookupNode(ctx context.Context, idOrAlias string, req QueryRequest) (inventory.Node, ports.Revision, error) {
@@ -221,39 +263,18 @@ func (s *Service) LookupNode(ctx context.Context, idOrAlias string, req QueryReq
 	return n, rev, nil
 }
 
-func getAssetByID[T any, ID fmt.Stringer](
-	ctx context.Context,
-	s *Service,
-	req QueryRequest,
-	kind string,
-	id ID,
-	idValid bool,
-	extract func(inventory.Graph) []T,
-	match func(T) bool,
-) (z T, rev ports.Revision, err error) {
-	if !idValid {
-		closeIfNonNil(req.OperationStream)
-		return z, rev, domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", kind+"_id"))
-	}
-	items, rev, err := listAssets(ctx, s, req, extract)
-	if err != nil {
-		return z, rev, err
-	}
-	if idx := slices.IndexFunc(items, match); idx >= 0 {
-		return items[idx], rev, nil
-	}
-	return z, algebraic.Zero[ports.Revision](), domi18n.WrapSentinelDetail(ErrAssetNotFound, nil, kind+" "+id.String())
-}
-
 func (s *Service) ValidateDAG(ctx context.Context, req QueryRequest) (inventory.DAGReport, error) {
-	return runInspect(ctx, s, "validate_dag", "validate proxy jump DAG", req.Risk, req.Approver, req.OperationStream, func(c context.Context) (inventory.DAGReport, error) {
-		snap, err := s.store.Load(c)
-		if err != nil {
-			return inventory.DAGReport{}, err
+	var out inventory.DAGReport
+	err := runInspect(ctx, s, "validate_dag", "validate proxy jump DAG", req.Risk, req.Approver, req.OperationStream, func(c context.Context) (rErr error) {
+		snap, sErr := s.store.Load(c)
+		if sErr != nil {
+			return sErr
 		}
 		g := snap.Graph()
-		return inventory.ValidateProxyDAG(g.Nodes(), g.Profiles(), s.maxJumpDepth)
+		out, rErr = inventory.ValidateProxyDAG(g.Nodes(), g.Profiles(), s.maxJumpDepth)
+		return rErr
 	})
+	return out, err
 }
 
 func (s *Service) CheckSecretReferences(ctx context.Context, req SecretRefCheckRequest) ([]inventory.SecretReference, error) {
@@ -266,25 +287,29 @@ func (s *Service) CheckSecretReferences(ctx context.Context, req SecretRefCheckR
 		closeIfNonNil(req.OperationStream)
 		return nil, err
 	}
-	return runInspect(ctx,
+	var out []inventory.SecretReference
+	err := runInspect(ctx,
 		s,
 		"check_secret_references",
 		"check 6-location secret references",
 		req.Risk,
 		req.Approver,
 		req.OperationStream,
-		func(c context.Context) ([]inventory.SecretReference, error) {
-			snap, err := s.store.Load(c)
-			if err != nil {
-				return nil, err
+		func(c context.Context) error {
+			snap, sErr := s.store.Load(c)
+			if sErr != nil {
+				return sErr
 			}
-			pending, err := s.mergePendingRefsExcluding(algebraic.Zero[security.OperationID](), req.ExtraPending)
-			if err != nil {
-				return nil, err
+			pending, pErr := s.mergePendingRefsExcluding(algebraic.Zero[security.OperationID](), req.ExtraPending)
+			if pErr != nil {
+				return pErr
 			}
 			if hasRef {
-				return snap.Graph().FindSecretReferences(req.Ref, pending...), nil
+				out = snap.Graph().FindSecretReferences(req.Ref, pending...)
+				return nil
 			}
-			return snap.Graph().FindStoreReferences(req.StoreID, pending...), nil
+			out = snap.Graph().FindStoreReferences(req.StoreID, pending...)
+			return nil
 		})
+	return out, err
 }

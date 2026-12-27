@@ -174,21 +174,71 @@ func PromptSecret(
 	})
 }
 
+type attemptOutcome struct {
+	probedMethod ports.PrivilegeMethod
+	unretryable  bool
+	err          error
+}
+
+type execOutcome struct {
+	err              error
+	errFromAttempt   bool
+	needsPromptRetry bool
+	methodLabel      string
+	retryGroup       PromptGroup
+}
+
 //xops:syncclosure
 func Execute[T any](
 	ctx context.Context,
 	spec Spec,
 	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
 ) ExecuteResult[T] {
+	var (
+		val T
+		raw execOutcome
+	)
+	if ctx == nil || attempt == nil {
+		raw = executeCore(ctx, spec, nil)
+	} else {
+		raw = executeCore(ctx, spec, func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome {
+			r := attempt(passBox, in)
+			val = r.Value
+			return attemptOutcome{
+				probedMethod: r.ProbedMethod,
+				unretryable:  r.Unretryable,
+				err:          r.Err,
+			}
+		})
+	}
+	out := ExecuteResult[T]{
+		Err:              raw.err,
+		ErrFromAttempt:   raw.errFromAttempt,
+		NeedsPromptRetry: raw.needsPromptRetry,
+		MethodLabel:      raw.methodLabel,
+		RetryGroup:       raw.retryGroup,
+	}
+	if raw.errFromAttempt {
+		out.Value = val
+	}
+	return out
+}
+
+//xops:syncclosure
+func executeCore(
+	ctx context.Context,
+	spec Spec,
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	if ctx == nil {
-		return ExecuteResult[T]{MethodLabel: spec.MethodLabel, Err: domi18n.EF(ports.ErrNilContext, domi18n.KeyCommonNilContext)}
+		return execOutcome{methodLabel: spec.MethodLabel, err: domi18n.EF(ports.ErrNilContext, domi18n.KeyCommonNilContext)}
 	}
 	if attempt == nil {
-		return ExecuteResult[T]{MethodLabel: spec.MethodLabel, Err: domi18n.EF(ports.ErrNilCallback, domi18n.KeyCommonNilCallback)}
+		return execOutcome{methodLabel: spec.MethodLabel, err: domi18n.EF(ports.ErrNilCallback, domi18n.KeyCommonNilCallback)}
 	}
 	if spec.NonInteractive {
 		res := attempt(nil, AttemptInput{})
-		return attemptExecResult(resolveLabel(spec.MethodLabel, res.ProbedMethod), res.Value, res.Err)
+		return attemptExecOutcome(resolveLabel(spec.MethodLabel, res.probedMethod), res.err)
 	}
 	if ref, hasExplicit := spec.Sources.EffectiveRef().Get(); hasExplicit {
 		return executeWithExplicitRef(ctx, spec, ref, attempt)
@@ -208,53 +258,53 @@ func canImmediatePrompt(spec Spec) bool {
 	return !spec.DeferPrompt && CanPromptOnDemand(spec.Interaction, spec.Sources.TargetHop, spec.NonInteractive, spec.Sources.PromptMode)
 }
 
-func attemptExecResult[T any](label string, val T, err error) ExecuteResult[T] {
-	return ExecuteResult[T]{Value: val, Err: err, ErrFromAttempt: true, MethodLabel: label}
+func attemptExecOutcome(label string, err error) execOutcome {
+	return execOutcome{err: err, errFromAttempt: true, methodLabel: label}
 }
 
-func finishScopedAttempt[T any](fallbackLabel string, entered bool, res AttemptResult[T], outerErr error) ExecuteResult[T] {
-	label := resolveLabel(fallbackLabel, res.ProbedMethod)
+func finishScopedAttempt(fallbackLabel string, entered bool, res attemptOutcome, outerErr error) execOutcome {
+	label := resolveLabel(fallbackLabel, res.probedMethod)
 	if !entered {
-		return ExecuteResult[T]{MethodLabel: label, Err: outerErr}
+		return execOutcome{methodLabel: label, err: outerErr}
 	}
-	return attemptExecResult(label, res.Value, cmp.Or(res.Err, outerErr))
+	return attemptExecOutcome(label, cmp.Or(res.err, outerErr))
 }
 
 //xops:syncclosure
-func executeWithExplicitRef[T any](
+func executeWithExplicitRef(
 	ctx context.Context,
 	spec Spec,
 	ref secret.Ref,
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	if spec.Vault == nil {
-		return ExecuteResult[T]{
-			MethodLabel: spec.MethodLabel,
-			Err:         domi18n.EF(ports.ErrUnsupported, domi18n.KeyCommonMissingDep, domi18n.Str("component", "SecretVault")),
+		return execOutcome{
+			methodLabel: spec.MethodLabel,
+			err:         domi18n.EF(ports.ErrUnsupported, domi18n.KeyCommonMissingDep, domi18n.Str("component", "SecretVault")),
 		}
 	}
 	var (
 		entered bool
-		res     AttemptResult[T]
+		res     attemptOutcome
 	)
 	vaultErr := spec.Vault.WithSecret(ctx, ref, func(box *secret.SecretBox) error {
 		entered = true
 		res = attempt(box, AttemptInput{})
-		return res.Err
+		return res.err
 	})
 	return finishScopedAttempt(spec.MethodLabel, entered, res, vaultErr)
 }
 
 //xops:syncclosure
-func executeWithLoginFallback[T any](
+func executeWithLoginFallback(
 	ctx context.Context,
 	spec Spec,
 	loginRef secret.Ref,
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	var (
 		entered bool
-		res     AttemptResult[T]
+		res     attemptOutcome
 	)
 	in := AttemptInput{
 		LoginFallbackOnly: true,
@@ -263,111 +313,110 @@ func executeWithLoginFallback[T any](
 	vaultErr := spec.Vault.WithSecret(ctx, loginRef, func(box *secret.SecretBox) error {
 		entered = true
 		res = attempt(box, in)
-		return res.Err
+		return res.err
 	})
 	if !entered {
 		return handleLoginVaultUnavailable(ctx, spec, vaultErr, attempt)
 	}
-	label := resolveLabel(spec.MethodLabel, res.ProbedMethod)
-	mergedErr := cmp.Or(res.Err, vaultErr)
-	if res.Err != nil && !res.Unretryable && (IsPasswordRequired(res.Err) || IsAuthRejected(res.Err)) {
+	label := resolveLabel(spec.MethodLabel, res.probedMethod)
+	mergedErr := cmp.Or(res.err, vaultErr)
+	if res.err != nil && !res.unretryable && (IsPasswordRequired(res.err) || IsAuthRejected(res.err)) {
 		return maybePromptOrDefer(ctx, spec, label, res, attempt)
 	}
-	return attemptExecResult(label, res.Value, mergedErr)
+	return attemptExecOutcome(label, mergedErr)
 }
 
 //xops:syncclosure
-func handleLoginVaultUnavailable[T any](
+func handleLoginVaultUnavailable(
 	ctx context.Context,
 	spec Spec,
 	vaultErr error,
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	if !errors.Is(vaultErr, ports.ErrVaultLocked) && !errors.Is(vaultErr, ports.ErrSecretNotFound) {
-		return ExecuteResult[T]{MethodLabel: spec.MethodLabel, Err: vaultErr}
+		return execOutcome{methodLabel: spec.MethodLabel, err: vaultErr}
 	}
 	res := attempt(nil, AttemptInput{WillRetryOnAuth: canImmediatePrompt(spec)})
-	label := resolveLabel(spec.MethodLabel, res.ProbedMethod)
-	if res.Err == nil || res.Unretryable || !IsPasswordRequired(res.Err) {
-		return attemptExecResult(label, res.Value, res.Err)
+	label := resolveLabel(spec.MethodLabel, res.probedMethod)
+	if res.err == nil || res.unretryable || !IsPasswordRequired(res.err) {
+		return attemptExecOutcome(label, res.err)
 	}
 	if CanPromptOnDemand(spec.Interaction, spec.Sources.TargetHop, spec.NonInteractive, spec.Sources.PromptMode) {
 		return maybePromptOrDefer(ctx, spec, label, res, attempt)
 	}
-	if !res.ProbedMethod.IsValid() || MethodAllowsLoginFallback(res.ProbedMethod) {
-		return ExecuteResult[T]{MethodLabel: label, Err: vaultErr}
+	if !res.probedMethod.IsValid() || MethodAllowsLoginFallback(res.probedMethod) {
+		return execOutcome{methodLabel: label, err: vaultErr}
 	}
-	return attemptExecResult(label, res.Value, res.Err)
+	return attemptExecOutcome(label, res.err)
 }
 
 //xops:syncclosure
-func executeWithoutStaticSecret[T any](
+func executeWithoutStaticSecret(
 	ctx context.Context,
 	spec Spec,
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	res := attempt(nil, AttemptInput{WillRetryOnAuth: canImmediatePrompt(spec)})
-	label := resolveLabel(spec.MethodLabel, res.ProbedMethod)
-	if res.Err == nil || res.Unretryable || !IsPasswordRequired(res.Err) {
-		return attemptExecResult(label, res.Value, res.Err)
+	label := resolveLabel(spec.MethodLabel, res.probedMethod)
+	if res.err == nil || res.unretryable || !IsPasswordRequired(res.err) {
+		return attemptExecOutcome(label, res.err)
 	}
 	return maybePromptOrDefer(ctx, spec, label, res, attempt)
 }
 
 //xops:syncclosure
-func maybePromptOrDefer[T any](
+func maybePromptOrDefer(
 	ctx context.Context,
 	spec Spec,
 	label string,
-	res AttemptResult[T],
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	res attemptOutcome,
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	if !CanPromptOnDemand(spec.Interaction, spec.Sources.TargetHop, spec.NonInteractive, spec.Sources.PromptMode) {
-		return attemptExecResult(label, res.Value, res.Err)
+		return attemptExecOutcome(label, res.err)
 	}
 	if spec.DeferPrompt {
-		return ExecuteResult[T]{
-			Value:            res.Value,
-			Err:              res.Err,
-			ErrFromAttempt:   true,
-			NeedsPromptRetry: true,
-			MethodLabel:      label,
-			RetryGroup:       resolveRetryGroup(res.ProbedMethod, label),
+		return execOutcome{
+			err:              res.err,
+			errFromAttempt:   true,
+			needsPromptRetry: true,
+			methodLabel:      label,
+			retryGroup:       resolveRetryGroup(res.probedMethod, label),
 		}
 	}
 	return executeWithPrompt(ctx, spec, label, attempt)
 }
 
 //xops:syncclosure
-func executeWithForcePrompt[T any](
+func executeWithForcePrompt(
 	ctx context.Context,
 	spec Spec,
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	if !CanPromptOnDemand(spec.Interaction, spec.Sources.TargetHop, spec.NonInteractive, spec.Sources.PromptMode) {
-		return ExecuteResult[T]{
-			Err:         domi18n.EF(ports.ErrInteractionUnavailable, domi18n.KeyCommonMissingDep, domi18n.Str("component", "InteractionPort")),
-			MethodLabel: spec.MethodLabel,
+		return execOutcome{
+			err:         domi18n.EF(ports.ErrInteractionUnavailable, domi18n.KeyCommonMissingDep, domi18n.Str("component", "InteractionPort")),
+			methodLabel: spec.MethodLabel,
 		}
 	}
 	if spec.DeferPrompt {
-		return ExecuteResult[T]{
-			Err:              domi18n.EF(ports.ErrAuthFailed, domi18n.KeyPrivPasswordRequired),
-			NeedsPromptRetry: true,
-			MethodLabel:      spec.MethodLabel,
-			RetryGroup:       resolveRetryGroup(ports.PrivilegeMethodInvalid, spec.MethodLabel),
+		return execOutcome{
+			err:              domi18n.EF(ports.ErrAuthFailed, domi18n.KeyPrivPasswordRequired),
+			needsPromptRetry: true,
+			methodLabel:      spec.MethodLabel,
+			retryGroup:       resolveRetryGroup(ports.PrivilegeMethodInvalid, spec.MethodLabel),
 		}
 	}
 	return executeWithPrompt(ctx, spec, spec.MethodLabel, attempt)
 }
 
 //xops:syncclosure
-func executeWithPrompt[T any](
+func executeWithPrompt(
 	ctx context.Context,
 	spec Spec,
 	label string,
-	attempt func(passBox *secret.SecretBox, in AttemptInput) AttemptResult[T],
-) ExecuteResult[T] {
+	attempt func(passBox *secret.SecretBox, in AttemptInput) attemptOutcome,
+) execOutcome {
 	var unlockOnce sync.Once
 	unlock := func() {
 		if spec.PromptGuard != nil {
@@ -376,7 +425,7 @@ func executeWithPrompt[T any](
 	}
 	if spec.PromptGuard != nil {
 		if err := spec.PromptGuard.Lock(ctx); err != nil {
-			return ExecuteResult[T]{MethodLabel: label, Err: err}
+			return execOutcome{methodLabel: label, err: err}
 		}
 		defer unlock()
 	}
