@@ -5,6 +5,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # 内部 go.work 子模块随发版 Tag 手动推进，避免 Dependabot 在 workspace 下执行 go get 报错并尝试拉取历史 v1.6.0
+      - dependency-name: "github.com/wentf9/xops-cli/core"
     groups:
       go-dependencies:
         patterns:
