@@ -430,14 +430,14 @@ func (p CommandPlan) Equal(other CommandPlan) bool {
 }
 
 type commandPlanWire struct {
-	Kind           algebraic.Option[PlanKind]           `json:"kind"`
-	Profile        algebraic.Option[LaunchProfile]      `json:"profile"`
+	Kind           *PlanKind                            `json:"kind"`
+	Profile        *LaunchProfile                       `json:"profile"`
 	Command        string                               `json:"command,omitzero"`
 	Argv           []string                             `json:"argv,omitzero"`
-	WorkDir        algebraic.Option[pathalg.RemotePath] `json:"work_dir,omitzero"`
+	WorkDir        *pathalg.RemotePath                  `json:"work_dir,omitzero"`
 	Env            map[string]string                    `json:"env,omitzero"`
 	Timeout        algebraic.Option[algebraic.Duration] `json:"timeout,omitzero"`
-	MaxOutputBytes algebraic.Option[uint64]             `json:"max_output_bytes"`
+	MaxOutputBytes *uint64                              `json:"max_output_bytes"`
 	PTY            bool                                 `json:"pty,omitzero"`
 }
 
@@ -445,24 +445,40 @@ func (p CommandPlan) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !p.IsValid() {
 		return ErrInvalidCommandPlan
 	}
+	var wd *pathalg.RemotePath
+	if v, ok := p.workDir.Get(); ok {
+		wd = &v
+	}
 	return jsonv2.MarshalEncode(enc, commandPlanWire{
-		Kind: algebraic.Some(p.kind), Profile: algebraic.Some(p.profile),
-		Command: p.command, Argv: p.argv, WorkDir: p.workDir, Env: p.Env(),
-		Timeout: p.timeout, MaxOutputBytes: algebraic.Some(p.maxOutputBytes), PTY: p.pty,
+		Kind: &p.kind, Profile: &p.profile,
+		Command: p.command, Argv: p.argv, WorkDir: wd, Env: p.Env(),
+		Timeout: p.timeout, MaxOutputBytes: &p.maxOutputBytes, PTY: p.pty,
 	})
 }
 
 func (p *CommandPlan) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(p, dec, ErrInvalidCommandPlan, func(w commandPlanWire) (CommandPlan, error) {
-		kind, okK := w.Kind.Get()
-		profile, okP := w.Profile.Get()
-		if !okK || !okP || w.MaxOutputBytes.IsNone() {
-			return CommandPlan{}, fmt.Errorf("%w: missing required field kind/profile/max_output_bytes", ErrInvalidCommandPlan)
-		}
-		return NewCommandPlan(CommandPlanSpec{
-			Kind: kind, Profile: profile, Command: w.Command, Argv: w.Argv,
-			WorkDir: w.WorkDir, Env: w.Env, Timeout: w.Timeout,
-			MaxOutputBytes: w.MaxOutputBytes, PTY: w.PTY,
-		})
+	if p == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*p = CommandPlan{}
+	var w commandPlanWire
+	if err := decodeJSONNoNull(dec, &w, ErrInvalidCommandPlan); err != nil {
+		return err
+	}
+	if w.Kind == nil || w.Profile == nil || w.MaxOutputBytes == nil {
+		return fmt.Errorf("%w: missing required field kind/profile/max_output_bytes", ErrInvalidCommandPlan)
+	}
+	var wd algebraic.Option[pathalg.RemotePath]
+	if w.WorkDir != nil {
+		wd = algebraic.Some(*w.WorkDir)
+	}
+	parsed, err := NewCommandPlan(CommandPlanSpec{
+		Kind: *w.Kind, Profile: *w.Profile, Command: w.Command, Argv: w.Argv,
+		WorkDir: wd, Env: w.Env, Timeout: w.Timeout,
+		MaxOutputBytes: algebraic.Some(*w.MaxOutputBytes), PTY: w.PTY,
 	})
+	if err == nil {
+		*p = parsed
+	}
+	return err
 }

@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 )
@@ -176,18 +177,6 @@ func validateChallengeCommand(command string, args []string, baseErr error) (str
 	return cmd, slices.Clone(args), nil
 }
 
-func mapSliceErr[A, B any](in []A, fn func(A) (B, error)) ([]B, error) {
-	out := make([]B, len(in))
-	for i, item := range in {
-		v, err := fn(item)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = v
-	}
-	return out, nil
-}
-
 func allMatch[T any](items []T, fn func(T) bool) bool {
 	for _, x := range items {
 		if !fn(x) {
@@ -236,28 +225,14 @@ func unmarshalTextVia[T any](dst *T, text []byte, nilErr error, parse func(strin
 	return nil
 }
 
-func unmarshalJSONVia[T, W any](dst *T, dec *jsontext.Decoder, nilErr, baseErr error, build func(W) (T, error)) error {
-	return unmarshalJSONWithOpts(dst, dec, nilErr, baseErr, build)
-}
-
-func unmarshalJSONStrictVia[T, W any](dst *T, dec *jsontext.Decoder, nilErr, baseErr error, build func(W) (T, error)) error {
-	return unmarshalJSONWithOpts(dst, dec, nilErr, baseErr, build, jsonv2.RejectUnknownMembers(true))
-}
-
 func unmarshalJSONWithOpts[T, W any](dst *T, dec *jsontext.Decoder, nilErr, baseErr error, build func(W) (T, error), opts ...jsonv2.Options) error {
 	if dst == nil || dec == nil {
 		return nilErr
 	}
 	var zero T
 	*dst = zero
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-		return domi18n.EF(baseErr, domi18n.KeyCommonJSONNullForbidden)
-	}
 	var wire W
-	if err := jsonv2.UnmarshalDecode(dec, &wire, opts...); err != nil {
+	if err := algebraic.DecodeJSONNoNull(dec, &wire, nilErr, baseErr, opts...); err != nil {
 		return err
 	}
 	parsed, err := build(wire)
@@ -267,35 +242,33 @@ func unmarshalJSONWithOpts[T, W any](dst *T, dec *jsontext.Decoder, nilErr, base
 	return err
 }
 
-func unmarshalJSONValVia[T, W any](dec *jsontext.Decoder, nilErr, baseErr error, build func(W) (T, error)) (T, error) {
-	var out T
-	return out, unmarshalJSONVia(&out, dec, nilErr, baseErr, build)
-}
-
-func marshalWire[T, W any](enc *jsontext.Encoder, v T, nilWriterErr error, build func(T) (W, error)) error {
-	if enc == nil {
-		return nilWriterErr
-	}
-	w, err := build(v)
-	return marshalValidWire(enc, err == nil, err, w)
-}
-
-func marshalValidWire[W any](enc *jsontext.Encoder, valid bool, invalidErr error, wire W) error {
+//go:noinline
+func marshalValidWire(enc *jsontext.Encoder, valid bool, invalidErr error, wire any) error {
 	if !valid {
 		return invalidErr
 	}
 	return jsonv2.MarshalEncode(enc, wire)
 }
 
+//go:noinline
+func errIndexInvalid(badErr error, index int) error {
+	return domi18n.EF(badErr, domi18n.KeyCommonIndexInvalid, domi18n.Str("field", "items"), domi18n.Int("index", index))
+}
+
+//go:noinline
+func errDuplicateAssetID(dupErr error, key any) error {
+	return domi18n.EF(dupErr, domi18n.KeyCommonDuplicateItem, domi18n.Str("kind", "asset_id"), domi18n.BoundStr("value", fmt.Sprint(key)))
+}
+
 func indexUniqueWithDup[T any, K comparable](raw []T, valid func(T) bool, keyOf func(T) K, cmpKey func(K, K) int, badErr, dupErr error) ([]T, map[K]bool, error) {
 	out, seen := make([]T, len(raw)), make(map[K]bool, len(raw))
 	for i, item := range raw {
 		if !valid(item) {
-			return nil, nil, domi18n.EF(badErr, domi18n.KeyCommonIndexInvalid, domi18n.Str("field", "items"), domi18n.Int("index", i))
+			return nil, nil, errIndexInvalid(badErr, i)
 		}
 		k := keyOf(item)
 		if seen[k] {
-			return nil, nil, domi18n.EF(dupErr, domi18n.KeyCommonDuplicateItem, domi18n.Str("kind", "asset_id"), domi18n.BoundStr("value", fmt.Sprint(k)))
+			return nil, nil, errDuplicateAssetID(dupErr, k)
 		}
 		seen[k], out[i] = true, item
 	}

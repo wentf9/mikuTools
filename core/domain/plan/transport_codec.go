@@ -67,67 +67,75 @@ func (l *localCmdWire) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 type transportPolicyWire struct {
-	Ciphers                      []string                                           `json:"ciphers"`
-	MACs                         []string                                           `json:"macs"`
-	KexAlgorithms                []string                                           `json:"kex_algorithms"`
-	HostKeyAlgorithms            []string                                           `json:"host_key_algorithms"`
-	AddressFamily                algebraic.Option[option.AddressFamily]             `json:"address_family"`
-	TCPKeepAlive                 algebraic.Option[bool]                             `json:"tcp_keep_alive"`
-	StrictHostKeyChecking        algebraic.Option[option.StrictHostKeyCheckingMode] `json:"strict_host_key_checking"`
-	UserKnownHostsFiles          option.KnownHostsList                              `json:"user_known_hosts_files,omitzero"`
-	GlobalKnownHostsFiles        option.KnownHostsList                              `json:"global_known_hosts_files,omitzero"`
-	HashKnownHosts               bool                                               `json:"hash_known_hosts,omitzero"`
-	VerifyHostKeyDNS             algebraic.Option[option.VerifyHostKeyDNSMode]      `json:"verify_host_key_dns"`
-	IdentityFiles                option.PathList                                    `json:"identity_files,omitzero"`
-	CertificateFiles             option.PathList                                    `json:"certificate_files,omitzero"`
-	IdentityAgent                algebraic.Option[option.IdentityAgentSpec]         `json:"identity_agent,omitzero"`
-	PubkeyAuthentication         algebraic.Option[bool]                             `json:"pubkey_authentication"`
-	PasswordAuthentication       algebraic.Option[bool]                             `json:"password_authentication"`
-	KbdInteractiveAuthentication algebraic.Option[bool]                             `json:"kbd_interactive_authentication"`
-	IdentitiesOnly               bool                                               `json:"identities_only,omitzero"`
-	PreferredAuthentications     algebraic.Option[option.PreferredAuthList]         `json:"preferred_authentications,omitzero"`
-	BatchMode                    bool                                               `json:"batch_mode,omitzero"`
-	ForwardAgent                 bool                                               `json:"forward_agent,omitzero"`
-	ForwardX11                   bool                                               `json:"forward_x11,omitzero"`
-	ForwardX11Trusted            bool                                               `json:"forward_x11_trusted,omitzero"`
-	ConnectTimeout               algebraic.Option[algebraic.Duration]               `json:"connect_timeout,omitzero"`
-	ServerAliveInterval          algebraic.Option[algebraic.Duration]               `json:"server_alive_interval"`
-	ServerAliveCountMax          algebraic.Option[uint32]                           `json:"server_alive_count_max"`
-	ProxyRoute                   proxyRouteWire                                     `json:"proxy_route,omitzero"`
-	ControlPolicy                option.ControlPolicy                               `json:"control_policy,omitzero"`
-	SendEnv                      option.EnvFilter                                   `json:"send_env,omitzero"`
-	PermitLocalCommand           bool                                               `json:"permit_local_command,omitzero"`
-	LocalCommand                 localCmdWire                                       `json:"local_command,omitzero"`
+	Ciphers                      []string                             `json:"ciphers"`
+	MACs                         []string                             `json:"macs"`
+	KexAlgorithms                []string                             `json:"kex_algorithms"`
+	HostKeyAlgorithms            []string                             `json:"host_key_algorithms"`
+	AddressFamily                *option.AddressFamily                `json:"address_family"`
+	TCPKeepAlive                 *bool                                `json:"tcp_keep_alive"`
+	StrictHostKeyChecking        *option.StrictHostKeyCheckingMode    `json:"strict_host_key_checking"`
+	UserKnownHostsFiles          option.KnownHostsList                `json:"user_known_hosts_files,omitzero"`
+	GlobalKnownHostsFiles        option.KnownHostsList                `json:"global_known_hosts_files,omitzero"`
+	HashKnownHosts               bool                                 `json:"hash_known_hosts,omitzero"`
+	VerifyHostKeyDNS             *option.VerifyHostKeyDNSMode         `json:"verify_host_key_dns"`
+	IdentityFiles                option.PathList                      `json:"identity_files,omitzero"`
+	CertificateFiles             option.PathList                      `json:"certificate_files,omitzero"`
+	IdentityAgent                *option.IdentityAgentSpec            `json:"identity_agent,omitzero"`
+	PubkeyAuthentication         *bool                                `json:"pubkey_authentication"`
+	PasswordAuthentication       *bool                                `json:"password_authentication"`
+	KbdInteractiveAuthentication *bool                                `json:"kbd_interactive_authentication"`
+	IdentitiesOnly               bool                                 `json:"identities_only,omitzero"`
+	PreferredAuthentications     *option.PreferredAuthList            `json:"preferred_authentications,omitzero"`
+	BatchMode                    bool                                 `json:"batch_mode,omitzero"`
+	ForwardAgent                 bool                                 `json:"forward_agent,omitzero"`
+	ForwardX11                   bool                                 `json:"forward_x11,omitzero"`
+	ForwardX11Trusted            bool                                 `json:"forward_x11_trusted,omitzero"`
+	ConnectTimeout               algebraic.Option[algebraic.Duration] `json:"connect_timeout,omitzero"`
+	ServerAliveInterval          algebraic.Option[algebraic.Duration] `json:"server_alive_interval"`
+	ServerAliveCountMax          *uint32                              `json:"server_alive_count_max"`
+	ProxyRoute                   proxyRouteWire                       `json:"proxy_route,omitzero"`
+	ControlPolicy                option.ControlPolicy                 `json:"control_policy,omitzero"`
+	SendEnv                      option.EnvFilter                     `json:"send_env,omitzero"`
+	PermitLocalCommand           bool                                 `json:"permit_local_command,omitzero"`
+	LocalCommand                 localCmdWire                         `json:"local_command,omitzero"`
 }
 
 func (t TransportPolicySpec) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !t.IsValid() {
 		return ErrInvalidTransportPolicy
 	}
+	var ia *option.IdentityAgentSpec
+	if v, ok := t.identityAgent.Get(); ok {
+		ia = &v
+	}
+	var pa *option.PreferredAuthList
+	if v, ok := t.preferredAuthentications.Get(); ok {
+		pa = &v
+	}
 	return jsonv2.MarshalEncode(enc, transportPolicyWire{
 		Ciphers: t.ciphers, MACs: t.macs, KexAlgorithms: t.kexAlgorithms, HostKeyAlgorithms: t.hostKeyAlgorithms,
-		AddressFamily:                algebraic.Some(t.addressFamily),
-		TCPKeepAlive:                 algebraic.Some(t.tcpKeepAlive),
-		StrictHostKeyChecking:        algebraic.Some(t.strictHostKeyChecking),
+		AddressFamily:                &t.addressFamily,
+		TCPKeepAlive:                 &t.tcpKeepAlive,
+		StrictHostKeyChecking:        &t.strictHostKeyChecking,
 		UserKnownHostsFiles:          t.userKnownHostsFiles,
 		GlobalKnownHostsFiles:        t.globalKnownHostsFiles,
 		HashKnownHosts:               t.hashKnownHosts,
-		VerifyHostKeyDNS:             algebraic.Some(t.verifyHostKeyDNS),
+		VerifyHostKeyDNS:             &t.verifyHostKeyDNS,
 		IdentityFiles:                t.identityFiles,
 		CertificateFiles:             t.certificateFiles,
-		IdentityAgent:                t.identityAgent,
-		PubkeyAuthentication:         algebraic.Some(t.pubkeyAuthentication),
-		PasswordAuthentication:       algebraic.Some(t.passwordAuthentication),
-		KbdInteractiveAuthentication: algebraic.Some(t.kbdInteractiveAuthentication),
+		IdentityAgent:                ia,
+		PubkeyAuthentication:         &t.pubkeyAuthentication,
+		PasswordAuthentication:       &t.passwordAuthentication,
+		KbdInteractiveAuthentication: &t.kbdInteractiveAuthentication,
 		IdentitiesOnly:               t.identitiesOnly,
-		PreferredAuthentications:     t.preferredAuthentications,
+		PreferredAuthentications:     pa,
 		BatchMode:                    t.batchMode,
 		ForwardAgent:                 t.forwardAgent,
 		ForwardX11:                   t.forwardX11,
 		ForwardX11Trusted:            t.forwardX11Trusted,
 		ConnectTimeout:               t.connectTimeout,
 		ServerAliveInterval:          algebraic.Some(t.serverAliveInterval),
-		ServerAliveCountMax:          algebraic.Some(t.serverAliveCountMax),
+		ServerAliveCountMax:          &t.serverAliveCountMax,
 		ProxyRoute:                   proxyRouteWire{t.proxyRoute},
 		ControlPolicy:                t.controlPolicy,
 		SendEnv:                      t.sendEnv,
@@ -137,7 +145,19 @@ func (t TransportPolicySpec) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 func (t *TransportPolicySpec) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(t, dec, ErrInvalidTransportPolicy, decodeTransportPolicyWire)
+	if t == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*t = TransportPolicySpec{}
+	var w transportPolicyWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidTransportPolicy); err != nil {
+		return err
+	}
+	parsed, err := decodeTransportPolicyWire(w)
+	if err == nil {
+		*t = parsed
+	}
+	return err
 }
 
 func decodeTransportPolicyWire(w transportPolicyWire) (TransportPolicySpec, error) {
@@ -152,6 +172,14 @@ func decodeTransportPolicyWire(w transportPolicyWire) (TransportPolicySpec, erro
 	if err != nil {
 		return TransportPolicySpec{}, err
 	}
+	var ia algebraic.Option[option.IdentityAgentSpec]
+	if w.IdentityAgent != nil {
+		ia = algebraic.Some(*w.IdentityAgent)
+	}
+	var pa algebraic.Option[option.PreferredAuthList]
+	if w.PreferredAuthentications != nil {
+		pa = algebraic.Some(*w.PreferredAuthentications)
+	}
 	return TransportPolicySpec{
 		ciphers: slices.Clone(w.Ciphers), macs: slices.Clone(w.MACs),
 		kexAlgorithms: slices.Clone(w.KexAlgorithms), hostKeyAlgorithms: slices.Clone(w.HostKeyAlgorithms),
@@ -159,9 +187,9 @@ func decodeTransportPolicyWire(w transportPolicyWire) (TransportPolicySpec, erro
 		strictHostKeyChecking: req.shkc, userKnownHostsFiles: w.UserKnownHostsFiles,
 		globalKnownHostsFiles: w.GlobalKnownHostsFiles, hashKnownHosts: w.HashKnownHosts,
 		verifyHostKeyDNS: req.vhkDNS, identityFiles: w.IdentityFiles, certificateFiles: w.CertificateFiles,
-		identityAgent: w.IdentityAgent, pubkeyAuthentication: req.pubAuth,
+		identityAgent: ia, pubkeyAuthentication: req.pubAuth,
 		passwordAuthentication: req.pwAuth, kbdInteractiveAuthentication: req.kbdAuth,
-		identitiesOnly: w.IdentitiesOnly, preferredAuthentications: w.PreferredAuthentications,
+		identitiesOnly: w.IdentitiesOnly, preferredAuthentications: pa,
 		batchMode: w.BatchMode, forwardAgent: w.ForwardAgent,
 		forwardX11: w.ForwardX11, forwardX11Trusted: w.ForwardX11Trusted,
 		connectTimeout: w.ConnectTimeout, serverAliveInterval: req.sal, serverAliveCountMax: req.sacm,
@@ -183,21 +211,19 @@ type requiredTransportFields struct {
 }
 
 func extractRequiredTransportFields(w transportPolicyWire) (requiredTransportFields, error) {
-	af, okAF := w.AddressFamily.Get()
-	tcpKA, okKA := w.TCPKeepAlive.Get()
-	shkc, okS := w.StrictHostKeyChecking.Get()
-	vhkDNS, okDNS := w.VerifyHostKeyDNS.Get()
-	pubAuth, okPub := w.PubkeyAuthentication.Get()
-	pwAuth, okPW := w.PasswordAuthentication.Get()
-	kbdAuth, okKbd := w.KbdInteractiveAuthentication.Get()
-	sal, okA := w.ServerAliveInterval.Get()
-	sacm, okC := w.ServerAliveCountMax.Get()
-	if !okAF || !okKA || !okS || !okDNS || !okPub || !okPW || !okKbd || !okA || !okC ||
-		!af.IsSet() || !shkc.IsSet() || !vhkDNS.IsSet() ||
+	sal, ok := w.ServerAliveInterval.Get()
+	if w.AddressFamily == nil || w.TCPKeepAlive == nil || w.StrictHostKeyChecking == nil ||
+		w.VerifyHostKeyDNS == nil || w.PubkeyAuthentication == nil || w.PasswordAuthentication == nil ||
+		w.KbdInteractiveAuthentication == nil || !ok || w.ServerAliveCountMax == nil ||
+		!w.AddressFamily.IsSet() || !w.StrictHostKeyChecking.IsSet() || !w.VerifyHostKeyDNS.IsSet() ||
 		len(w.Ciphers) == 0 || len(w.MACs) == 0 || len(w.KexAlgorithms) == 0 || len(w.HostKeyAlgorithms) == 0 {
 		return requiredTransportFields{}, fmt.Errorf("%w: missing required field transport_policy", ErrInvalidTransportPolicy)
 	}
-	return requiredTransportFields{af, tcpKA, shkc, vhkDNS, pubAuth, pwAuth, kbdAuth, sal, sacm}, nil
+	return requiredTransportFields{
+		*w.AddressFamily, *w.TCPKeepAlive, *w.StrictHostKeyChecking, *w.VerifyHostKeyDNS,
+		*w.PubkeyAuthentication, *w.PasswordAuthentication, *w.KbdInteractiveAuthentication,
+		sal, *w.ServerAliveCountMax,
+	}, nil
 }
 
 func validateTransportWireConstraints(w transportPolicyWire, sal algebraic.Duration) error {
@@ -207,10 +233,10 @@ func validateTransportWireConstraints(w transportPolicyWire, sal algebraic.Durat
 	if ct, ok := w.ConnectTimeout.Get(); ok && ct.IsNegative() {
 		return fmt.Errorf("%w: connect_timeout cannot be negative", ErrInvalidTransportPolicy)
 	}
-	if ia, ok := w.IdentityAgent.Get(); ok && !ia.IsValid() {
+	if w.IdentityAgent != nil && !w.IdentityAgent.IsValid() {
 		return fmt.Errorf("%w: identity_agent is invalid", ErrInvalidTransportPolicy)
 	}
-	if pa, ok := w.PreferredAuthentications.Get(); ok && !pa.IsValid() {
+	if w.PreferredAuthentications != nil && !w.PreferredAuthentications.IsValid() {
 		return fmt.Errorf("%w: preferred_authentications is invalid", ErrInvalidTransportPolicy)
 	}
 	if !w.ForwardX11 && w.ForwardX11Trusted {

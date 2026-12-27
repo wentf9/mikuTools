@@ -84,28 +84,26 @@ func EqualOption[T comparable](a, b Option[T]) bool {
 
 func (o Option[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !o.valid {
-		return enc.WriteToken(jsontext.Null)
+		return writeJSONNull(enc)
 	}
-	return jsonv2.MarshalEncode(enc, o.value)
+	return marshalJSONVal(enc, o.value)
 }
 
 func (o *Option[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if o == nil {
 		return ErrNilReceiver
 	}
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			*o = None[T]()
+	var err error
+	for clearOnly := false; ; clearOnly = true {
+		*o = Option[T]{}
+		if clearOnly {
 			return err
 		}
-		*o = None[T]()
-		return nil
+		var ok bool
+		ok, err = unmarshalOptionalJSON(dec, &o.value)
+		if err == nil {
+			o.valid = ok
+			return nil
+		}
 	}
-	var v T
-	if err := jsonv2.UnmarshalDecode(dec, &v); err != nil {
-		*o = None[T]()
-		return err
-	}
-	*o = Some(v)
-	return nil
 }

@@ -256,39 +256,45 @@ func (h ManagedHandle[K]) WriteCanonical(w io.Writer) error {
 }
 
 type managedHandleWire struct {
-	Kind       algebraic.Option[HandleKindCode]            `json:"kind"`
-	ID         algebraic.Option[HandleID]                  `json:"id"`
-	Gen        algebraic.Option[uint64]                    `json:"gen"`
-	PlanDigest algebraic.Option[PlanDigest]                `json:"plan_digest"`
-	Binding    algebraic.Option[security.OperationBinding] `json:"binding"`
+	Kind       *HandleKindCode            `json:"kind"`
+	ID         *HandleID                  `json:"id"`
+	Gen        *uint64                    `json:"gen"`
+	PlanDigest *PlanDigest                `json:"plan_digest"`
+	Binding    *security.OperationBinding `json:"binding"`
 }
 
 func (h ManagedHandle[K]) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !h.IsValid() {
 		return ErrInvalidManagedHandle
 	}
+	kind := HandleKindOf[K]()
 	return jsonv2.MarshalEncode(enc, managedHandleWire{
-		Kind:       algebraic.Some(HandleKindOf[K]()),
-		ID:         algebraic.Some(h.id),
-		Gen:        algebraic.Some(h.gen),
-		PlanDigest: algebraic.Some(h.planDigest),
-		Binding:    algebraic.Some(h.binding),
+		Kind:       &kind,
+		ID:         &h.id,
+		Gen:        &h.gen,
+		PlanDigest: &h.planDigest,
+		Binding:    &h.binding,
 	})
 }
 
 func (h *ManagedHandle[K]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(h, dec, ErrInvalidManagedHandle, func(w managedHandleWire) (ManagedHandle[K], error) {
-		kind, okK := w.Kind.Get()
-		id, okID := w.ID.Get()
-		gen, okG := w.Gen.Get()
-		pd, okP := w.PlanDigest.Get()
-		binding, okB := w.Binding.Get()
-		if !okK || !okID || !okG || !okP || !okB {
-			return ManagedHandle[K]{}, fmt.Errorf("%w: missing required field managed_handle", ErrInvalidManagedHandle)
-		}
-		if kind != HandleKindOf[K]() {
-			return ManagedHandle[K]{}, fmt.Errorf("%w: handle_kind mismatch: expected %s, got %s", ErrInvalidHandleKind, HandleKindOf[K]().String(), kind.String())
-		}
-		return NewManagedHandle[K](id, gen, pd, binding)
-	})
+	if h == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*h = ManagedHandle[K]{}
+	var w managedHandleWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidManagedHandle); err != nil {
+		return err
+	}
+	if w.Kind == nil || w.ID == nil || w.Gen == nil || w.PlanDigest == nil || w.Binding == nil {
+		return fmt.Errorf("%w: missing required field managed_handle", ErrInvalidManagedHandle)
+	}
+	if *w.Kind != HandleKindOf[K]() {
+		return fmt.Errorf("%w: handle_kind mismatch: expected %s, got %s", ErrInvalidHandleKind, HandleKindOf[K]().String(), w.Kind.String())
+	}
+	parsed, err := NewManagedHandle[K](*w.ID, *w.Gen, *w.PlanDigest, *w.Binding)
+	if err == nil {
+		*h = parsed
+	}
+	return err
 }

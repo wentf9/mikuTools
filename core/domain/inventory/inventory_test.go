@@ -310,3 +310,108 @@ func mustOrigin(t *testing.T, fn func() (NodeOrigin, error)) NodeOrigin {
 	}
 	return o
 }
+
+func TestUnmarshalCodecErrorReturnsUntypedNil(t *testing.T) {
+	assertChallengeRuleErrorUntypedNil(t)
+	assertAuthMethodErrorUntypedNil(t)
+	assertNodeOriginErrorUntypedNil(t)
+}
+
+func assertChallengeRuleErrorUntypedNil(t *testing.T) {
+	t.Helper()
+	for _, bad := range []string{
+		`{"kind":"login_password","prompt_pattern":"[invalid"}`,
+		`{"kind":"totp","prompt_pattern":"[invalid","totp_secret_ref":"vault1/otp"}`,
+		`{"kind":"secret_ref","prompt_pattern":"^PIN:","secret_ref":"vault1/pin"}`,
+		`{"kind":"command","prompt_pattern":"^Token:","command":"sh; rm -rf /"}`,
+		`{"kind":"command","prompt_pattern":"^Token:","command":"/bin/true","timeout":"0s"}`,
+	} {
+		got, err := UnmarshalChallengeRuleFrom(jsontext.NewDecoder(strings.NewReader(bad)))
+		if err == nil || !errors.Is(err, ErrInvalidChallengeRule) || got != nil {
+			t.Fatalf("UnmarshalChallengeRuleFrom(%s) = (%#v, %v), want (nil, ErrInvalidChallengeRule)", bad, got, err)
+		}
+	}
+}
+
+func assertAuthMethodErrorUntypedNil(t *testing.T) {
+	t.Helper()
+	dupKBI := `{"kind":"keyboard_interactive","rules":[{"kind":"login_password","name":"dup","prompt_pattern":"^A:"},{"kind":"login_password","name":"dup","prompt_pattern":"^B:"}]}`
+	if got, err := UnmarshalAuthMethodFrom(jsontext.NewDecoder(strings.NewReader(dupKBI))); err == nil || got != nil {
+		t.Fatalf("UnmarshalAuthMethodFrom(dup KBI) = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+
+	gotKBI, errKBI := UnmarshalAuthMethodFrom(jsontext.NewDecoder(strings.NewReader(`{"kind":"keyboard_interactive"}`)))
+	if errKBI == nil || !errors.Is(errKBI, ErrInvalidAuthMethod) || gotKBI != nil {
+		t.Fatalf("UnmarshalAuthMethodFrom(empty KBI) = (%#v, %v), want (nil, ErrInvalidAuthMethod)", gotKBI, errKBI)
+	}
+	if !strings.Contains(errKBI.Error(), AuthMethodKindKeyboardInteractive.String()) || strings.Contains(errKBI.Error(), AuthMethodKindComposite.String()) {
+		t.Fatalf("empty KBI error should report variant %q, got: %v", AuthMethodKindKeyboardInteractive.String(), errKBI)
+	}
+
+	certs := make([]CertPathSpec, maxCertPaths+1)
+	for i := range certs {
+		c, err := ParseCertPathSpec("~/.ssh/id_ed25519-cert.pub")
+		if err != nil {
+			t.Fatalf("ParseCertPathSpec failed: %v", err)
+		}
+		certs[i] = c
+	}
+	kp, _ := ParseKeyPathSpec("~/.ssh/id_ed25519")
+	overCertWire, err := jsonv2.Marshal(authMethodWire{Kind: AuthMethodKindPrivateKey, KeyPaths: []KeyPathSpec{kp}, CertPaths: certs})
+	if err != nil {
+		t.Fatalf("Marshal over-cert wire failed: %v", err)
+	}
+	if got, err := UnmarshalAuthMethodFrom(jsontext.NewDecoder(bytes.NewReader(overCertWire))); err == nil || !errors.Is(err, ErrInvalidAuthMethod) || got != nil {
+		t.Fatalf("UnmarshalAuthMethodFrom(over cert limit) = (%#v, %v), want (nil, ErrInvalidAuthMethod)", got, err)
+	}
+
+	fps := make([]KeyFingerprint, maxAllowedAgentFingerprints+1)
+	for i := range fps {
+		fps[i] = mustKeyFP(t, byte(i))
+	}
+	overFPWire, err := jsonv2.Marshal(authMethodWire{Kind: AuthMethodKindAgent, AllowedFingerprints: fps})
+	if err != nil {
+		t.Fatalf("Marshal over-fp wire failed: %v", err)
+	}
+	if got, err := UnmarshalAuthMethodFrom(jsontext.NewDecoder(bytes.NewReader(overFPWire))); err == nil || !errors.Is(err, ErrInvalidAuthMethod) || got != nil {
+		t.Fatalf("UnmarshalAuthMethodFrom(over fingerprint limit) = (%#v, %v), want (nil, ErrInvalidAuthMethod)", got, err)
+	}
+
+	var zeroRef secret.Ref
+	if got, err := decodePasswordWire(authMethodWire{Kind: AuthMethodKindPassword, PasswordRef: algebraic.Some(zeroRef)}, 1); err == nil || got != nil {
+		t.Fatalf("decodePasswordWire(zero secret.Ref) = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	if got, err := decodeAuthMethodWire(authMethodWire{Kind: AuthMethodKindPrivateKey, KeyPaths: []KeyPathSpec{{}}}, 1); err == nil || got != nil {
+		t.Fatalf("decodeAuthMethodWire(zero KeyPathSpec) = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	if got, err := decodeAuthMethodWire(authMethodWire{Kind: AuthMethodKindAgent, AgentSpec: &AgentSpec{}}, 1); err == nil || got != nil {
+		t.Fatalf("decodeAuthMethodWire(zero AgentSpec) = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+
+	deep := authMethodWire{Kind: AuthMethodKindPassword}
+	for range maxAuthCompositeDepth {
+		deep = authMethodWire{Kind: AuthMethodKindComposite, Methods: []authMethodWire{deep}}
+	}
+	if got, err := decodeCompositeWire(true, []authMethodWire{deep}, 0); err == nil || !errors.Is(err, ErrAuthCompositeTooDeep) || got != nil {
+		t.Fatalf("decodeCompositeWire(too deep) = (%#v, %v), want (nil, ErrAuthCompositeTooDeep)", got, err)
+	}
+}
+
+func assertNodeOriginErrorUntypedNil(t *testing.T) {
+	t.Helper()
+	for _, bad := range []string{
+		`{"kind":"ad_hoc","parent_node":"bad@node"}`,
+		`{"kind":"ad_hoc","parent_node":""}`,
+		`{"kind":"managed","parent_node":"web-01"}`,
+		`{"kind":"unknown"}`,
+	} {
+		got, err := UnmarshalNodeOriginFrom(jsontext.NewDecoder(strings.NewReader(bad)))
+		if err == nil || got != nil {
+			t.Fatalf("UnmarshalNodeOriginFrom(%s) = (%#v, %v), want (nil, non-nil)", bad, got, err)
+		}
+	}
+	got, err := decodeNodeOriginWire(nodeOriginWire{Kind: option.OriginAdHoc, ParentNode: algebraic.Some(NodeID{})})
+	if err == nil || !errors.Is(err, ErrInvalidNodeOrigin) || got != nil {
+		t.Fatalf("decodeNodeOriginWire(invalid parent_node) = (%#v, %v), want (nil, ErrInvalidNodeOrigin)", got, err)
+	}
+}

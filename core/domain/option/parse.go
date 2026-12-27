@@ -3,7 +3,6 @@ package option
 import (
 	"strings"
 
-	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 )
 
@@ -70,114 +69,344 @@ func parseOptionWithRawValue(rawKey, rawVal string) (ParsedOption, error) {
 	return ParsedOption{spec.Key, spec, rawOut, l, true}, nil
 }
 
-func bindStr[T any](parse func(string) (T, error), set func(OptionLayer, T) OptionLayer) func(*OptionLayer, string) error {
-	return func(l *OptionLayer, val string) error {
-		v, err := parse(val)
-		if err == nil {
-			*l = set(*l, v)
-		}
-		return err
-	}
-}
-func bindTokens[T any](parse func([]string) (T, error), set func(OptionLayer, T) OptionLayer) func(*OptionLayer, []string) error {
-	return func(l *OptionLayer, toks []string) error {
-		v, err := parse(toks)
-		if err == nil {
-			*l = set(*l, v)
-		}
-		return err
-	}
-}
-func bindCtrl[T any](parse func(string) (T, error), with func(ControlPolicy, T) ControlPolicy) func(*OptionLayer, string) error {
-	return func(l *OptionLayer, val string) error {
-		v, err := parse(val)
-		if err == nil {
-			*l = l.WithControlPolicy(with(UnsetControlPolicy(), v))
-		}
-		return err
-	}
-}
-func bindBool(set func(OptionLayer, bool) OptionLayer) func(*OptionLayer, string) error {
-	return bindStr(func(s string) (bool, error) { return parseSSHBool(s, ErrInvalidOption) }, set)
-}
-
 func applyOptionField(l *OptionLayer, key OptionKey, tokens []string, val string) error {
-	if fn, ok := tokenOptionDispatch()[key]; ok {
-		return fn(l, tokens)
+	if handled, err := applyTokenOption(l, key, tokens); handled {
+		return err
 	}
-	if fn, ok := scalarOptionDispatch()[key]; ok {
-		return fn(l, val)
+	if handled, err := applyBoolOption(l, key, val); handled {
+		return err
+	}
+	if handled, err := applyAlgoOption(l, key, val); handled {
+		return err
+	}
+	if handled, err := applyCtrlOption(l, key, val); handled {
+		return err
+	}
+	if handled, err := applyConnScalarOption(l, key, val); handled {
+		return err
+	}
+	if handled, err := applyAuthFwdScalarOption(l, key, val); handled {
+		return err
+	}
+	if handled, err := applySessionScalarOption(l, key, val); handled {
+		return err
 	}
 	return domi18n.EF(ErrUnknownOption, domi18n.KeyCommonUnknownValue, domi18n.Str("kind", "option"), domi18n.BoundStr("value", string(key)))
 }
 
-func tokenOptionDispatch() map[OptionKey]func(*OptionLayer, []string) error {
-	return map[OptionKey]func(*OptionLayer, []string) error{
-		KeyIdentityFile:         bindTokens(ParsePathListEntries, OptionLayer.WithIdentityFiles),
-		KeyCertificateFile:      bindTokens(ParsePathListEntries, OptionLayer.WithCertificateFiles),
-		KeyUserKnownHostsFile:   bindTokens(ParseKnownHostsList, OptionLayer.WithUserKnownHostsFiles),
-		KeyGlobalKnownHostsFile: bindTokens(ParseKnownHostsList, OptionLayer.WithGlobalKnownHostsFiles),
-		KeyLocalForward:         bindTokens(ParseLocalForwardList, OptionLayer.WithLocalForwards),
-		KeyRemoteForward:        bindTokens(ParseRemoteForwardList, OptionLayer.WithRemoteForwards),
-		KeyDynamicForward:       bindTokens(ParseDynamicForwardList, OptionLayer.WithDynamicForwards),
-		KeySendEnv:              bindTokens(ParseEnvFilterTokens, OptionLayer.WithSendEnv),
-		KeySetEnv:               bindTokens(ParseEnvSetTokens, OptionLayer.WithSetEnv),
+func applyTokenOption(l *OptionLayer, key OptionKey, toks []string) (bool, error) {
+	switch key {
+	case KeyIdentityFile, KeyCertificateFile:
+		v, err := ParsePathListEntries(toks)
+		if err == nil {
+			if key == KeyIdentityFile {
+				*l = l.WithIdentityFiles(v)
+			} else {
+				*l = l.WithCertificateFiles(v)
+			}
+		}
+		return true, err
+	case KeyUserKnownHostsFile, KeyGlobalKnownHostsFile:
+		v, err := ParseKnownHostsList(toks)
+		if err == nil {
+			if key == KeyUserKnownHostsFile {
+				*l = l.WithUserKnownHostsFiles(v)
+			} else {
+				*l = l.WithGlobalKnownHostsFiles(v)
+			}
+		}
+		return true, err
+	case KeyLocalForward:
+		v, err := ParseLocalForwardList(toks)
+		if err == nil {
+			*l = l.WithLocalForwards(v)
+		}
+		return true, err
+	case KeyRemoteForward:
+		v, err := ParseRemoteForwardList(toks)
+		if err == nil {
+			*l = l.WithRemoteForwards(v)
+		}
+		return true, err
+	case KeyDynamicForward:
+		v, err := ParseDynamicForwardList(toks)
+		if err == nil {
+			*l = l.WithDynamicForwards(v)
+		}
+		return true, err
+	case KeySendEnv:
+		v, err := ParseEnvFilterTokens(toks)
+		if err == nil {
+			*l = l.WithSendEnv(v)
+		}
+		return true, err
+	case KeySetEnv:
+		v, err := ParseEnvSetTokens(toks)
+		if err == nil {
+			*l = l.WithSetEnv(v)
+		}
+		return true, err
+	default:
+		return false, nil
 	}
 }
 
-func scalarOptionDispatch() map[OptionKey]func(*OptionLayer, string) error {
-	parseDur := func(allowNone bool) func(string) (algebraic.Duration, error) {
-		return func(s string) (algebraic.Duration, error) {
-			return parseNonNegativeOpenSSHDuration(s, allowNone, ErrInvalidOption)
-		}
+func applyBoolOption(l *OptionLayer, key OptionKey, val string) (bool, error) {
+	var set func(OptionLayer, bool) OptionLayer
+	switch key {
+	case KeyTCPKeepAlive:
+		set = OptionLayer.WithTCPKeepAlive
+	case KeyPubkeyAuthentication:
+		set = OptionLayer.WithPubkeyAuthentication
+	case KeyPasswordAuthentication:
+		set = OptionLayer.WithPasswordAuthentication
+	case KeyKbdInteractiveAuthentication:
+		set = OptionLayer.WithKbdInteractiveAuthentication
+	case KeyIdentitiesOnly:
+		set = OptionLayer.WithIdentitiesOnly
+	case KeyBatchMode:
+		set = OptionLayer.WithBatchMode
+	case KeyHashKnownHosts:
+		set = OptionLayer.WithHashKnownHosts
+	case KeyForwardX11:
+		set = OptionLayer.WithForwardX11
+	case KeyForwardX11Trusted:
+		set = OptionLayer.WithForwardX11Trusted
+	case KeyExitOnForwardFailure:
+		set = OptionLayer.WithExitOnForwardFailure
+	case KeyClearAllForwardings:
+		set = OptionLayer.WithClearAllForwardings
+	case KeyStreamLocalBindUnlink:
+		set = OptionLayer.WithStreamLocalBindUnlink
+	case KeyStdinNull:
+		set = OptionLayer.WithStdinNull
+	case KeyForkAfterAuthentication:
+		set = OptionLayer.WithForkAfterAuthentication
+	case KeyPermitLocalCommand:
+		set = OptionLayer.WithPermitLocalCommand
+	default:
+		return false, nil
 	}
-	return map[OptionKey]func(*OptionLayer, string) error{
-		KeyHostName:                     bindStr(ParseHostNameSpec, OptionLayer.WithHostName),
-		KeyPort:                         bindStr(func(s string) (uint16, error) { return parseStrictPortNumber(s, ErrInvalidOption) }, OptionLayer.WithPort),
-		KeyUser:                         bindStr(ParseUsername, OptionLayer.WithUser),
-		KeyProxyJump:                    bindStr(ParseProxyJump, OptionLayer.WithProxyRoute),
-		KeyProxyCommand:                 bindStr(ParseProxyCommand, OptionLayer.WithProxyRoute),
-		KeyControlMaster:                bindCtrl(ParseControlMasterMode, ControlPolicy.WithMaster),
-		KeyControlPath:                  bindCtrl(ParseControlPath, ControlPolicy.WithPath),
-		KeyControlPersist:               bindCtrl(ParseControlPersist, ControlPolicy.WithPersist),
-		KeyAddressFamily:                bindStr(ParseAddressFamily, OptionLayer.WithAddressFamily),
-		KeyConnectTimeout:               bindStr(parseDur(true), OptionLayer.WithConnectTimeout),
-		KeyServerAliveInterval:          bindStr(parseDur(false), OptionLayer.WithServerAliveInterval),
-		KeyServerAliveCountMax:          bindStr(func(s string) (uint32, error) { return parseNonNegativeUint32(s, ErrInvalidOption) }, OptionLayer.WithServerAliveCountMax),
-		KeyTCPKeepAlive:                 bindBool(OptionLayer.WithTCPKeepAlive),
-		KeyCiphers:                      bindStr(ParseAlgoPolicy, OptionLayer.WithCiphers),
-		KeyMACs:                         bindStr(ParseAlgoPolicy, OptionLayer.WithMACs),
-		KeyKexAlgorithms:                bindStr(ParseAlgoPolicy, OptionLayer.WithKexAlgorithms),
-		KeyHostKeyAlgorithms:            bindStr(ParseAlgoPolicy, OptionLayer.WithHostKeyAlgorithms),
-		KeyIdentityAgent:                bindStr(ParseIdentityAgent, OptionLayer.WithIdentityAgent),
-		KeyPubkeyAuthentication:         bindBool(OptionLayer.WithPubkeyAuthentication),
-		KeyPasswordAuthentication:       bindBool(OptionLayer.WithPasswordAuthentication),
-		KeyKbdInteractiveAuthentication: bindBool(OptionLayer.WithKbdInteractiveAuthentication),
-		KeyIdentitiesOnly:               bindBool(OptionLayer.WithIdentitiesOnly),
-		KeyPreferredAuthentications:     bindStr(ParsePreferredAuthentications, OptionLayer.WithPreferredAuthentications),
-		KeyBatchMode:                    bindBool(OptionLayer.WithBatchMode),
-		KeyStrictHostKeyChecking:        bindStr(ParseStrictHostKeyChecking, OptionLayer.WithStrictHostKeyChecking),
-		KeyHashKnownHosts:               bindBool(OptionLayer.WithHashKnownHosts),
-		KeyVerifyHostKeyDNS:             bindStr(ParseVerifyHostKeyDNS, OptionLayer.WithVerifyHostKeyDNS),
-		KeyForwardAgent:                 bindStr(ParseForwardAgent, OptionLayer.WithForwardAgentSpec),
-		KeyForwardX11:                   bindBool(OptionLayer.WithForwardX11),
-		KeyForwardX11Trusted:            bindBool(OptionLayer.WithForwardX11Trusted),
-		KeyForwardX11Timeout:            bindStr(ParseForwardX11Timeout, OptionLayer.WithForwardX11Timeout),
-		KeyXAuthLocation:                bindStr(ParseXAuthLocation, OptionLayer.WithXAuthLocation),
-		KeyGatewayPorts:                 bindStr(ParseGatewayPorts, OptionLayer.WithGatewayPorts),
-		KeyExitOnForwardFailure:         bindBool(OptionLayer.WithExitOnForwardFailure),
-		KeyClearAllForwardings:          bindBool(OptionLayer.WithClearAllForwardings),
-		KeyStreamLocalBindUnlink:        bindBool(OptionLayer.WithStreamLocalBindUnlink),
-		KeyStreamLocalBindMask:          bindStr(ParseStreamLocalBindMask, OptionLayer.WithStreamLocalBindMask),
-		KeyTunnel:                       bindStr(ParseTunnelMode, OptionLayer.WithTunnel),
-		KeyTunnelDevice:                 bindStr(ParseTunnelDevice, OptionLayer.WithTunnelDevice),
-		KeyRequestTTY:                   bindStr(ParseRequestTTYMode, OptionLayer.WithRequestTTY),
-		KeyRemoteCommand:                bindStr(ParseRemoteCommand, OptionLayer.WithRemoteCommand),
-		KeyEscapeChar:                   bindStr(ParseEscapeChar, OptionLayer.WithEscapeChar),
-		KeySessionType:                  bindStr(ParseSessionTypeMode, OptionLayer.WithSessionType),
-		KeyStdinNull:                    bindBool(OptionLayer.WithStdinNull),
-		KeyForkAfterAuthentication:      bindBool(OptionLayer.WithForkAfterAuthentication),
-		KeyPermitLocalCommand:           bindBool(OptionLayer.WithPermitLocalCommand),
-		KeyLocalCommand:                 bindStr(NewLocalSanitizedCmd, OptionLayer.WithLocalCommand),
+	v, err := parseSSHBool(val, ErrInvalidOption)
+	if err == nil {
+		*l = set(*l, v)
+	}
+	return true, err
+}
+
+func applyAlgoOption(l *OptionLayer, key OptionKey, val string) (bool, error) {
+	var set func(OptionLayer, AlgoPolicy) OptionLayer
+	switch key {
+	case KeyCiphers:
+		set = OptionLayer.WithCiphers
+	case KeyMACs:
+		set = OptionLayer.WithMACs
+	case KeyKexAlgorithms:
+		set = OptionLayer.WithKexAlgorithms
+	case KeyHostKeyAlgorithms:
+		set = OptionLayer.WithHostKeyAlgorithms
+	default:
+		return false, nil
+	}
+	v, err := ParseAlgoPolicy(val)
+	if err == nil {
+		*l = set(*l, v)
+	}
+	return true, err
+}
+
+func applyCtrlOption(l *OptionLayer, key OptionKey, val string) (bool, error) {
+	switch key {
+	case KeyControlMaster:
+		v, err := ParseControlMasterMode(val)
+		if err == nil {
+			*l = l.WithControlPolicy(UnsetControlPolicy().WithMaster(v))
+		}
+		return true, err
+	case KeyControlPath:
+		v, err := ParseControlPath(val)
+		if err == nil {
+			*l = l.WithControlPolicy(UnsetControlPolicy().WithPath(v))
+		}
+		return true, err
+	case KeyControlPersist:
+		v, err := ParseControlPersist(val)
+		if err == nil {
+			*l = l.WithControlPolicy(UnsetControlPolicy().WithPersist(v))
+		}
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+func applyConnScalarOption(l *OptionLayer, key OptionKey, val string) (bool, error) {
+	switch key {
+	case KeyHostName:
+		v, err := ParseHostNameSpec(val)
+		if err == nil {
+			*l = l.WithHostName(v)
+		}
+		return true, err
+	case KeyPort:
+		v, err := parseStrictPortNumber(val, ErrInvalidOption)
+		if err == nil {
+			*l = l.WithPort(v)
+		}
+		return true, err
+	case KeyUser:
+		v, err := ParseUsername(val)
+		if err == nil {
+			*l = l.WithUser(v)
+		}
+		return true, err
+	case KeyProxyJump:
+		v, err := ParseProxyJump(val)
+		if err == nil {
+			*l = l.WithProxyRoute(v)
+		}
+		return true, err
+	case KeyProxyCommand:
+		v, err := ParseProxyCommand(val)
+		if err == nil {
+			*l = l.WithProxyRoute(v)
+		}
+		return true, err
+	case KeyAddressFamily:
+		v, err := ParseAddressFamily(val)
+		if err == nil {
+			*l = l.WithAddressFamily(v)
+		}
+		return true, err
+	case KeyConnectTimeout:
+		v, err := parseNonNegativeOpenSSHDuration(val, true, ErrInvalidOption)
+		if err == nil {
+			*l = l.WithConnectTimeout(v)
+		}
+		return true, err
+	case KeyServerAliveInterval:
+		v, err := parseNonNegativeOpenSSHDuration(val, false, ErrInvalidOption)
+		if err == nil {
+			*l = l.WithServerAliveInterval(v)
+		}
+		return true, err
+	case KeyServerAliveCountMax:
+		v, err := parseNonNegativeUint32(val, ErrInvalidOption)
+		if err == nil {
+			*l = l.WithServerAliveCountMax(v)
+		}
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+func applyAuthFwdScalarOption(l *OptionLayer, key OptionKey, val string) (bool, error) {
+	switch key {
+	case KeyIdentityAgent:
+		v, err := ParseIdentityAgent(val)
+		if err == nil {
+			*l = l.WithIdentityAgent(v)
+		}
+		return true, err
+	case KeyPreferredAuthentications:
+		v, err := ParsePreferredAuthentications(val)
+		if err == nil {
+			*l = l.WithPreferredAuthentications(v)
+		}
+		return true, err
+	case KeyStrictHostKeyChecking:
+		v, err := ParseStrictHostKeyChecking(val)
+		if err == nil {
+			*l = l.WithStrictHostKeyChecking(v)
+		}
+		return true, err
+	case KeyVerifyHostKeyDNS:
+		v, err := ParseVerifyHostKeyDNS(val)
+		if err == nil {
+			*l = l.WithVerifyHostKeyDNS(v)
+		}
+		return true, err
+	case KeyForwardAgent:
+		v, err := ParseForwardAgent(val)
+		if err == nil {
+			*l = l.WithForwardAgentSpec(v)
+		}
+		return true, err
+	case KeyForwardX11Timeout:
+		v, err := ParseForwardX11Timeout(val)
+		if err == nil {
+			*l = l.WithForwardX11Timeout(v)
+		}
+		return true, err
+	case KeyXAuthLocation:
+		v, err := ParseXAuthLocation(val)
+		if err == nil {
+			*l = l.WithXAuthLocation(v)
+		}
+		return true, err
+	case KeyGatewayPorts:
+		v, err := ParseGatewayPorts(val)
+		if err == nil {
+			*l = l.WithGatewayPorts(v)
+		}
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+func applySessionScalarOption(l *OptionLayer, key OptionKey, val string) (bool, error) {
+	switch key {
+	case KeyStreamLocalBindMask:
+		v, err := ParseStreamLocalBindMask(val)
+		if err == nil {
+			*l = l.WithStreamLocalBindMask(v)
+		}
+		return true, err
+	case KeyTunnel:
+		v, err := ParseTunnelMode(val)
+		if err == nil {
+			*l = l.WithTunnel(v)
+		}
+		return true, err
+	case KeyTunnelDevice:
+		v, err := ParseTunnelDevice(val)
+		if err == nil {
+			*l = l.WithTunnelDevice(v)
+		}
+		return true, err
+	case KeyRequestTTY:
+		v, err := ParseRequestTTYMode(val)
+		if err == nil {
+			*l = l.WithRequestTTY(v)
+		}
+		return true, err
+	case KeyRemoteCommand:
+		v, err := ParseRemoteCommand(val)
+		if err == nil {
+			*l = l.WithRemoteCommand(v)
+		}
+		return true, err
+	case KeyEscapeChar:
+		v, err := ParseEscapeChar(val)
+		if err == nil {
+			*l = l.WithEscapeChar(v)
+		}
+		return true, err
+	case KeySessionType:
+		v, err := ParseSessionTypeMode(val)
+		if err == nil {
+			*l = l.WithSessionType(v)
+		}
+		return true, err
+	case KeyLocalCommand:
+		v, err := NewLocalSanitizedCmd(val)
+		if err == nil {
+			*l = l.WithLocalCommand(v)
+		}
+		return true, err
+	default:
+		return false, nil
 	}
 }

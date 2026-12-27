@@ -3,6 +3,7 @@ package inventory
 
 import (
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -65,16 +66,22 @@ func unmarshalText[T any](dst *T, text []byte, parse func(string) (T, error)) er
 	return unmarshalTextVia(dst, text, ErrNilReceiver, parse)
 }
 
+//go:noinline
+func decodeJSONNoNull(dec *jsontext.Decoder, dst any, baseErr error) error {
+	return algebraic.DecodeJSONNoNull(dec, dst, ErrNilReceiver, baseErr)
+}
+
+//go:noinline
+func decodeJSONStrict(dec *jsontext.Decoder, dst any, baseErr error) error {
+	return algebraic.DecodeJSONNoNull(dec, dst, ErrNilReceiver, baseErr, jsonv2.RejectUnknownMembers(true))
+}
+
 func unmarshalJSON[T, W any](dst *T, dec *jsontext.Decoder, baseErr error, build func(W) (T, error)) error {
-	return unmarshalJSONVia(dst, dec, ErrNilReceiver, baseErr, build)
+	return unmarshalJSONWithOpts(dst, dec, ErrNilReceiver, baseErr, build)
 }
 
 func unmarshalJSONStrict[T, W any](dst *T, dec *jsontext.Decoder, baseErr error, build func(W) (T, error)) error {
-	return unmarshalJSONStrictVia(dst, dec, ErrNilReceiver, baseErr, build)
-}
-
-func unmarshalJSONVal[T, W any](dec *jsontext.Decoder, baseErr error, build func(W) (T, error)) (T, error) {
-	return unmarshalJSONValVia(dec, ErrNilReceiver, baseErr, build)
+	return unmarshalJSONWithOpts(dst, dec, ErrNilReceiver, baseErr, build, jsonv2.RejectUnknownMembers(true))
 }
 
 func indexUnique[T any, K comparable](raw []T, valid func(T) bool, keyOf func(T) K, cmpKey func(K, K) int, badErr error) ([]T, map[K]bool, error) {

@@ -97,28 +97,26 @@ func EqualFirstWins[T comparable](a, b FirstWins[T]) bool {
 
 func (f FirstWins[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !f.valid {
-		return enc.WriteToken(jsontext.Null)
+		return writeJSONNull(enc)
 	}
-	return jsonv2.MarshalEncode(enc, f.value)
+	return marshalJSONVal(enc, f.value)
 }
 
 func (f *FirstWins[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if f == nil {
 		return ErrNilReceiver
 	}
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			*f = UnsetFirstWins[T]()
+	var err error
+	for clearOnly := false; ; clearOnly = true {
+		*f = FirstWins[T]{}
+		if clearOnly {
 			return err
 		}
-		*f = UnsetFirstWins[T]()
-		return nil
+		var ok bool
+		ok, err = unmarshalOptionalJSON(dec, &f.value)
+		if err == nil {
+			f.valid = ok
+			return nil
+		}
 	}
-	var v T
-	if err := jsonv2.UnmarshalDecode(dec, &v); err != nil {
-		*f = UnsetFirstWins[T]()
-		return err
-	}
-	*f = NewFirstWins(v)
-	return nil
 }

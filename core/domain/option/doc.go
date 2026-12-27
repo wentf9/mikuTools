@@ -51,24 +51,34 @@ func um[T any](dst *T, t []byte, fn func(string) (T, error)) error {
 	return nil
 }
 
+//go:noinline
+func decodeNullableJSON(dec *jsontext.Decoder, dst any) (bool, error) {
+	if dec.PeekKind() == 'n' {
+		_, err := dec.ReadToken()
+		return false, err
+	}
+	if err := jsonv2.UnmarshalDecode(dec, dst); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func unJSON[T, W any](dst *T, dec *jsontext.Decoder, unset func() T, decode func(W) (T, error)) error {
 	if dst == nil || dec == nil {
 		return ErrNilReceiver
 	}
 	*dst = unset()
-	if dec.PeekKind() == 'n' {
-		_, err := dec.ReadToken()
+	var wire W
+	ok, err := decodeNullableJSON(dec, &wire)
+	if err != nil || !ok {
 		return err
 	}
-	var wire W
-	err := jsonv2.UnmarshalDecode(dec, &wire)
-	if err == nil {
-		*dst, err = decode(wire)
-	}
+	v, err := decode(wire)
 	if err != nil {
-		*dst = unset()
+		return err
 	}
-	return err
+	*dst = v
+	return nil
 }
 
 func mNull(enc *jsontext.Encoder, unset, valid bool, badErr error, wire any) error {
@@ -81,17 +91,21 @@ func mNull(enc *jsontext.Encoder, unset, valid bool, badErr error, wire any) err
 	return jsonv2.MarshalEncode(enc, wire)
 }
 
-func appEnum[T interface {
+type setStringer interface {
 	IsSet() bool
 	String() string
-}](b []byte, v T) ([]byte, error) {
+}
+
+type validStringer interface {
+	IsValid() bool
+	String() string
+}
+
+func appEnum(b []byte, v setStringer) ([]byte, error) {
 	return appendValidText(b, v.String(), v.IsSet(), ErrInvalidOption)
 }
 
-func appVal[T interface {
-	IsValid() bool
-	String() string
-}](b []byte, v T) ([]byte, error) {
+func appVal(b []byte, v validStringer) ([]byte, error) {
 	return appendValidText(b, v.String(), v.IsValid(), ErrInvalidOption)
 }
 

@@ -103,26 +103,9 @@ func unmarshalTextWithReset[T any](dst *T, zero T, text []byte, parse func(strin
 	return nil
 }
 
-func unmarshalJSONStrict[T, W any](dst *T, dec *jsontext.Decoder, baseErr error, build func(W) (T, error)) error {
-	if dst == nil || dec == nil {
-		return ErrNilReceiver
-	}
-	*dst = algebraic.Zero[T]()
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-		return domi18n.EF(baseErr, domi18n.KeyCommonJSONNullForbidden)
-	}
-	var wire W
-	if err := jsonv2.UnmarshalDecode(dec, &wire, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return err
-	}
-	parsed, err := build(wire)
-	if err == nil {
-		*dst = parsed
-	}
-	return err
+//go:noinline
+func decodeJSONStrict(dec *jsontext.Decoder, dst any, baseErr error) error {
+	return algebraic.DecodeJSONNoNull(dec, dst, ErrNilReceiver, baseErr, jsonv2.RejectUnknownMembers(true))
 }
 
 func maskFlags(flags ...bool) uint16 {

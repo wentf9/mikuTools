@@ -377,33 +377,49 @@ func (p LaunchProfile) WriteCanonical(w io.Writer) error {
 }
 
 type launchProfileWire struct {
-	Dialect     algebraic.Option[LaunchDialect] `json:"launch_dialect,omitzero"`
-	Interpreter algebraic.Option[Interpreter]   `json:"interpreter"`
-	Login       algebraic.Option[LoginMode]     `json:"login"`
+	Dialect     *LaunchDialect `json:"launch_dialect,omitzero"`
+	Interpreter *Interpreter   `json:"interpreter"`
+	Login       *LoginMode     `json:"login"`
 }
 
 func (p LaunchProfile) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !p.IsValid() {
 		return ErrInvalidLaunchProfile
 	}
+	var dialect *LaunchDialect
+	if d, ok := p.dialect.Get(); ok {
+		dialect = &d
+	}
 	return jsonv2.MarshalEncode(enc, launchProfileWire{
-		Dialect:     p.dialect,
-		Interpreter: algebraic.Some(p.interpreter),
-		Login:       algebraic.Some(p.login),
+		Dialect:     dialect,
+		Interpreter: &p.interpreter,
+		Login:       &p.login,
 	})
 }
 
 func (p *LaunchProfile) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(p, dec, ErrInvalidLaunchProfile, func(w launchProfileWire) (LaunchProfile, error) {
-		interp, okI := w.Interpreter.Get()
-		login, okL := w.Login.Get()
-		if !okI || !okL {
-			return LaunchProfile{}, fmt.Errorf("%w: missing required field interpreter/login", ErrInvalidLaunchProfile)
-		}
-		return NewLaunchProfile(LaunchProfileSpec{
-			Dialect:     w.Dialect,
-			Interpreter: interp,
-			Login:       login,
-		})
+	if p == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*p = LaunchProfile{}
+	var w launchProfileWire
+	if err := decodeJSONNoNull(dec, &w, ErrInvalidLaunchProfile); err != nil {
+		return err
+	}
+	if w.Interpreter == nil || w.Login == nil {
+		return fmt.Errorf("%w: missing required field interpreter/login", ErrInvalidLaunchProfile)
+	}
+	var dialect algebraic.Option[LaunchDialect]
+	if w.Dialect != nil {
+		dialect = algebraic.Some(*w.Dialect)
+	}
+	parsed, err := NewLaunchProfile(LaunchProfileSpec{
+		Dialect:     dialect,
+		Interpreter: *w.Interpreter,
+		Login:       *w.Login,
 	})
+	if err == nil {
+		*p = parsed
+	}
+	return err
 }

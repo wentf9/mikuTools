@@ -60,8 +60,9 @@ func unmarshalTextWithReset[T any](dst *T, zero T, text []byte, parse func(strin
 	return nil
 }
 
-func unmarshalJSONWithNullReject[T, W any](dst *T, dec *jsontext.Decoder, baseErr error, build func(W) (T, error)) error {
-	return algebraic.UnmarshalJSONNoNull(dst, dec, ErrNilReceiver, baseErr, build, jsonv2.RejectUnknownMembers(true))
+//go:noinline
+func decodeJSONStrict(dec *jsontext.Decoder, dst any, baseErr error) error {
+	return algebraic.DecodeJSONNoNull(dec, dst, ErrNilReceiver, baseErr, jsonv2.RejectUnknownMembers(true))
 }
 
 func isForbiddenRune(r rune) bool {

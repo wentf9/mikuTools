@@ -132,29 +132,21 @@ func (n NonEmpty[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if len(n.items) == 0 {
 		return ErrEmptySlice
 	}
-	return jsonv2.MarshalEncode(enc, n.items)
+	return marshalJSONVal(enc, n.items)
 }
 
 func (n *NonEmpty[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if n == nil {
 		return ErrNilReceiver
 	}
-	if dec.PeekKind() == 'n' {
-		*n = NonEmpty[T]{}
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-		return ErrEmptySlice
-	}
-	var items []T
-	if err := jsonv2.UnmarshalDecode(dec, &items); err != nil {
-		*n = NonEmpty[T]{}
+	n.items = nil
+	if err := unmarshalNonEmptyJSON(dec, &n.items); err != nil {
+		n.items = nil
 		return err
 	}
-	if len(items) == 0 {
-		*n = NonEmpty[T]{}
+	if len(n.items) == 0 {
+		n.items = nil
 		return ErrEmptySlice
 	}
-	*n = NonEmpty[T]{items: items}
 	return nil
 }

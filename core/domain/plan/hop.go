@@ -321,62 +321,77 @@ func (a *authMethodWire) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 type hopSpecWire struct {
-	HopIndex         algebraic.Option[uint32]                   `json:"hop_index"`
-	NodeID           algebraic.Option[string]                   `json:"node_id"`
-	Origin           algebraic.Option[option.OriginKind]        `json:"origin"`
-	Endpoint         algebraic.Option[netaddr.Endpoint]         `json:"endpoint"`
-	OriginalHost     algebraic.Option[option.OriginalHostSpec]  `json:"original_host"`
-	CanonicalHost    algebraic.Option[netaddr.CanonicalHost]    `json:"canonical_host,omitzero"`
-	ResolvedEndpoint algebraic.Option[netaddr.Endpoint]         `json:"resolved_endpoint,omitzero"`
-	Username         algebraic.Option[option.Username]          `json:"username"`
-	Auth             algebraic.Option[authMethodWire]           `json:"auth"`
-	AuthKind         algebraic.Option[inventory.AuthMethodKind] `json:"auth_kind"`
-	AuthDigest       algebraic.Option[security.Digest]          `json:"auth_digest"`
-	Transport        algebraic.Option[TransportPolicySpec]      `json:"transport"`
+	HopIndex         *uint32                   `json:"hop_index"`
+	NodeID           *string                   `json:"node_id"`
+	Origin           *option.OriginKind        `json:"origin"`
+	Endpoint         *netaddr.Endpoint         `json:"endpoint"`
+	OriginalHost     *option.OriginalHostSpec  `json:"original_host"`
+	CanonicalHost    *netaddr.CanonicalHost    `json:"canonical_host,omitzero"`
+	ResolvedEndpoint *netaddr.Endpoint         `json:"resolved_endpoint,omitzero"`
+	Username         *option.Username          `json:"username"`
+	Auth             *authMethodWire           `json:"auth"`
+	AuthKind         *inventory.AuthMethodKind `json:"auth_kind"`
+	AuthDigest       *security.Digest          `json:"auth_digest"`
+	Transport        *TransportPolicySpec      `json:"transport"`
 }
 
 func (h HopSpec) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !h.IsValid() {
 		return ErrInvalidHopSpec
 	}
+	var ch *netaddr.CanonicalHost
+	if v, ok := h.canonicalHost.Get(); ok {
+		ch = &v
+	}
+	var re *netaddr.Endpoint
+	if v, ok := h.resolvedEndpoint.Get(); ok {
+		re = &v
+	}
+	aw := authMethodWire{h.auth}
 	return jsonv2.MarshalEncode(enc, hopSpecWire{
-		HopIndex: algebraic.Some(h.hopIndex), NodeID: algebraic.Some(h.nodeID),
-		Origin: algebraic.Some(h.origin), Endpoint: algebraic.Some(h.endpoint),
-		OriginalHost:  algebraic.Some(h.originalHost),
-		CanonicalHost: h.canonicalHost, ResolvedEndpoint: h.resolvedEndpoint,
-		Username: algebraic.Some(h.username),
-		Auth:     algebraic.Some(authMethodWire{h.auth}),
-		AuthKind: algebraic.Some(h.authKind), AuthDigest: algebraic.Some(h.authDigest),
-		Transport: algebraic.Some(h.transport),
+		HopIndex: &h.hopIndex, NodeID: &h.nodeID,
+		Origin: &h.origin, Endpoint: &h.endpoint,
+		OriginalHost:  &h.originalHost,
+		CanonicalHost: ch, ResolvedEndpoint: re,
+		Username: &h.username,
+		Auth:     &aw,
+		AuthKind: &h.authKind, AuthDigest: &h.authDigest,
+		Transport: &h.transport,
 	})
 }
 
 func (h *HopSpec) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(h, dec, ErrInvalidHopSpec, func(w hopSpecWire) (HopSpec, error) {
-		idx, okIdx := w.HopIndex.Get()
-		nid, okN := w.NodeID.Get()
-		ori, okO := w.Origin.Get()
-		ep, okE := w.Endpoint.Get()
-		origHost, okH := w.OriginalHost.Get()
-		user, okU := w.Username.Get()
-		aw, okA := w.Auth.Get()
-		ak, okAK := w.AuthKind.Get()
-		ad, okAD := w.AuthDigest.Get()
-		tp, okT := w.Transport.Get()
-		if !okIdx || !okN || !okO || !okE || !okH || !okU || !okA || !okAK || !okAD || !okT {
-			return HopSpec{}, fmt.Errorf("%w: missing required field hop_spec", ErrInvalidHopSpec)
-		}
-		rebuilt, err := NewHopSpec(HopSpecInput{
-			HopIndex: idx, NodeID: nid, Origin: ori, Endpoint: ep, OriginalHost: origHost,
-			CanonicalHost: w.CanonicalHost, ResolvedEndpoint: w.ResolvedEndpoint,
-			Username: user, Auth: aw.auth, Transport: tp,
-		})
-		if err != nil {
-			return HopSpec{}, err
-		}
-		if rebuilt.authKind != ak || !rebuilt.authDigest.Equal(ad) {
-			return HopSpec{}, fmt.Errorf("%w: auth_digest digest verification failed", ErrTamperedPlanDigest)
-		}
-		return rebuilt, nil
+	if h == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*h = HopSpec{}
+	var w hopSpecWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidHopSpec); err != nil {
+		return err
+	}
+	if w.HopIndex == nil || w.NodeID == nil || w.Origin == nil || w.Endpoint == nil || w.OriginalHost == nil ||
+		w.Username == nil || w.Auth == nil || w.AuthKind == nil || w.AuthDigest == nil || w.Transport == nil {
+		return fmt.Errorf("%w: missing required field hop_spec", ErrInvalidHopSpec)
+	}
+	var ch algebraic.Option[netaddr.CanonicalHost]
+	if w.CanonicalHost != nil {
+		ch = algebraic.Some(*w.CanonicalHost)
+	}
+	var re algebraic.Option[netaddr.Endpoint]
+	if w.ResolvedEndpoint != nil {
+		re = algebraic.Some(*w.ResolvedEndpoint)
+	}
+	rebuilt, err := NewHopSpec(HopSpecInput{
+		HopIndex: *w.HopIndex, NodeID: *w.NodeID, Origin: *w.Origin, Endpoint: *w.Endpoint, OriginalHost: *w.OriginalHost,
+		CanonicalHost: ch, ResolvedEndpoint: re,
+		Username: *w.Username, Auth: w.Auth.auth, Transport: *w.Transport,
 	})
+	if err != nil {
+		return err
+	}
+	if rebuilt.authKind != *w.AuthKind || !rebuilt.authDigest.Equal(*w.AuthDigest) {
+		return fmt.Errorf("%w: auth_digest digest verification failed", ErrTamperedPlanDigest)
+	}
+	*h = rebuilt
+	return nil
 }

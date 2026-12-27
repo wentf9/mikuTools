@@ -15,30 +15,30 @@ import (
 type (
 	outcomeFieldWire struct{ outcome execution.ExecutionOutcome }
 	stepRecordWire   struct {
-		NodeID        algebraic.Option[inventory.NodeID]   `json:"node_id"`
-		StepID        algebraic.Option[StepID]             `json:"step_id"`
-		Status        algebraic.Option[StepStatus]         `json:"status"`
-		Outcome       algebraic.Option[outcomeFieldWire]   `json:"outcome,omitzero"`
+		NodeID        *inventory.NodeID                    `json:"node_id"`
+		StepID        *StepID                              `json:"step_id"`
+		Status        *StepStatus                          `json:"status"`
+		Outcome       *outcomeFieldWire                    `json:"outcome,omitzero"`
 		Duration      algebraic.Option[algebraic.Duration] `json:"duration"`
 		Message       string                               `json:"message,omitzero"`
 		StdoutPreview string                               `json:"stdout_preview,omitzero"`
 		StderrPreview string                               `json:"stderr_preview,omitzero"`
 	}
 	nodeReportWire struct {
-		NodeID            algebraic.Option[inventory.NodeID]   `json:"node_id"`
-		Status            algebraic.Option[NodeStatus]         `json:"status"`
+		NodeID            *inventory.NodeID                    `json:"node_id"`
+		Status            *NodeStatus                          `json:"status"`
 		Steps             []StepExecutionRecord                `json:"steps"`
-		Counts            algebraic.Option[StepCounts]         `json:"counts"`
+		Counts            *StepCounts                          `json:"counts"`
 		TotalDuration     algebraic.Option[algebraic.Duration] `json:"total_duration"`
-		HasUnknownOutcome algebraic.Option[bool]               `json:"has_unknown_outcome"`
+		HasUnknownOutcome *bool                                `json:"has_unknown_outcome"`
 	}
 	playbookReportWire struct {
-		PlaybookID        algebraic.Option[PlaybookID]      `json:"playbook_id"`
-		PlaybookDigest    algebraic.Option[security.Digest] `json:"playbook_digest"`
-		Status            algebraic.Option[NodeStatus]      `json:"status"`
-		Nodes             []NodeReport                      `json:"nodes"`
-		StepCounts        algebraic.Option[StepCounts]      `json:"step_counts"`
-		HasUnknownOutcome algebraic.Option[bool]            `json:"has_unknown_outcome"`
+		PlaybookID        *PlaybookID      `json:"playbook_id"`
+		PlaybookDigest    *security.Digest `json:"playbook_digest"`
+		Status            *NodeStatus      `json:"status"`
+		Nodes             []NodeReport     `json:"nodes"`
+		StepCounts        *StepCounts      `json:"step_counts"`
+		HasUnknownOutcome *bool            `json:"has_unknown_outcome"`
 	}
 )
 
@@ -60,14 +60,14 @@ func (r StepExecutionRecord) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !r.IsValid() {
 		return ErrInvalidStepRecord
 	}
-	var ow algebraic.Option[outcomeFieldWire]
+	var ow *outcomeFieldWire
 	if o, ok := r.outcome.Get(); ok {
-		ow = algebraic.Some(outcomeFieldWire{o})
+		ow = &outcomeFieldWire{o}
 	}
 	return jsonv2.MarshalEncode(enc, stepRecordWire{
-		NodeID:        algebraic.Some(r.nodeID),
-		StepID:        algebraic.Some(r.stepID),
-		Status:        algebraic.Some(r.status),
+		NodeID:        &r.nodeID,
+		StepID:        &r.stepID,
+		Status:        &r.status,
 		Outcome:       ow,
 		Duration:      algebraic.Some(r.duration),
 		Message:       r.message,
@@ -77,29 +77,36 @@ func (r StepExecutionRecord) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 func (r *StepExecutionRecord) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(r, dec, ErrInvalidStepRecord, func(w stepRecordWire) (StepExecutionRecord, error) {
-		nodeID, okN := w.NodeID.Get()
-		stepID, okS := w.StepID.Get()
-		status, okSt := w.Status.Get()
-		dur, okD := w.Duration.Get()
-		if !okN || !okS || !okSt || !okD {
-			return StepExecutionRecord{}, domi18n.EF(ErrInvalidStepRecord, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", "node_id/step_id/status/duration"))
-		}
-		var outOpt algebraic.Option[execution.ExecutionOutcome]
-		if ow, ok := w.Outcome.Get(); ok {
-			outOpt = algebraic.Some(ow.outcome)
-		}
-		return NewStepExecutionRecord(StepExecutionRecordSpec{
-			NodeID:        nodeID,
-			StepID:        stepID,
-			Status:        status,
-			Outcome:       outOpt,
-			Duration:      dur,
-			Message:       w.Message,
-			StdoutPreview: w.StdoutPreview,
-			StderrPreview: w.StderrPreview,
-		})
+	if r == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*r = StepExecutionRecord{}
+	var w stepRecordWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidStepRecord); err != nil {
+		return err
+	}
+	dur, okDur := w.Duration.Get()
+	if w.NodeID == nil || w.StepID == nil || w.Status == nil || !okDur {
+		return domi18n.EF(ErrInvalidStepRecord, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", "node_id/step_id/status/duration"))
+	}
+	var outOpt algebraic.Option[execution.ExecutionOutcome]
+	if w.Outcome != nil {
+		outOpt = algebraic.Some(w.Outcome.outcome)
+	}
+	parsed, err := NewStepExecutionRecord(StepExecutionRecordSpec{
+		NodeID:        *w.NodeID,
+		StepID:        *w.StepID,
+		Status:        *w.Status,
+		Outcome:       outOpt,
+		Duration:      dur,
+		Message:       w.Message,
+		StdoutPreview: w.StdoutPreview,
+		StderrPreview: w.StderrPreview,
 	})
+	if err == nil {
+		*r = parsed
+	}
+	return err
 }
 
 func (r NodeReport) MarshalJSONTo(enc *jsontext.Encoder) error {
@@ -107,24 +114,34 @@ func (r NodeReport) MarshalJSONTo(enc *jsontext.Encoder) error {
 		return ErrEmptyReport
 	}
 	return jsonv2.MarshalEncode(enc, nodeReportWire{
-		algebraic.Some(r.nodeID), algebraic.Some(r.status), r.steps,
-		algebraic.Some(r.counts), algebraic.Some(r.totalDuration), algebraic.Some(r.hasUnknownOutcome),
+		&r.nodeID, &r.status, r.steps,
+		&r.counts, algebraic.Some(r.totalDuration), &r.hasUnknownOutcome,
 	})
 }
 
 func (r *NodeReport) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(r, dec, ErrEmptyReport, decodeNodeReportWire)
+	if r == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*r = NodeReport{}
+	var w nodeReportWire
+	if err := decodeJSONStrict(dec, &w, ErrEmptyReport); err != nil {
+		return err
+	}
+	parsed, err := decodeNodeReportWire(w)
+	if err == nil {
+		*r = parsed
+	}
+	return err
 }
 
 func decodeNodeReportWire(w nodeReportWire) (NodeReport, error) {
-	nodeID, okN := w.NodeID.Get()
-	status, okS := w.Status.Get()
-	counts, okC := w.Counts.Get()
-	totalDur, okD := w.TotalDuration.Get()
-	hasUnknown, okU := w.HasUnknownOutcome.Get()
-	if !okN || !okS || !okC || !okD || !okU || !nodeID.IsValid() || !status.IsValid() || len(w.Steps) == 0 {
+	totalDur, okDur := w.TotalDuration.Get()
+	if w.NodeID == nil || w.Status == nil || w.Counts == nil || !okDur || w.HasUnknownOutcome == nil ||
+		!w.NodeID.IsValid() || !w.Status.IsValid() || len(w.Steps) == 0 {
 		return NodeReport{}, domi18n.EF(ErrEmptyReport, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", "node_report"))
 	}
+	nodeID, status, counts, hasUnknown := *w.NodeID, *w.Status, *w.Counts, *w.HasUnknownOutcome
 	reStatus, reDur, reUnknown := NodeStatusSucceeded, algebraic.ZeroDuration(), false
 	var reCounts StepCounts
 	seen := make(map[StepID]bool, len(w.Steps))
@@ -154,24 +171,33 @@ func (r PlaybookReport) MarshalJSONTo(enc *jsontext.Encoder) error {
 		return ErrEmptyReport
 	}
 	return jsonv2.MarshalEncode(enc, playbookReportWire{
-		algebraic.Some(r.playbookID), algebraic.Some(r.playbookDigest), algebraic.Some(r.status),
-		r.nodes, algebraic.Some(r.stepCounts), algebraic.Some(r.hasUnknownOutcome),
+		&r.playbookID, &r.playbookDigest, &r.status,
+		r.nodes, &r.stepCounts, &r.hasUnknownOutcome,
 	})
 }
 
 func (r *PlaybookReport) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(r, dec, ErrEmptyReport, decodePlaybookReportWire)
+	if r == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*r = PlaybookReport{}
+	var w playbookReportWire
+	if err := decodeJSONStrict(dec, &w, ErrEmptyReport); err != nil {
+		return err
+	}
+	parsed, err := decodePlaybookReportWire(w)
+	if err == nil {
+		*r = parsed
+	}
+	return err
 }
 
 func decodePlaybookReportWire(w playbookReportWire) (PlaybookReport, error) {
-	pbID, okID := w.PlaybookID.Get()
-	pbDig, okDig := w.PlaybookDigest.Get()
-	status, okSt := w.Status.Get()
-	counts, okC := w.StepCounts.Get()
-	hasUnknown, okU := w.HasUnknownOutcome.Get()
-	if !okID || !okDig || !okSt || !okC || !okU || !pbID.IsValid() || !pbDig.IsValid() || !status.IsValid() || len(w.Nodes) == 0 {
+	if w.PlaybookID == nil || w.PlaybookDigest == nil || w.Status == nil || w.StepCounts == nil || w.HasUnknownOutcome == nil ||
+		!w.PlaybookID.IsValid() || !w.PlaybookDigest.IsValid() || !w.Status.IsValid() || len(w.Nodes) == 0 {
 		return PlaybookReport{}, domi18n.EF(ErrEmptyReport, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", "playbook_report"))
 	}
+	pbID, pbDig, status, counts, hasUnknown := *w.PlaybookID, *w.PlaybookDigest, *w.Status, *w.StepCounts, *w.HasUnknownOutcome
 	reStatus, reUnknown := NodeStatusSucceeded, false
 	var reCounts StepCounts
 	for i, nr := range w.Nodes {

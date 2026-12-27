@@ -155,26 +155,49 @@ func writeOptPrivilegePolicy(enc *canonicalEncoder, v algebraic.Option[inventory
 }
 
 type playbookSettingsWire struct {
-	Concurrency algebraic.Option[uint32]                    `json:"concurrency,omitzero"`
-	Timeout     algebraic.Option[algebraic.Duration]        `json:"timeout,omitzero"`
-	Execution   algebraic.Option[execution.LaunchProfile]   `json:"execution,omitzero"`
-	Privilege   algebraic.Option[inventory.PrivilegePolicy] `json:"privilege,omitzero"`
+	Concurrency *uint32                              `json:"concurrency,omitzero"`
+	Timeout     algebraic.Option[algebraic.Duration] `json:"timeout,omitzero"`
+	Execution   *execution.LaunchProfile             `json:"execution,omitzero"`
+	Privilege   *inventory.PrivilegePolicy           `json:"privilege,omitzero"`
 }
 
 func (s PlaybookSettings) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !s.IsValid() {
 		return ErrInvalidPlaybook
 	}
+	var conc *uint32
+	if c, ok := s.concurrency.Get(); ok {
+		conc = &c
+	}
 	return jsonv2.MarshalEncode(enc, playbookSettingsWire{
-		Concurrency: s.concurrency,
+		Concurrency: conc,
 		Timeout:     s.timeout,
-		Execution:   s.execution,
-		Privilege:   s.privilege,
+		Execution:   optProfilePtr(s.execution),
+		Privilege:   optPrivilegePtr(s.privilege),
 	})
 }
 
 func (s *PlaybookSettings) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(s, dec, ErrInvalidPlaybook, func(w playbookSettingsWire) (PlaybookSettings, error) {
-		return NewPlaybookSettings(PlaybookSettingsSpec(w))
+	if s == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*s = PlaybookSettings{}
+	var w playbookSettingsWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidPlaybook); err != nil {
+		return err
+	}
+	var conc algebraic.Option[uint32]
+	if w.Concurrency != nil {
+		conc = algebraic.Some(*w.Concurrency)
+	}
+	parsed, err := NewPlaybookSettings(PlaybookSettingsSpec{
+		Concurrency: conc,
+		Timeout:     w.Timeout,
+		Execution:   ptrProfileOpt(w.Execution),
+		Privilege:   ptrPrivilegeOpt(w.Privilege),
 	})
+	if err == nil {
+		*s = parsed
+	}
+	return err
 }

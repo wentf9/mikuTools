@@ -115,6 +115,30 @@ func TestOptionJSONv2ResetAndNilReceiver(t *testing.T) {
 	if err := nilOpt.UnmarshalJSONFrom(dec); !errors.Is(err, ErrNilReceiver) {
 		t.Fatalf("nil Option.UnmarshalJSONFrom = %v, 期望 ErrNilReceiver", err)
 	}
+	opt = Some(456)
+	if err := opt.UnmarshalJSONFrom(nil); !errors.Is(err, ErrNilReceiver) || opt != None[int]() {
+		t.Fatalf("nil decoder Option.UnmarshalJSONFrom = (%+v, %v), 期望 None + ErrNilReceiver", opt, err)
+	}
+
+	type sample struct {
+		A int    `json:"a"`
+		B string `json:"b"`
+	}
+	optStruct := Some(sample{A: 1, B: "stale"})
+	if err := jsonv2.Unmarshal([]byte(`{"a":2}`), &optStruct); err != nil {
+		t.Fatalf("Unmarshal partial struct failed: %v", err)
+	}
+	if optStruct != Some(sample{A: 2, B: ""}) {
+		t.Fatalf("Unmarshal partial struct left stale field: got %+v", optStruct)
+	}
+	if err := jsonv2.Unmarshal([]byte(`{"a":9,"b":123}`), &optStruct); err == nil || optStruct != None[sample]() {
+		t.Fatalf("Unmarshal partial failure must zero value & valid: got=%+v err=%v", optStruct, err)
+	}
+	optStruct = Some(sample{A: 3, B: "keep"})
+	malformedErr := jsonv2.Unmarshal([]byte(`nul`), &optStruct)
+	if _, ok := errors.AsType[*jsontext.SyntacticError](malformedErr); !ok || optStruct != None[sample]() {
+		t.Fatalf("Unmarshal(nul) on Option = (%+v, %v), expected SyntacticError + zero None", optStruct, malformedErr)
+	}
 }
 
 func TestNonEmptyZeroAndConstructors(t *testing.T) {
@@ -242,9 +266,9 @@ func TestNonEmptyJSONv2RoundTripAndErrors(t *testing.T) {
 		t.Fatalf("NonEmpty JSON 往返失败: got=%v err=%v", roundTripped.Slice(), err)
 	}
 
-	for _, bad := range []string{`[]`, `null`, `"not-array"`, `[123]`} {
+	for _, bad := range []string{`[]`, `null`, `"not-array"`, `[123]`, `["ok",123]`} {
 		target := NewNonEmpty("keep")
-		if err := jsonv2.Unmarshal([]byte(bad), &target); err == nil || target.IsValid() {
+		if err := jsonv2.Unmarshal([]byte(bad), &target); err == nil || target.IsValid() || target.items != nil {
 			t.Fatalf("Unmarshal(%s) 应失败并重置零值: target=%v err=%v", bad, target.Slice(), err)
 		}
 	}
@@ -257,6 +281,10 @@ func TestNonEmptyJSONv2RoundTripAndErrors(t *testing.T) {
 	dec := jsontext.NewDecoder(bytes.NewReader([]byte(`["x"]`)))
 	if err := nilNE.UnmarshalJSONFrom(dec); !errors.Is(err, ErrNilReceiver) {
 		t.Fatalf("nil NonEmpty.UnmarshalJSONFrom = %v, 期望 ErrNilReceiver", err)
+	}
+	nonNilNE := NewNonEmpty("keep")
+	if err := nonNilNE.UnmarshalJSONFrom(nil); !errors.Is(err, ErrNilReceiver) || nonNilNE.IsValid() || nonNilNE.items != nil {
+		t.Fatalf("nil decoder NonEmpty.UnmarshalJSONFrom = (%v, %v), 期望重置零值 + ErrNilReceiver", nonNilNE.Slice(), err)
 	}
 }
 
@@ -337,6 +365,64 @@ func TestFirstWinsJSONv2(t *testing.T) {
 	dec := jsontext.NewDecoder(bytes.NewReader([]byte(`"x"`)))
 	if err := nilFW.UnmarshalJSONFrom(dec); !errors.Is(err, ErrNilReceiver) {
 		t.Fatalf("nil FirstWins.UnmarshalJSONFrom = %v, 期望 ErrNilReceiver", err)
+	}
+	dst = a
+	if err := dst.UnmarshalJSONFrom(nil); !errors.Is(err, ErrNilReceiver) || dst != UnsetFirstWins[string]() {
+		t.Fatalf("nil decoder FirstWins.UnmarshalJSONFrom = (%+v, %v)", dst, err)
+	}
+
+	type sample struct {
+		A int    `json:"a"`
+		B string `json:"b"`
+	}
+	fwStruct := NewFirstWins(sample{A: 1, B: "stale"})
+	if err := jsonv2.Unmarshal([]byte(`{"a":2}`), &fwStruct); err != nil || fwStruct != NewFirstWins(sample{A: 2, B: ""}) {
+		t.Fatalf("Unmarshal partial struct into FirstWins = (%+v, %v)", fwStruct, err)
+	}
+	if err := jsonv2.Unmarshal([]byte(`{"a":9,"b":123}`), &fwStruct); err == nil || fwStruct != UnsetFirstWins[sample]() {
+		t.Fatalf("Unmarshal partial failure into FirstWins must zero: got=%+v err=%v", fwStruct, err)
+	}
+	fwStruct = NewFirstWins(sample{A: 3, B: "keep"})
+	malformedErr := jsonv2.Unmarshal([]byte(`nul`), &fwStruct)
+	if _, ok := errors.AsType[*jsontext.SyntacticError](malformedErr); !ok || fwStruct != UnsetFirstWins[sample]() {
+		t.Fatalf("Unmarshal(nul) on FirstWins = (%+v, %v)", fwStruct, malformedErr)
+	}
+}
+
+func TestDecodeJSONNoNull(t *testing.T) {
+	baseErr := errors.New("base-invalid")
+	type wire struct {
+		Name string `json:"name"`
+	}
+
+	var out wire
+	if err := DecodeJSONNoNull(nil, &out, ErrNilReceiver, baseErr); !errors.Is(err, ErrNilReceiver) {
+		t.Fatalf("nil decoder = %v, want ErrNilReceiver", err)
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader([]byte(`{"name":"ok"}`)))
+	if err := DecodeJSONNoNull(dec, nil, ErrNilReceiver, baseErr); !errors.Is(err, ErrNilReceiver) {
+		t.Fatalf("nil dst = %v, want ErrNilReceiver", err)
+	}
+
+	decNull := jsontext.NewDecoder(bytes.NewReader([]byte(`null`)))
+	if err := DecodeJSONNoNull(decNull, &out, ErrNilReceiver, baseErr); !errors.Is(err, baseErr) {
+		t.Fatalf("null JSON = %v, want wrapped baseErr", err)
+	}
+
+	decMalformed := jsontext.NewDecoder(bytes.NewReader([]byte(`nul`)))
+	malformedErr := DecodeJSONNoNull(decMalformed, &out, ErrNilReceiver, baseErr)
+	if _, ok := errors.AsType[*jsontext.SyntacticError](malformedErr); !ok || errors.Is(malformedErr, baseErr) {
+		t.Fatalf("malformed nul = %v, want SyntacticError without baseErr", malformedErr)
+	}
+
+	decUnknown := jsontext.NewDecoder(bytes.NewReader([]byte(`{"name":"ok","extra":1}`)))
+	if err := DecodeJSONNoNull(decUnknown, &out, ErrNilReceiver, baseErr, jsonv2.RejectUnknownMembers(true)); err == nil {
+		t.Fatal("unknown member should fail with RejectUnknownMembers(true)")
+	}
+
+	decOK := jsontext.NewDecoder(bytes.NewReader([]byte(`{"name":"ok"}`)))
+	if err := DecodeJSONNoNull(decOK, &out, ErrNilReceiver, baseErr, jsonv2.RejectUnknownMembers(true)); err != nil || out.Name != "ok" {
+		t.Fatalf("valid JSON = (%+v, %v), want Name=ok", out, err)
 	}
 }
 

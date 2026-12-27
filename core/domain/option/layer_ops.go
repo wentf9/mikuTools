@@ -28,14 +28,13 @@ func (l OptionLayer) clone() OptionLayer {
 	return l
 }
 
-func badFW[T interface{ IsValid() bool }](fw algebraic.FirstWins[T]) bool {
-	v, ok := fw.Get()
-	return ok && !v.IsValid()
-}
-func badEnumFW[T interface{ IsSet() bool }](fw algebraic.FirstWins[T]) bool {
-	v, ok := fw.Get()
-	return ok && !v.IsSet()
-}
+type (
+	validChecker interface{ IsValid() bool }
+	setChecker   interface{ IsSet() bool }
+)
+
+func badVal(v validChecker, ok bool) bool { return ok && !v.IsValid() }
+func badEnum(v setChecker, ok bool) bool  { return ok && !v.IsSet() }
 
 func (l OptionLayer) Validate() error {
 	if l.d == nil {
@@ -63,16 +62,16 @@ func (d *optionLayerData) validate() error {
 }
 
 func (d *optionLayerData) hasInvalidConnScalar() bool {
-	return (d.port.IsSet() && d.port.OrElse(0) == 0) || badFW(d.host) || badFW(d.user) ||
-		badEnumFW(d.af) || badEnumFW(d.shk) || badEnumFW(d.dns) || badFW(d.ag) || badFW(d.pref) ||
+	return (d.port.IsSet() && d.port.OrElse(0) == 0) || badVal(d.host.Get()) || badVal(d.user.Get()) ||
+		badEnum(d.af.Get()) || badEnum(d.shk.Get()) || badEnum(d.dns.Get()) || badVal(d.ag.Get()) || badVal(d.pref.Get()) ||
 		(d.ct.IsSet() && d.ct.OrElse(algebraic.ZeroDuration()).IsNegative()) ||
 		(d.sai.IsSet() && d.sai.OrElse(algebraic.ZeroDuration()).IsNegative())
 }
 func (s *sessionFwdLayer) hasInvalidScalar() bool {
-	return badFW(s.fa) ||
+	return badVal(s.fa.Get()) ||
 		(s.fx11To.IsSet() && !IsValidForwardX11Timeout(s.fx11To.OrElse(algebraic.ZeroDuration()))) ||
-		badFW(s.xauthLoc) || badEnumFW(s.gp) || badFW(s.slbm) || badEnumFW(s.tun) || badFW(s.tdev) ||
-		badEnumFW(s.tty) || badFW(s.rcmd) || badFW(s.esc) || badEnumFW(s.st)
+		badVal(s.xauthLoc.Get()) || badEnum(s.gp.Get()) || badVal(s.slbm.Get()) || badEnum(s.tun.Get()) || badVal(s.tdev.Get()) ||
+		badEnum(s.tty.Get()) || badVal(s.rcmd.Get()) || badVal(s.esc.Get()) || badEnum(s.st.Get())
 }
 func (s *sessionFwdLayer) hasValidContainers() bool {
 	return s.lf.IsValidLocal() && s.rf.IsValidRemote() && s.df.IsValidAll() && s.set.IsValidAll()

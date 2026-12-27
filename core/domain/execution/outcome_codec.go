@@ -4,17 +4,15 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"fmt"
-
-	"github.com/wentf9/xops-cli/core/domain/algebraic"
 )
 
 type exitStatusWire struct {
-	Kind       algebraic.Option[ExitStatusKind] `json:"kind"`
-	Code       algebraic.Option[int32]          `json:"code,omitzero"`
-	Signal     string                           `json:"signal,omitzero"`
-	CoreDumped bool                             `json:"core_dumped,omitzero"`
-	Message    string                           `json:"message,omitzero"`
-	Reason     string                           `json:"reason,omitzero"`
+	Kind       *ExitStatusKind `json:"kind"`
+	Code       *int32          `json:"code,omitzero"`
+	Signal     string          `json:"signal,omitzero"`
+	CoreDumped bool            `json:"core_dumped,omitzero"`
+	Message    string          `json:"message,omitzero"`
+	Reason     string          `json:"reason,omitzero"`
 }
 
 func MarshalExitStatusTo(enc *jsontext.Encoder, status ExitStatus) error {
@@ -29,12 +27,15 @@ func MarshalExitStatusTo(enc *jsontext.Encoder, status ExitStatus) error {
 }
 
 func UnmarshalExitStatusFrom(dec *jsontext.Decoder) (ExitStatus, error) {
-	if dec == nil {
-		return nil, ErrNilReceiver
+	var w exitStatusWire
+	if err := decodeJSONNoNull(dec, &w, ErrInvalidExitStatus); err != nil {
+		return nil, err
 	}
-	var out ExitStatus
-	err := unmarshalJSONWithNullReject(&out, dec, ErrInvalidExitStatus, decodeExitStatusWire)
-	return out, err
+	res, err := decodeExitStatusWire(w)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func (e ExitCode) MarshalJSONTo(enc *jsontext.Encoder) error    { return MarshalExitStatusTo(enc, &e) }
@@ -47,54 +48,59 @@ func encodeExitStatusWire(s ExitStatus) (exitStatusWire, error) {
 	}
 	switch v := s.(type) {
 	case *ExitCode:
-		return exitStatusWire{Kind: algebraic.Some(ExitStatusKindCode), Code: algebraic.Some(v.code)}, nil
+		k, code := ExitStatusKindCode, v.code
+		return exitStatusWire{Kind: &k, Code: &code}, nil
 	case *ExitSignal:
+		k := ExitStatusKindSignal
 		return exitStatusWire{
-			Kind: algebraic.Some(ExitStatusKindSignal), Signal: v.signal,
+			Kind: &k, Signal: v.signal,
 			CoreDumped: v.coreDumped, Message: v.message,
 		}, nil
 	case *ExitUnknown:
-		return exitStatusWire{Kind: algebraic.Some(ExitStatusKindUnknown), Reason: v.reason}, nil
+		k := ExitStatusKindUnknown
+		return exitStatusWire{Kind: &k, Reason: v.reason}, nil
 	default:
 		return exitStatusWire{}, ErrInvalidExitStatus
 	}
 }
 
 func decodeExitStatusWire(w exitStatusWire) (ExitStatus, error) {
-	kind, ok := w.Kind.Get()
-	if !ok {
+	if w.Kind == nil {
 		return nil, fmt.Errorf("%w: missing required field exit_status.kind", ErrInvalidExitStatus)
 	}
-	switch kind {
+	switch *w.Kind {
 	case ExitStatusKindCode:
-		code, hasCode := w.Code.Get()
-		if !hasCode || w.Signal != "" || w.CoreDumped || w.Message != "" || w.Reason != "" {
+		if w.Code == nil || w.Signal != "" || w.CoreDumped || w.Message != "" || w.Reason != "" {
 			return nil, fmt.Errorf("%w: invalid field combination for variant code", ErrInvalidExitStatus)
 		}
-		return NewExitCode(code), nil
+		return NewExitCode(*w.Code), nil
 	case ExitStatusKindSignal:
-		if w.Code.IsSome() || w.Reason != "" || w.Signal == "" {
+		if w.Code != nil || w.Reason != "" || w.Signal == "" {
 			return nil, fmt.Errorf("%w: invalid field combination for variant signal", ErrInvalidExitStatus)
 		}
-		return NewExitSignal(w.Signal, w.CoreDumped, w.Message)
+		res, err := NewExitSignal(w.Signal, w.CoreDumped, w.Message)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	case ExitStatusKindUnknown:
-		if w.Code.IsSome() || w.Signal != "" || w.CoreDumped || w.Message != "" {
+		if w.Code != nil || w.Signal != "" || w.CoreDumped || w.Message != "" {
 			return nil, fmt.Errorf("%w: invalid field combination for variant unknown", ErrInvalidExitStatus)
 		}
 		return NewExitUnknown(w.Reason), nil
 	default:
-		return nil, fmt.Errorf("%w: unknown exit_status.kind: %d", ErrInvalidExitStatus, uint64(kind))
+		return nil, fmt.Errorf("%w: unknown exit_status.kind: %d", ErrInvalidExitStatus, uint64(*w.Kind))
 	}
 }
 
 type outcomeWire struct {
-	Kind       algebraic.Option[OutcomeKind]    `json:"kind"`
-	StartPhase algebraic.Option[StartPhase]     `json:"start_phase,omitzero"`
-	ExecPhase  algebraic.Option[ExecPhase]      `json:"exec_phase,omitzero"`
-	Code       string                           `json:"code,omitzero"`
-	Reason     string                           `json:"reason,omitzero"`
-	ExitStatus algebraic.Option[exitStatusWire] `json:"exit_status,omitzero"`
-	Truncated  bool                             `json:"truncated,omitzero"`
+	Kind       *OutcomeKind    `json:"kind"`
+	StartPhase *StartPhase     `json:"start_phase,omitzero"`
+	ExecPhase  *ExecPhase      `json:"exec_phase,omitzero"`
+	Code       string          `json:"code,omitzero"`
+	Reason     string          `json:"reason,omitzero"`
+	ExitStatus *exitStatusWire `json:"exit_status,omitzero"`
+	Truncated  bool            `json:"truncated,omitzero"`
 }
 
 func MarshalOutcomeTo(enc *jsontext.Encoder, outcome ExecutionOutcome) error {
@@ -109,12 +115,15 @@ func MarshalOutcomeTo(enc *jsontext.Encoder, outcome ExecutionOutcome) error {
 }
 
 func UnmarshalOutcomeFrom(dec *jsontext.Decoder) (ExecutionOutcome, error) {
-	if dec == nil {
-		return nil, ErrNilReceiver
+	var w outcomeWire
+	if err := decodeJSONNoNull(dec, &w, ErrInvalidExecutionOutcome); err != nil {
+		return nil, err
 	}
-	var out ExecutionOutcome
-	err := unmarshalJSONWithNullReject(&out, dec, ErrInvalidExecutionOutcome, decodeOutcomeWire)
-	return out, err
+	res, err := decodeOutcomeWire(w)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func (o OutcomeNotStarted) MarshalJSONTo(enc *jsontext.Encoder) error {
@@ -133,8 +142,9 @@ func encodeOutcomeWire(o ExecutionOutcome) (outcomeWire, error) {
 	}
 	switch v := o.(type) {
 	case *OutcomeNotStarted:
+		k, ph := OutcomeKindNotStarted, v.phase
 		return outcomeWire{
-			Kind: algebraic.Some(OutcomeKindNotStarted), StartPhase: algebraic.Some(v.phase),
+			Kind: &k, StartPhase: &ph,
 			Code: v.code, Reason: v.reason,
 		}, nil
 	case *OutcomeCompleted:
@@ -142,13 +152,15 @@ func encodeOutcomeWire(o ExecutionOutcome) (outcomeWire, error) {
 		if err != nil {
 			return outcomeWire{}, err
 		}
+		k := OutcomeKindCompleted
 		return outcomeWire{
-			Kind: algebraic.Some(OutcomeKindCompleted), ExitStatus: algebraic.Some(ew),
+			Kind: &k, ExitStatus: &ew,
 			Truncated: v.truncated,
 		}, nil
 	case *OutcomeUnknown:
+		k, ph := OutcomeKindUnknown, v.phase
 		return outcomeWire{
-			Kind: algebraic.Some(OutcomeKindUnknown), ExecPhase: algebraic.Some(v.phase),
+			Kind: &k, ExecPhase: &ph,
 			Code: v.code, Reason: v.reason,
 		}, nil
 	default:
@@ -157,11 +169,10 @@ func encodeOutcomeWire(o ExecutionOutcome) (outcomeWire, error) {
 }
 
 func decodeOutcomeWire(w outcomeWire) (ExecutionOutcome, error) {
-	kind, ok := w.Kind.Get()
-	if !ok {
+	if w.Kind == nil {
 		return nil, fmt.Errorf("%w: missing required field outcome.kind", ErrInvalidExecutionOutcome)
 	}
-	switch kind {
+	switch *w.Kind {
 	case OutcomeKindNotStarted:
 		return decodeNotStartedWire(w)
 	case OutcomeKindCompleted:
@@ -169,34 +180,43 @@ func decodeOutcomeWire(w outcomeWire) (ExecutionOutcome, error) {
 	case OutcomeKindUnknown:
 		return decodeUnknownWire(w)
 	default:
-		return nil, fmt.Errorf("%w: unknown outcome.kind: %d", ErrInvalidExecutionOutcome, uint64(kind))
+		return nil, fmt.Errorf("%w: unknown outcome.kind: %d", ErrInvalidExecutionOutcome, uint64(*w.Kind))
 	}
 }
 
 func decodeNotStartedWire(w outcomeWire) (ExecutionOutcome, error) {
-	phase, ok := w.StartPhase.Get()
-	if !ok || w.ExecPhase.IsSome() || w.ExitStatus.IsSome() || w.Truncated {
+	if w.StartPhase == nil || w.ExecPhase != nil || w.ExitStatus != nil || w.Truncated {
 		return nil, fmt.Errorf("%w: invalid field combination for variant not_started", ErrInvalidExecutionOutcome)
 	}
-	return NewOutcomeNotStarted(phase, w.Code, w.Reason)
+	res, err := NewOutcomeNotStarted(*w.StartPhase, w.Code, w.Reason)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func decodeCompletedWire(w outcomeWire) (ExecutionOutcome, error) {
-	ew, ok := w.ExitStatus.Get()
-	if !ok || w.StartPhase.IsSome() || w.ExecPhase.IsSome() || w.Code != "" || w.Reason != "" {
+	if w.ExitStatus == nil || w.StartPhase != nil || w.ExecPhase != nil || w.Code != "" || w.Reason != "" {
 		return nil, fmt.Errorf("%w: invalid field combination for variant completed", ErrInvalidExecutionOutcome)
 	}
-	st, err := decodeExitStatusWire(ew)
+	st, err := decodeExitStatusWire(*w.ExitStatus)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidExecutionOutcome, err)
 	}
-	return NewOutcomeCompleted(st, w.Truncated)
+	res, err := NewOutcomeCompleted(st, w.Truncated)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func decodeUnknownWire(w outcomeWire) (ExecutionOutcome, error) {
-	phase, ok := w.ExecPhase.Get()
-	if !ok || w.StartPhase.IsSome() || w.ExitStatus.IsSome() || w.Truncated {
+	if w.ExecPhase == nil || w.StartPhase != nil || w.ExitStatus != nil || w.Truncated {
 		return nil, fmt.Errorf("%w: invalid field combination for variant unknown", ErrInvalidExecutionOutcome)
 	}
-	return NewOutcomeUnknown(phase, w.Code, w.Reason)
+	res, err := NewOutcomeUnknown(*w.ExecPhase, w.Code, w.Reason)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }

@@ -28,14 +28,12 @@ func (o optActionWire) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 func (o *optActionWire) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	if dec.PeekKind() == 'n' {
-		if _, err := dec.ReadToken(); err != nil {
-			return err
-		}
-		return domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONNullForbidden)
+	if o == nil || dec == nil {
+		return ErrNilReceiver
 	}
+	o.val, o.set = nil, false
 	var w stepActionWire
-	if err := jsonv2.UnmarshalDecode(dec, &w, jsonv2.RejectUnknownMembers(true)); err != nil {
+	if err := decodeJSONStrict(dec, &w, ErrInvalidStepAction); err != nil {
 		return err
 	}
 	o.val, o.set = &w, true
@@ -51,45 +49,45 @@ type (
 		ExcludeTags  []inventory.Tag    `json:"exclude_tags,omitzero"`
 	}
 	stepActionWire struct {
-		Kind          algebraic.Option[StepActionKind]            `json:"kind"`
-		Command       string                                      `json:"command,omitzero"`
-		Source        algebraic.Option[pathalg.LocalSourcePath]   `json:"source,omitzero"`
-		SymlinkPolicy algebraic.Option[pathalg.SymlinkPolicy]     `json:"symlink_policy,omitzero"`
-		Dest          algebraic.Option[pathalg.RemotePath]        `json:"dest,omitzero"`
-		Args          []string                                    `json:"args,omitzero"`
-		Profile       algebraic.Option[execution.LaunchProfile]   `json:"profile,omitzero"`
-		WorkDir       algebraic.Option[pathalg.RemotePath]        `json:"work_dir,omitzero"`
-		Env           map[string]string                           `json:"env,omitzero"`
-		Timeout       algebraic.Option[algebraic.Duration]        `json:"timeout,omitzero"`
-		Privilege     algebraic.Option[inventory.PrivilegePolicy] `json:"privilege,omitzero"`
-		Vars          map[string]string                           `json:"vars,omitzero"`
-		Mode          algebraic.Option[FileMode]                  `json:"mode,omitzero"`
-		Overwrite     algebraic.Option[bool]                      `json:"overwrite,omitzero"`
-		Atomic        algebraic.Option[bool]                      `json:"atomic,omitzero"`
-		Check         optActionWire                               `json:"check,omitzero"`
-		Action        optActionWire                               `json:"action,omitzero"`
-		MaxRetries    algebraic.Option[uint8]                     `json:"max_retries,omitzero"`
+		Kind          *StepActionKind                      `json:"kind"`
+		Command       string                               `json:"command,omitzero"`
+		Source        *pathalg.LocalSourcePath             `json:"source,omitzero"`
+		SymlinkPolicy *pathalg.SymlinkPolicy               `json:"symlink_policy,omitzero"`
+		Dest          *pathalg.RemotePath                  `json:"dest,omitzero"`
+		Args          []string                             `json:"args,omitzero"`
+		Profile       *execution.LaunchProfile             `json:"profile,omitzero"`
+		WorkDir       *pathalg.RemotePath                  `json:"work_dir,omitzero"`
+		Env           map[string]string                    `json:"env,omitzero"`
+		Timeout       algebraic.Option[algebraic.Duration] `json:"timeout,omitzero"`
+		Privilege     *inventory.PrivilegePolicy           `json:"privilege,omitzero"`
+		Vars          map[string]string                    `json:"vars,omitzero"`
+		Mode          *FileMode                            `json:"mode,omitzero"`
+		Overwrite     *bool                                `json:"overwrite,omitzero"`
+		Atomic        *bool                                `json:"atomic,omitzero"`
+		Check         optActionWire                        `json:"check,omitzero"`
+		Action        optActionWire                        `json:"action,omitzero"`
+		MaxRetries    *uint8                               `json:"max_retries,omitzero"`
 	}
 	stepWire struct {
-		ID         algebraic.Option[StepID]             `json:"id"`
+		ID         *StepID                              `json:"id"`
 		Name       string                               `json:"name,omitzero"`
 		Action     optActionWire                        `json:"action"`
-		OnError    algebraic.Option[OnErrorPolicy]      `json:"on_error,omitzero"`
+		OnError    *OnErrorPolicy                       `json:"on_error,omitzero"`
 		WhenTags   []inventory.Tag                      `json:"when_tags,omitzero"`
-		Retries    algebraic.Option[uint8]              `json:"retries,omitzero"`
+		Retries    *uint8                               `json:"retries,omitzero"`
 		RetryDelay algebraic.Option[algebraic.Duration] `json:"retry_delay,omitzero"`
 	}
 	playbookWire struct {
-		Version     algebraic.Option[uint32]           `json:"version"`
-		ID          algebraic.Option[PlaybookID]       `json:"id"`
-		Name        algebraic.Option[string]           `json:"name"`
-		Description string                             `json:"description,omitzero"`
-		OnError     algebraic.Option[OnErrorPolicy]    `json:"on_error"`
-		Target      algebraic.Option[TargetSelector]   `json:"target"`
-		Settings    algebraic.Option[PlaybookSettings] `json:"settings,omitzero"`
-		Vars        map[string]string                  `json:"vars,omitzero"`
-		Steps       []Step                             `json:"steps"`
-		Digest      algebraic.Option[security.Digest]  `json:"digest,omitzero"`
+		Version     *uint32           `json:"version"`
+		ID          *PlaybookID       `json:"id"`
+		Name        *string           `json:"name"`
+		Description string            `json:"description,omitzero"`
+		OnError     *OnErrorPolicy    `json:"on_error"`
+		Target      *TargetSelector   `json:"target"`
+		Settings    *PlaybookSettings `json:"settings,omitzero"`
+		Vars        map[string]string `json:"vars,omitzero"`
+		Steps       []Step            `json:"steps"`
+		Digest      *security.Digest  `json:"digest,omitzero"`
 	}
 )
 
@@ -103,9 +101,19 @@ func (s TargetSelector) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 func (s *TargetSelector) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(s, dec, ErrInvalidTargetSelector, func(w targetSelectorWire) (TargetSelector, error) {
-		return NewTargetSelector(TargetSelectorSpec(w))
-	})
+	if s == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*s = TargetSelector{}
+	var w targetSelectorWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidTargetSelector); err != nil {
+		return err
+	}
+	parsed, err := NewTargetSelector(TargetSelectorSpec(w))
+	if err == nil {
+		*s = parsed
+	}
+	return err
 }
 
 func MarshalStepActionTo(enc *jsontext.Encoder, action StepAction) error {
@@ -120,14 +128,15 @@ func MarshalStepActionTo(enc *jsontext.Encoder, action StepAction) error {
 }
 
 func UnmarshalStepActionFrom(dec *jsontext.Decoder) (StepAction, error) {
-	if dec == nil {
-		return nil, ErrNilReceiver
+	var w stepActionWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidStepAction); err != nil {
+		return nil, err
 	}
-	var out StepAction
-	err := unmarshalJSONStrict(&out, dec, ErrInvalidStepAction, func(w stepActionWire) (StepAction, error) {
-		return decodeStepActionWire(w, 0)
-	})
-	return out, err
+	action, err := decodeStepActionWire(w, 0)
+	if err != nil {
+		return nil, err
+	}
+	return action, nil
 }
 
 func (s StepShell) MarshalJSONTo(enc *jsontext.Encoder) error    { return MarshalStepActionTo(enc, &s) }
@@ -135,6 +144,62 @@ func (s StepScript) MarshalJSONTo(enc *jsontext.Encoder) error   { return Marsha
 func (s StepCopy) MarshalJSONTo(enc *jsontext.Encoder) error     { return MarshalStepActionTo(enc, &s) }
 func (s StepTemplate) MarshalJSONTo(enc *jsontext.Encoder) error { return MarshalStepActionTo(enc, &s) }
 func (s StepEnsure) MarshalJSONTo(enc *jsontext.Encoder) error   { return MarshalStepActionTo(enc, &s) }
+
+func optProfilePtr(opt algebraic.Option[execution.LaunchProfile]) *execution.LaunchProfile {
+	if v, ok := opt.Get(); ok {
+		return &v
+	}
+	return nil
+}
+
+func optWorkDirPtr(opt algebraic.Option[pathalg.RemotePath]) *pathalg.RemotePath {
+	if v, ok := opt.Get(); ok {
+		return &v
+	}
+	return nil
+}
+
+func optPrivilegePtr(opt algebraic.Option[inventory.PrivilegePolicy]) *inventory.PrivilegePolicy {
+	if v, ok := opt.Get(); ok {
+		return &v
+	}
+	return nil
+}
+
+func optFileModePtr(opt algebraic.Option[FileMode]) *FileMode {
+	if v, ok := opt.Get(); ok {
+		return &v
+	}
+	return nil
+}
+
+func ptrProfileOpt(p *execution.LaunchProfile) algebraic.Option[execution.LaunchProfile] {
+	if p != nil {
+		return algebraic.Some(*p)
+	}
+	return algebraic.None[execution.LaunchProfile]()
+}
+
+func ptrWorkDirOpt(p *pathalg.RemotePath) algebraic.Option[pathalg.RemotePath] {
+	if p != nil {
+		return algebraic.Some(*p)
+	}
+	return algebraic.None[pathalg.RemotePath]()
+}
+
+func ptrPrivilegeOpt(p *inventory.PrivilegePolicy) algebraic.Option[inventory.PrivilegePolicy] {
+	if p != nil {
+		return algebraic.Some(*p)
+	}
+	return algebraic.None[inventory.PrivilegePolicy]()
+}
+
+func ptrFileModeOpt(p *FileMode) algebraic.Option[FileMode] {
+	if p != nil {
+		return algebraic.Some(*p)
+	}
+	return algebraic.None[FileMode]()
+}
 
 func encodeStepActionWire(a StepAction, depth int) (stepActionWire, error) {
 	if a == nil || !a.IsValid() {
@@ -145,47 +210,51 @@ func encodeStepActionWire(a StepAction, depth int) (stepActionWire, error) {
 	}
 	switch v := a.(type) {
 	case *StepShell:
+		k := StepActionKindShell
 		return stepActionWire{
-			Kind:      algebraic.Some(StepActionKindShell),
+			Kind:      &k,
 			Command:   v.command,
-			Profile:   v.profile,
-			WorkDir:   v.workDir,
+			Profile:   optProfilePtr(v.profile),
+			WorkDir:   optWorkDirPtr(v.workDir),
 			Env:       kvSliceToMap(v.env),
 			Timeout:   v.timeout,
-			Privilege: v.privilege,
+			Privilege: optPrivilegePtr(v.privilege),
 		}, nil
 	case *StepScript:
+		k, src, sp := StepActionKindScript, v.source, v.symlinkPolicy
 		return stepActionWire{
-			Kind:          algebraic.Some(StepActionKindScript),
-			Source:        algebraic.Some(v.source),
-			SymlinkPolicy: algebraic.Some(v.symlinkPolicy),
+			Kind:          &k,
+			Source:        &src,
+			SymlinkPolicy: &sp,
 			Args:          v.args,
-			Profile:       v.profile,
-			WorkDir:       v.workDir,
+			Profile:       optProfilePtr(v.profile),
+			WorkDir:       optWorkDirPtr(v.workDir),
 			Env:           kvSliceToMap(v.env),
 			Timeout:       v.timeout,
-			Privilege:     v.privilege,
+			Privilege:     optPrivilegePtr(v.privilege),
 		}, nil
 	case *StepCopy:
+		k, src, sp, dst := StepActionKindCopy, v.source, v.symlinkPolicy, v.dest
 		return stepActionWire{
-			Kind:          algebraic.Some(StepActionKindCopy),
-			Source:        algebraic.Some(v.source),
-			SymlinkPolicy: algebraic.Some(v.symlinkPolicy),
-			Dest:          algebraic.Some(v.dest),
-			Mode:          v.mode,
-			Overwrite:     optTrue(v.overwrite),
-			Atomic:        optTrue(v.atomic),
+			Kind:          &k,
+			Source:        &src,
+			SymlinkPolicy: &sp,
+			Dest:          &dst,
+			Mode:          optFileModePtr(v.mode),
+			Overwrite:     ptrTrue(v.overwrite),
+			Atomic:        ptrTrue(v.atomic),
 		}, nil
 	case *StepTemplate:
+		k, src, sp, dst := StepActionKindTemplate, v.source, v.symlinkPolicy, v.dest
 		return stepActionWire{
-			Kind:          algebraic.Some(StepActionKindTemplate),
-			Source:        algebraic.Some(v.source),
-			SymlinkPolicy: algebraic.Some(v.symlinkPolicy),
-			Dest:          algebraic.Some(v.dest),
+			Kind:          &k,
+			Source:        &src,
+			SymlinkPolicy: &sp,
+			Dest:          &dst,
 			Vars:          kvSliceToMap(v.vars),
-			Mode:          v.mode,
-			Overwrite:     optTrue(v.overwrite),
-			Atomic:        optTrue(v.atomic),
+			Mode:          optFileModePtr(v.mode),
+			Overwrite:     ptrTrue(v.overwrite),
+			Atomic:        ptrTrue(v.atomic),
 		}, nil
 	case *StepEnsure:
 		return encodeEnsureWire(v, depth)
@@ -206,20 +275,21 @@ func encodeEnsureWire(v *StepEnsure, depth int) (stepActionWire, error) {
 	if err != nil {
 		return stepActionWire{}, err
 	}
-	w := stepActionWire{Kind: algebraic.Some(StepActionKindEnsure), Check: optActionWire{val: &cw, set: true}, Action: optActionWire{val: &aw, set: true}}
+	k := StepActionKindEnsure
+	w := stepActionWire{Kind: &k, Check: optActionWire{val: &cw, set: true}, Action: optActionWire{val: &aw, set: true}}
 	if v.maxRetries > 0 {
-		w.MaxRetries = algebraic.Some(v.maxRetries)
+		mr := v.maxRetries
+		w.MaxRetries = &mr
 	}
 	return w, nil
 }
 
 func decodeStepActionWire(w stepActionWire, depth int) (StepAction, error) {
-	kind, ok := w.Kind.Get()
-	if !ok {
+	if w.Kind == nil {
 		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", "action.kind"))
 	}
 	mask := stepActionFieldMask(w)
-	switch kind {
+	switch *w.Kind {
 	case StepActionKindShell:
 		return decodeShellWire(w, mask)
 	case StepActionKindScript:
@@ -231,23 +301,40 @@ func decodeStepActionWire(w stepActionWire, depth int) (StepAction, error) {
 	case StepActionKindEnsure:
 		return decodeEnsureWire(w, mask, depth)
 	default:
-		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonUnknownValue, domi18n.Str("kind", "action.kind"), domi18n.Uint64("value", uint64(kind)))
+		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonUnknownValue, domi18n.Str("kind", "action.kind"), domi18n.Uint64("value", uint64(*w.Kind)))
 	}
 }
 
-func optTrue(v bool) algebraic.Option[bool] {
+func ptrTrue(v bool) *bool {
 	if v {
-		return algebraic.Some(true)
+		b := true
+		return &b
 	}
-	return algebraic.None[bool]()
+	return nil
+}
+
+func derefBool(p *bool) bool { return p != nil && *p }
+
+func derefUint8(p *uint8) uint8 {
+	if p != nil {
+		return *p
+	}
+	return 0
+}
+
+func derefSymlinkPolicy(p *pathalg.SymlinkPolicy) pathalg.SymlinkPolicy {
+	if p != nil {
+		return *p
+	}
+	return pathalg.SymlinkReject
 }
 
 func stepActionFieldMask(w stepActionWire) uint16 {
 	return maskFlags(
-		w.Command != "", w.Source.IsSome(), w.SymlinkPolicy.IsSome(), w.Dest.IsSome(), w.Args != nil,
-		w.Profile.IsSome() || w.WorkDir.IsSome() || w.Env != nil || w.Timeout.IsSome() || w.Privilege.IsSome(),
-		w.Vars != nil, w.Mode.IsSome() || w.Overwrite.IsSome() || w.Atomic.IsSome(),
-		w.Check.set || w.Action.set || w.MaxRetries.IsSome(),
+		w.Command != "", w.Source != nil, w.SymlinkPolicy != nil, w.Dest != nil, w.Args != nil,
+		w.Profile != nil || w.WorkDir != nil || w.Env != nil || w.Timeout.IsSome() || w.Privilege != nil,
+		w.Vars != nil, w.Mode != nil || w.Overwrite != nil || w.Atomic != nil,
+		w.Check.set || w.Action.set || w.MaxRetries != nil,
 	)
 }
 
@@ -259,50 +346,63 @@ func decodeShellWire(w stepActionWire, mask uint16) (StepAction, error) {
 	if mask&^allowed != 0 {
 		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", "shell"))
 	}
-	return NewStepShell(StepShellSpec{
-		Command: w.Command, Profile: w.Profile, WorkDir: w.WorkDir, Env: w.Env, Timeout: w.Timeout, Privilege: w.Privilege,
+	action, err := NewStepShell(StepShellSpec{
+		Command: w.Command, Profile: ptrProfileOpt(w.Profile), WorkDir: ptrWorkDirOpt(w.WorkDir),
+		Env: w.Env, Timeout: w.Timeout, Privilege: ptrPrivilegeOpt(w.Privilege),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return action, nil
 }
 
 func decodeScriptWire(w stepActionWire, mask uint16) (StepAction, error) {
 	const allowed = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5)
-	src, hasSrc := w.Source.Get()
-	if !hasSrc {
+	if w.Source == nil {
 		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", "action.source"))
 	}
 	if mask&^allowed != 0 {
 		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", "script"))
 	}
-	return NewStepScript(StepScriptSpec{
-		Source: src, SymlinkPolicy: w.SymlinkPolicy.OrElse(pathalg.SymlinkReject),
-		Args: w.Args, Profile: w.Profile, WorkDir: w.WorkDir, Env: w.Env, Timeout: w.Timeout, Privilege: w.Privilege,
+	action, err := NewStepScript(StepScriptSpec{
+		Source: *w.Source, SymlinkPolicy: derefSymlinkPolicy(w.SymlinkPolicy),
+		Args: w.Args, Profile: ptrProfileOpt(w.Profile), WorkDir: ptrWorkDirOpt(w.WorkDir),
+		Env: w.Env, Timeout: w.Timeout, Privilege: ptrPrivilegeOpt(w.Privilege),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return action, nil
 }
 
 func decodeCopyWire(w stepActionWire, mask uint16) (StepAction, error) {
 	const allowed = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7)
-	src, hasSrc := w.Source.Get()
-	dst, hasDst := w.Dest.Get()
-	if !hasSrc || !hasDst {
-		return nil, missingActionFieldsErr(hasSrc, "action.source", hasDst, "action.dest")
+	if w.Source == nil || w.Dest == nil {
+		return nil, missingActionFieldsErr(w.Source != nil, "action.source", w.Dest != nil, "action.dest")
 	}
 	if mask&^allowed != 0 {
 		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", "copy"))
 	}
-	return NewStepCopy(StepCopySpec{src, w.SymlinkPolicy.OrElse(pathalg.SymlinkReject), dst, w.Mode, w.Overwrite.OrElse(false), w.Atomic.OrElse(false)})
+	action, err := NewStepCopy(StepCopySpec{*w.Source, derefSymlinkPolicy(w.SymlinkPolicy), *w.Dest, ptrFileModeOpt(w.Mode), derefBool(w.Overwrite), derefBool(w.Atomic)})
+	if err != nil {
+		return nil, err
+	}
+	return action, nil
 }
 
 func decodeTemplateWire(w stepActionWire, mask uint16) (StepAction, error) {
 	const allowed = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6) | (1 << 7)
-	src, hasSrc := w.Source.Get()
-	dst, hasDst := w.Dest.Get()
-	if !hasSrc || !hasDst {
-		return nil, missingActionFieldsErr(hasSrc, "action.source", hasDst, "action.dest")
+	if w.Source == nil || w.Dest == nil {
+		return nil, missingActionFieldsErr(w.Source != nil, "action.source", w.Dest != nil, "action.dest")
 	}
 	if mask&^allowed != 0 {
 		return nil, domi18n.EF(ErrInvalidStepAction, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", "template"))
 	}
-	return NewStepTemplate(StepTemplateSpec{src, w.SymlinkPolicy.OrElse(pathalg.SymlinkReject), dst, w.Vars, w.Mode, w.Overwrite.OrElse(false), w.Atomic.OrElse(false)})
+	action, err := NewStepTemplate(StepTemplateSpec{*w.Source, derefSymlinkPolicy(w.SymlinkPolicy), *w.Dest, w.Vars, ptrFileModeOpt(w.Mode), derefBool(w.Overwrite), derefBool(w.Atomic)})
+	if err != nil {
+		return nil, err
+	}
+	return action, nil
 }
 
 func decodeEnsureWire(w stepActionWire, mask uint16, depth int) (StepAction, error) {
@@ -325,7 +425,11 @@ func decodeEnsureWire(w stepActionWire, mask uint16, depth int) (StepAction, err
 	if err != nil {
 		return nil, err
 	}
-	return NewStepEnsure(StepEnsureSpec{check, action, w.MaxRetries.OrElse(0)})
+	ens, err := NewStepEnsure(StepEnsureSpec{check, action, derefUint8(w.MaxRetries)})
+	if err != nil {
+		return nil, err
+	}
+	return ens, nil
 }
 
 func missingActionFieldsErr(hasA bool, nameA string, hasB bool, nameB string) error {
@@ -347,77 +451,110 @@ func (s Step) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if err != nil {
 		return err
 	}
+	var onErr *OnErrorPolicy
+	if v, ok := s.onError.Get(); ok {
+		onErr = &v
+	}
 	w := stepWire{
-		ID: algebraic.Some(s.id), Name: s.name, Action: optActionWire{val: &aw, set: true},
-		OnError: s.onError, WhenTags: s.whenTags, RetryDelay: s.retryDelay,
+		ID: &s.id, Name: s.name, Action: optActionWire{val: &aw, set: true},
+		OnError: onErr, WhenTags: s.whenTags, RetryDelay: s.retryDelay,
 	}
 	if s.retries > 0 {
-		w.Retries = algebraic.Some(s.retries)
+		r := s.retries
+		w.Retries = &r
 	}
 	return jsonv2.MarshalEncode(enc, w)
 }
 
 func (s *Step) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(s, dec, ErrInvalidStep, func(w stepWire) (Step, error) {
-		id, okID := w.ID.Get()
-		hasAction := w.Action.set && w.Action.val != nil
-		if !okID || !hasAction {
-			var missing []string
-			if !okID {
-				missing = append(missing, "step.id")
-			}
-			if !hasAction {
-				missing = append(missing, "step.action")
-			}
-			return Step{}, domi18n.EF(ErrInvalidStep, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", strings.Join(missing, ", ")))
+	if s == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*s = Step{}
+	var w stepWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidStep); err != nil {
+		return err
+	}
+	hasAction := w.Action.set && w.Action.val != nil
+	if w.ID == nil || !hasAction {
+		var missing []string
+		if w.ID == nil {
+			missing = append(missing, "step.id")
 		}
-		action, err := decodeStepActionWire(*w.Action.val, 0)
-		if err != nil {
-			return Step{}, domi18n.WrapSentinel(ErrInvalidStep, err)
+		if !hasAction {
+			missing = append(missing, "step.action")
 		}
-		return NewStep(StepSpec{
-			ID: id, Name: w.Name, Action: action, OnError: w.OnError, WhenTags: w.WhenTags,
-			Retries: w.Retries.OrElse(0), RetryDelay: w.RetryDelay,
-		})
+		return domi18n.EF(ErrInvalidStep, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", strings.Join(missing, ", ")))
+	}
+	action, err := decodeStepActionWire(*w.Action.val, 0)
+	if err != nil {
+		return domi18n.WrapSentinel(ErrInvalidStep, err)
+	}
+	var onErr algebraic.Option[OnErrorPolicy]
+	if w.OnError != nil {
+		onErr = algebraic.Some(*w.OnError)
+	}
+	parsed, err := NewStep(StepSpec{
+		ID: *w.ID, Name: w.Name, Action: action, OnError: onErr, WhenTags: w.WhenTags,
+		Retries: derefUint8(w.Retries), RetryDelay: w.RetryDelay,
 	})
+	if err == nil {
+		*s = parsed
+	}
+	return err
 }
 
 func (p Playbook) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if !p.IsValid() {
 		return ErrInvalidPlaybook
 	}
+	var settings *PlaybookSettings
+	if v, ok := p.settings.Get(); ok {
+		settings = &v
+	}
 	return jsonv2.MarshalEncode(enc, playbookWire{
-		Version: algebraic.Some(p.version), ID: algebraic.Some(p.id), Name: algebraic.Some(p.name),
-		Description: p.description, OnError: algebraic.Some(p.onError), Target: algebraic.Some(p.target),
-		Settings: p.settings, Vars: p.Vars(), Steps: p.steps.Slice(), Digest: algebraic.Some(p.snapshotDigest),
+		Version: &p.version, ID: &p.id, Name: &p.name,
+		Description: p.description, OnError: &p.onError, Target: &p.target,
+		Settings: settings, Vars: p.Vars(), Steps: p.steps.Slice(), Digest: &p.snapshotDigest,
 	})
 }
 
 func (p *Playbook) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONStrict(p, dec, ErrInvalidPlaybook, buildPlaybookFromWire)
+	if p == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*p = Playbook{}
+	var w playbookWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidPlaybook); err != nil {
+		return err
+	}
+	parsed, err := buildPlaybookFromWire(w)
+	if err == nil {
+		*p = parsed
+	}
+	return err
 }
 
 func buildPlaybookFromWire(w playbookWire) (Playbook, error) {
-	ver, okV := w.Version.Get()
-	id, okID := w.ID.Get()
-	name, okN := w.Name.Get()
-	onErr, okE := w.OnError.Get()
-	target, okT := w.Target.Get()
-	if missing := collectMissingTopFields(okV, okID, okN, okE, okT); len(missing) > 0 {
+	if missing := collectMissingTopFields(w.Version != nil, w.ID != nil, w.Name != nil, w.OnError != nil, w.Target != nil); len(missing) > 0 {
 		return Playbook{}, domi18n.EF(ErrInvalidPlaybook, domi18n.KeyCommonJSONMissingField, domi18n.Str("field", strings.Join(missing, ", ")))
 	}
 	steps, err := algebraic.NonEmptyFromSlice(w.Steps)
 	if err != nil {
 		return Playbook{}, domi18n.WrapSentinel(ErrInvalidPlaybook, err)
 	}
+	var settings algebraic.Option[PlaybookSettings]
+	if w.Settings != nil {
+		settings = algebraic.Some(*w.Settings)
+	}
 	pb, err := NewPlaybook(PlaybookSpec{
-		Version: ver, ID: id, Name: name, Description: w.Description,
-		OnError: onErr, Target: target, Settings: w.Settings, Vars: w.Vars, Steps: steps,
+		Version: *w.Version, ID: *w.ID, Name: *w.Name, Description: w.Description,
+		OnError: *w.OnError, Target: *w.Target, Settings: settings, Vars: w.Vars, Steps: steps,
 	})
 	if err != nil {
 		return Playbook{}, err
 	}
-	if dig, hasDig := w.Digest.Get(); hasDig && !dig.Equal(pb.snapshotDigest) {
+	if w.Digest != nil && !w.Digest.Equal(pb.snapshotDigest) {
 		return Playbook{}, ErrTamperedDigest
 	}
 	return pb, nil

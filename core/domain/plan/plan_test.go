@@ -459,3 +459,54 @@ func assertIntermediateHopTamperAndMissingWireFields(t *testing.T, pl SealedConn
 		}
 	}
 }
+
+func TestTransportPolicyZeroServerAliveIntervalOmitZeroStructFieldsRoundTrip(t *testing.T) {
+	auth, err := inventory.NewAuthAgent(algebraic.None[inventory.AgentSpec]())
+	if err != nil {
+		t.Fatalf("NewAuthAgent 失败: %v", err)
+	}
+	layer := option.UnsetOptionLayer().WithServerAliveInterval(algebraic.ZeroDuration())
+	hop := mustHop(t, 0, "app-01", "192.0.2.10:22", "deploy", auth, layer)
+	tp := hop.Transport()
+	if !tp.ServerAliveInterval().Equal(algebraic.ZeroDuration()) {
+		t.Fatalf("期望 ServerAliveInterval 为 0s，实际 %s", tp.ServerAliveInterval())
+	}
+
+	rawTP, err := jsonv2.Marshal(tp, jsonv2.Deterministic(true), jsonv2.OmitZeroStructFields(true))
+	if err != nil {
+		t.Fatalf("Marshal TransportPolicySpec(OmitZeroStructFields) 失败: %v", err)
+	}
+	if !strings.Contains(string(rawTP), `"server_alive_interval":"0s"`) {
+		t.Fatalf("OmitZeroStructFields(true) 下 0s server_alive_interval 被丢弃: %s", rawTP)
+	}
+	var rtTP TransportPolicySpec
+	if err := jsonv2.Unmarshal(rawTP, &rtTP); err != nil || !rtTP.Equal(tp) || !rtTP.ServerAliveInterval().Equal(algebraic.ZeroDuration()) {
+		t.Fatalf("0s TransportPolicySpec JSON 往返失败: err=%v rt=%+v", err, rtTP)
+	}
+
+	pl := mustSealPlan(t, hop)
+	rawPlan, err := jsonv2.Marshal(pl, jsonv2.Deterministic(true), jsonv2.OmitZeroStructFields(true))
+	if err != nil {
+		t.Fatalf("Marshal SealedConnectionPlan(OmitZeroStructFields) 失败: %v", err)
+	}
+	if !strings.Contains(string(rawPlan), `"server_alive_interval":"0s"`) {
+		t.Fatalf("OmitZeroStructFields(true) 下 SealedConnectionPlan 的 0s server_alive_interval 被丢弃: %s", rawPlan)
+	}
+	var rtPlan SealedConnectionPlan
+	if err := jsonv2.Unmarshal(rawPlan, &rtPlan); err != nil || !rtPlan.Equal(pl) {
+		t.Fatalf("0s SealedConnectionPlan JSON 往返失败: err=%v", err)
+	}
+
+	for _, bad := range []string{
+		strings.Replace(string(rawTP), `"server_alive_interval":"0s",`, "", 1),
+		strings.Replace(string(rawTP), `"server_alive_interval":"0s"`, `"server_alive_interval":null`, 1),
+	} {
+		if bad == string(rawTP) {
+			t.Fatalf("测试夹具未命中 server_alive_interval 字段: %s", rawTP)
+		}
+		var dst TransportPolicySpec
+		if err := jsonv2.Unmarshal([]byte(bad), &dst); !errors.Is(err, ErrInvalidTransportPolicy) || dst.IsValid() {
+			t.Fatalf("缺失/null server_alive_interval 必须返回 ErrInvalidTransportPolicy: json=%s err=%v", bad, err)
+		}
+	}
+}

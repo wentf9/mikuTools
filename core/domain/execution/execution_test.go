@@ -437,8 +437,62 @@ func assertMalformedOutcomesRejected(t *testing.T) {
 		`{"kind":"completed","exit_status":{"kind":"code","code":0},"code":"extra"}`,
 		`{"kind":"unknown","start_phase":"dial"}`,
 	} {
-		if _, err := UnmarshalOutcomeFrom(jsontext.NewDecoder(strings.NewReader(bad))); err == nil {
-			t.Fatalf("非法 Outcome JSON %s 期望失败关闭", bad)
+		if got, err := UnmarshalOutcomeFrom(jsontext.NewDecoder(strings.NewReader(bad))); err == nil || got != nil {
+			t.Fatalf("非法 Outcome JSON %s 期望失败关闭且返回 untyped nil: got=%#v err=%v", bad, got, err)
 		}
+	}
+}
+
+func TestUnmarshalExitStatusAndOutcomeErrorReturnsUntypedNil(t *testing.T) {
+	for _, bad := range []string{
+		`{"kind":"signal","signal":"BAD SIG"}`,
+		`{"kind":"signal","signal":"   "}`,
+		`{"kind":"signal","signal":"SIGNAL_NAME_EXCEEDING_32_CHARACTERS_LIMIT"}`,
+		`{"kind":"code"}`,
+		`null`,
+	} {
+		got, err := UnmarshalExitStatusFrom(jsontext.NewDecoder(strings.NewReader(bad)))
+		if err == nil || !errors.Is(err, ErrInvalidExitStatus) || got != nil {
+			t.Fatalf("UnmarshalExitStatusFrom(%s) = (%#v, %v), want (nil, ErrInvalidExitStatus)", bad, got, err)
+		}
+	}
+
+	for _, bad := range []string{
+		`{"kind":"not_started","start_phase":"dial","code":"bad code!"}`,
+		`{"kind":"unknown","exec_phase":"running","code":"bad code!"}`,
+		`{"kind":"completed","exit_status":{"kind":"signal","signal":"BAD SIG"}}`,
+		`{"kind":"completed","exit_status":{"kind":"code"}}`,
+	} {
+		got, err := UnmarshalOutcomeFrom(jsontext.NewDecoder(strings.NewReader(bad)))
+		if err == nil || !errors.Is(err, ErrInvalidExecutionOutcome) || got != nil {
+			t.Fatalf("UnmarshalOutcomeFrom(%s) = (%#v, %v), want (nil, ErrInvalidExecutionOutcome)", bad, got, err)
+		}
+	}
+	if got, err := UnmarshalOutcomeFrom(jsontext.NewDecoder(strings.NewReader(`{"kind":"unknown","exec_phase":"invalid"}`))); err == nil || !errors.Is(err, ErrInvalidPhase) || got != nil {
+		t.Fatalf("UnmarshalOutcomeFrom(invalid exec_phase) = (%#v, %v), want (nil, ErrInvalidPhase)", got, err)
+	}
+
+	sigKind := ExitStatusKindSignal
+	if got, err := decodeExitStatusWire(exitStatusWire{Kind: &sigKind, Signal: "BAD SIG"}); err == nil || got != nil {
+		t.Fatalf("decodeExitStatusWire invalid signal = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	invalidStart := StartPhaseUnknown
+	if got, err := decodeNotStartedWire(outcomeWire{StartPhase: &invalidStart}); err == nil || got != nil {
+		t.Fatalf("decodeNotStartedWire invalid phase = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	dialStart := StartPhaseDial
+	if got, err := decodeNotStartedWire(outcomeWire{StartPhase: &dialStart, Code: "bad code!"}); err == nil || got != nil {
+		t.Fatalf("decodeNotStartedWire invalid code = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	if got, err := decodeCompletedWire(outcomeWire{ExitStatus: &exitStatusWire{Kind: &sigKind, Signal: "BAD SIG"}}); err == nil || got != nil {
+		t.Fatalf("decodeCompletedWire invalid signal = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	invalidExec := ExecPhaseUnknown
+	if got, err := decodeUnknownWire(outcomeWire{ExecPhase: &invalidExec}); err == nil || got != nil {
+		t.Fatalf("decodeUnknownWire invalid phase = (%#v, %v), want (nil, non-nil)", got, err)
+	}
+	runningExec := ExecPhaseRunning
+	if got, err := decodeUnknownWire(outcomeWire{ExecPhase: &runningExec, Code: "bad code!"}); err == nil || got != nil {
+		t.Fatalf("decodeUnknownWire invalid code = (%#v, %v), want (nil, non-nil)", got, err)
 	}
 }

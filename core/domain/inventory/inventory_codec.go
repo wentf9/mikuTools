@@ -24,16 +24,16 @@ type (
 		Timeout            algebraic.Option[algebraic.Duration] `json:"timeout,omitzero"`
 	}
 	authMethodWire struct {
-		Kind                AuthMethodKind                         `json:"kind"`
-		PasswordRef         algebraic.Option[secret.Ref]           `json:"password_ref,omitzero"`
-		KeyPaths            []KeyPathSpec                          `json:"key_paths,omitzero"`
-		Passphrase          algebraic.Option[KeyPassphraseBinding] `json:"passphrase,omitzero"`
-		CertPaths           []CertPathSpec                         `json:"cert_paths,omitzero"`
-		AgentSpec           algebraic.Option[AgentSpec]            `json:"agent_spec,omitzero"`
-		AllowedFingerprints []KeyFingerprint                       `json:"allowed_fingerprints,omitzero"`
-		IdentitiesOnly      bool                                   `json:"identities_only,omitzero"`
-		Rules               []challengeRuleWire                    `json:"rules,omitzero"`
-		Methods             []authMethodWire                       `json:"methods,omitzero"`
+		Kind                AuthMethodKind               `json:"kind"`
+		PasswordRef         algebraic.Option[secret.Ref] `json:"password_ref,omitzero"`
+		KeyPaths            []KeyPathSpec                `json:"key_paths,omitzero"`
+		Passphrase          *KeyPassphraseBinding        `json:"passphrase,omitzero"`
+		CertPaths           []CertPathSpec               `json:"cert_paths,omitzero"`
+		AgentSpec           *AgentSpec                   `json:"agent_spec,omitzero"`
+		AllowedFingerprints []KeyFingerprint             `json:"allowed_fingerprints,omitzero"`
+		IdentitiesOnly      bool                         `json:"identities_only,omitzero"`
+		Rules               []challengeRuleWire          `json:"rules,omitzero"`
+		Methods             []authMethodWire             `json:"methods,omitzero"`
 	}
 	nodeOriginWire struct {
 		Kind       option.OriginKind        `json:"kind"`
@@ -99,23 +99,58 @@ func (p *proxyRouteField) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 }
 
 func MarshalChallengeRuleTo(e *jsontext.Encoder, r ChallengeRule) error {
-	return marshalWire(e, r, ErrNilWriter, encodeChallengeRuleWire)
+	if e == nil {
+		return ErrNilWriter
+	}
+	w, err := encodeChallengeRuleWire(r)
+	return marshalValidWire(e, err == nil, err, w)
 }
 func UnmarshalChallengeRuleFrom(d *jsontext.Decoder) (ChallengeRule, error) {
-	return unmarshalJSONVal(d, ErrInvalidChallengeRule, decodeChallengeRuleWire)
+	var w challengeRuleWire
+	if err := decodeJSONNoNull(d, &w, ErrInvalidChallengeRule); err != nil {
+		return nil, err
+	}
+	res, err := decodeChallengeRuleWire(w)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 func MarshalAuthMethodTo(e *jsontext.Encoder, a AuthMethod) error {
-	return marshalWire(e, a, ErrNilWriter, func(m AuthMethod) (authMethodWire, error) { return encodeAuthMethodWire(m, 1) })
+	if e == nil {
+		return ErrNilWriter
+	}
+	w, err := encodeAuthMethodWire(a, 1)
+	return marshalValidWire(e, err == nil, err, w)
 }
 func UnmarshalAuthMethodFrom(d *jsontext.Decoder) (AuthMethod, error) {
-	return unmarshalJSONVal(d, ErrInvalidAuthMethod, func(w authMethodWire) (AuthMethod, error) { return decodeAuthMethodWire(w, 1) })
+	var w authMethodWire
+	if err := decodeJSONNoNull(d, &w, ErrInvalidAuthMethod); err != nil {
+		return nil, err
+	}
+	res, err := decodeAuthMethodWire(w, 1)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 func MarshalNodeOriginTo(e *jsontext.Encoder, o NodeOrigin) error {
-	return marshalWire(e, o, ErrNilWriter, encodeNodeOriginWire)
+	if e == nil {
+		return ErrNilWriter
+	}
+	w, err := encodeNodeOriginWire(o)
+	return marshalValidWire(e, err == nil, err, w)
 }
 func UnmarshalNodeOriginFrom(d *jsontext.Decoder) (NodeOrigin, error) {
-	var out NodeOrigin
-	return out, unmarshalJSONStrict(&out, d, ErrInvalidNodeOrigin, decodeNodeOriginWire)
+	var w nodeOriginWire
+	if err := decodeJSONStrict(d, &w, ErrInvalidNodeOrigin); err != nil {
+		return nil, err
+	}
+	res, err := decodeNodeOriginWire(w)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 func (r RuleTOTP) MarshalJSONTo(e *jsontext.Encoder) error      { return MarshalChallengeRuleTo(e, &r) }
@@ -152,25 +187,32 @@ func encodeChallengeRuleWire(r ChallengeRule) (challengeRuleWire, error) {
 	}
 	return w, nil
 }
+func asChallengeRule[T ChallengeRule](v T, err error) (ChallengeRule, error) {
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
 func decodeChallengeRuleWire(w challengeRuleWire) (ChallengeRule, error) {
 	meta := ChallengeRuleMeta{w.Name, w.PromptPattern, w.InstructionPattern}
 	mask := maskFlags(w.TOTPSecretRef.IsSome(), w.SecretRef.IsSome(), w.Command != "" || len(w.Args) > 0 || w.Timeout.IsSome())
 	switch w.Kind {
 	case ChallengeRuleKindTOTP:
 		if ref, ok := w.TOTPSecretRef.Get(); ok && mask == 1 {
-			return NewRuleTOTP(meta, ref)
+			return asChallengeRule(NewRuleTOTP(meta, ref))
 		}
 	case ChallengeRuleKindSecretRef:
 		if ref, ok := w.SecretRef.Get(); ok && mask == 2 {
-			return NewRuleSecretRef(meta, ref)
+			return asChallengeRule(NewRuleSecretRef(meta, ref))
 		}
 	case ChallengeRuleKindCommand:
 		if mask == 4 && w.Command != "" {
-			return NewRuleCommand(meta, w.Command, w.Args, w.Timeout)
+			return asChallengeRule(NewRuleCommand(meta, w.Command, w.Args, w.Timeout))
 		}
 	case ChallengeRuleKindLoginPassword:
 		if mask == 0 {
-			return NewRuleLoginPassword(meta)
+			return asChallengeRule(NewRuleLoginPassword(meta))
 		}
 	}
 	return nil, domi18n.EF(ErrInvalidChallengeRule, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", w.Kind.String()))
@@ -186,20 +228,44 @@ func encodeAuthMethodWire(m AuthMethod, depth int) (authMethodWire, error) {
 	case *AuthPassword:
 		return authMethodWire{Kind: AuthMethodKindPassword, PasswordRef: v.passwordRef}, nil
 	case *AuthPrivateKey:
-		return authMethodWire{Kind: AuthMethodKindPrivateKey, KeyPaths: v.keyPaths.Slice(), Passphrase: v.passphrase, CertPaths: v.certPaths}, nil
+		var pass *KeyPassphraseBinding
+		if p, ok := v.passphrase.Get(); ok {
+			pass = &p
+		}
+		return authMethodWire{Kind: AuthMethodKindPrivateKey, KeyPaths: v.keyPaths.Slice(), Passphrase: pass, CertPaths: v.certPaths}, nil
 	case *AuthAgent:
+		var spec *AgentSpec
+		if s, ok := v.spec.Get(); ok {
+			spec = &s
+		}
 		return authMethodWire{
 			Kind:                AuthMethodKindAgent,
-			AgentSpec:           v.spec,
+			AgentSpec:           spec,
 			AllowedFingerprints: v.allowedFingerprints,
 			IdentitiesOnly:      v.identitiesOnly,
 		}, nil
 	case *AuthKeyboardInteractive:
-		rules, err := mapSliceErr(v.rules.Slice(), encodeChallengeRuleWire)
-		return authMethodWire{Kind: AuthMethodKindKeyboardInteractive, Rules: rules}, err
+		src := v.rules.Slice()
+		rules := make([]challengeRuleWire, len(src))
+		for i, r := range src {
+			rw, err := encodeChallengeRuleWire(r)
+			if err != nil {
+				return authMethodWire{}, err
+			}
+			rules[i] = rw
+		}
+		return authMethodWire{Kind: AuthMethodKindKeyboardInteractive, Rules: rules}, nil
 	case *AuthComposite:
-		ms, err := mapSliceErr(v.methods.Slice(), func(sub AuthMethod) (authMethodWire, error) { return encodeAuthMethodWire(sub, depth+1) })
-		return authMethodWire{Kind: AuthMethodKindComposite, Methods: ms}, err
+		src := v.methods.Slice()
+		ms := make([]authMethodWire, len(src))
+		for i, sub := range src {
+			mw, err := encodeAuthMethodWire(sub, depth+1)
+			if err != nil {
+				return authMethodWire{}, err
+			}
+			ms[i] = mw
+		}
+		return authMethodWire{Kind: AuthMethodKindComposite, Methods: ms}, nil
 	default:
 		return authMethodWire{}, ErrInvalidAuthMethod
 	}
@@ -210,8 +276,8 @@ func decodeAuthMethodWire(w authMethodWire, depth int) (AuthMethod, error) {
 	}
 	mask := maskFlags(
 		w.PasswordRef.IsSome(),
-		len(w.KeyPaths) > 0 || w.Passphrase.IsSome() || len(w.CertPaths) > 0,
-		w.AgentSpec.IsSome() || len(w.AllowedFingerprints) > 0 || w.IdentitiesOnly,
+		len(w.KeyPaths) > 0 || w.Passphrase != nil || len(w.CertPaths) > 0,
+		w.AgentSpec != nil || len(w.AllowedFingerprints) > 0 || w.IdentitiesOnly,
 		len(w.Rules) > 0,
 		len(w.Methods) > 0,
 	)
@@ -219,20 +285,16 @@ func decodeAuthMethodWire(w authMethodWire, depth int) (AuthMethod, error) {
 	case AuthMethodKindPassword:
 		return decodePasswordWire(w, mask)
 	case AuthMethodKindPrivateKey:
-		if ne, err := algebraic.NonEmptyFromSlice(w.KeyPaths); err == nil && mask == 2 {
-			return NewAuthPrivateKey(ne, w.Passphrase, w.CertPaths)
-		}
+		return decodePrivateKeyWire(w, mask)
 	case AuthMethodKindAgent:
-		if mask&^4 == 0 {
-			return NewAuthAgentWithFilter(w.AgentSpec, w.AllowedFingerprints, w.IdentitiesOnly)
-		}
+		return decodeAgentWire(w, mask)
 	case AuthMethodKindKeyboardInteractive:
-		return decodeAuthList(mask == 8, w.Rules, decodeChallengeRuleWire, NewAuthKeyboardInteractive)
+		return decodeKbdInteractiveWire(mask == 8, w.Rules)
 	case AuthMethodKindComposite:
 		if depth > maxAuthCompositeDepth {
 			return nil, ErrAuthCompositeTooDeep
 		}
-		return decodeAuthList(mask == 16, w.Methods, func(sub authMethodWire) (AuthMethod, error) { return decodeAuthMethodWire(sub, depth+1) }, NewAuthComposite)
+		return decodeCompositeWire(mask == 16, w.Methods, depth+1)
 	}
 	return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", w.Kind.String()))
 }
@@ -241,23 +303,86 @@ func decodePasswordWire(w authMethodWire, mask uint8) (AuthMethod, error) {
 		return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", w.Kind.String()))
 	}
 	if ref, ok := w.PasswordRef.Get(); ok {
-		return NewAuthPassword(ref)
+		res, err := NewAuthPassword(ref)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
 	return NewAuthPasswordPrompt(), nil
 }
-func decodeAuthList[W, T any, R AuthMethod](maskOK bool, raw []W, decFn func(W) (T, error), build func(algebraic.NonEmpty[T]) (R, error)) (AuthMethod, error) {
-	if !maskOK {
-		return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", "composite"))
+func decodePrivateKeyWire(w authMethodWire, mask uint8) (AuthMethod, error) {
+	ne, err := algebraic.NonEmptyFromSlice(w.KeyPaths)
+	if err != nil || mask != 2 {
+		return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", w.Kind.String()))
 	}
-	items, err := mapSliceErr(raw, decFn)
+	var pass algebraic.Option[KeyPassphraseBinding]
+	if w.Passphrase != nil {
+		pass = algebraic.Some(*w.Passphrase)
+	}
+	res, err := NewAuthPrivateKey(ne, pass, w.CertPaths)
 	if err != nil {
 		return nil, err
+	}
+	return res, nil
+}
+func decodeAgentWire(w authMethodWire, mask uint8) (AuthMethod, error) {
+	if mask&^4 != 0 {
+		return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", w.Kind.String()))
+	}
+	var spec algebraic.Option[AgentSpec]
+	if w.AgentSpec != nil {
+		spec = algebraic.Some(*w.AgentSpec)
+	}
+	res, err := NewAuthAgentWithFilter(spec, w.AllowedFingerprints, w.IdentitiesOnly)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+func decodeKbdInteractiveWire(maskOK bool, raw []challengeRuleWire) (AuthMethod, error) {
+	if !maskOK {
+		return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", AuthMethodKindKeyboardInteractive.String()))
+	}
+	items := make([]ChallengeRule, len(raw))
+	for i, rw := range raw {
+		item, err := decodeChallengeRuleWire(rw)
+		if err != nil {
+			return nil, err
+		}
+		items[i] = item
 	}
 	ne, err := algebraic.NonEmptyFromSlice(items)
 	if err != nil {
 		return nil, domi18n.WrapSentinel(ErrInvalidAuthMethod, err)
 	}
-	return build(ne)
+	res, err := NewAuthKeyboardInteractive(ne)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+func decodeCompositeWire(maskOK bool, raw []authMethodWire, nextDepth int) (AuthMethod, error) {
+	if !maskOK {
+		return nil, domi18n.EF(ErrInvalidAuthMethod, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", "composite"))
+	}
+	items := make([]AuthMethod, len(raw))
+	for i, mw := range raw {
+		item, err := decodeAuthMethodWire(mw, nextDepth)
+		if err != nil {
+			return nil, err
+		}
+		items[i] = item
+	}
+	ne, err := algebraic.NonEmptyFromSlice(items)
+	if err != nil {
+		return nil, domi18n.WrapSentinel(ErrInvalidAuthMethod, err)
+	}
+	res, err := NewAuthComposite(ne)
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 func encodeNodeOriginWire(origin NodeOrigin) (nodeOriginWire, error) {
 	if origin == nil || !origin.IsValid() {
@@ -279,7 +404,11 @@ func decodeNodeOriginWire(w nodeOriginWire) (NodeOrigin, error) {
 			return NewOriginManaged(), nil
 		}
 	case option.OriginAdHoc:
-		return NewOriginAdHoc(w.ParentNode)
+		res, err := NewOriginAdHoc(w.ParentNode)
+		if err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
 	return nil, domi18n.EF(ErrInvalidNodeOrigin, domi18n.KeyCommonJSONVariantInvalid, domi18n.Str("variant", w.Kind.String()))
 }
@@ -290,7 +419,19 @@ func (h Host) MarshalJSONTo(e *jsontext.Encoder) error {
 	})
 }
 func (h *Host) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return unmarshalJSON(h, d, ErrInvalidHost, func(w hostWire) (Host, error) { return NewHost(HostSpec(w)) })
+	if h == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*h = Host{}
+	var w hostWire
+	if err := decodeJSONNoNull(d, &w, ErrInvalidHost); err != nil {
+		return err
+	}
+	parsed, err := NewHost(HostSpec(w))
+	if err == nil {
+		*h = parsed
+	}
+	return err
 }
 func (id Identity) MarshalJSONTo(e *jsontext.Encoder) error {
 	if !id.IsValid() {
@@ -300,13 +441,23 @@ func (id Identity) MarshalJSONTo(e *jsontext.Encoder) error {
 	return marshalValidWire(e, err == nil, err, identityWire{id.id, id.user, aw, id.description, id.tags, id.syncSource})
 }
 func (id *Identity) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return unmarshalJSON(id, d, ErrInvalidIdentity, func(w identityWire) (Identity, error) {
-		auth, err := decodeAuthMethodWire(w.Auth, 1)
-		if err != nil {
-			return Identity{}, domi18n.WrapSentinel(ErrInvalidIdentity, err)
-		}
-		return NewIdentity(IdentitySpec{w.ID, w.User, auth, w.Description, w.Tags, w.SyncSource})
-	})
+	if id == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*id = Identity{}
+	var w identityWire
+	if err := decodeJSONNoNull(d, &w, ErrInvalidIdentity); err != nil {
+		return err
+	}
+	auth, err := decodeAuthMethodWire(w.Auth, 1)
+	if err != nil {
+		return domi18n.WrapSentinel(ErrInvalidIdentity, err)
+	}
+	parsed, err := NewIdentity(IdentitySpec{w.ID, w.User, auth, w.Description, w.Tags, w.SyncSource})
+	if err == nil {
+		*id = parsed
+	}
+	return err
 }
 func (n Node) MarshalJSONTo(e *jsontext.Encoder) error {
 	if !n.IsValid() {
@@ -320,17 +471,27 @@ func (n Node) MarshalJSONTo(e *jsontext.Encoder) error {
 	})
 }
 func (n *Node) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return unmarshalJSONStrict(n, d, ErrInvalidNode, func(w nodeWire) (Node, error) {
-		origin, err := decodeNodeOriginWire(w.Origin)
-		if err != nil {
-			return Node{}, domi18n.WrapSentinel(ErrInvalidNode, err)
-		}
-		return NewNode(NodeSpec{
-			ID: w.ID, HostRef: w.HostRef, IdentityRef: w.IdentityRef, Profiles: w.Profiles, Aliases: w.Aliases, Tags: w.Tags,
-			Proxy: w.Proxy.route, Execution: w.Execution, Options: w.Options,
-			Privilege: w.Privilege, PrivilegePasswordRef: w.PrivilegePasswordRef, Origin: origin, SyncSource: w.SyncSource, Description: w.Description,
-		})
+	if n == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*n = Node{}
+	var w nodeWire
+	if err := decodeJSONStrict(d, &w, ErrInvalidNode); err != nil {
+		return err
+	}
+	origin, err := decodeNodeOriginWire(w.Origin)
+	if err != nil {
+		return domi18n.WrapSentinel(ErrInvalidNode, err)
+	}
+	parsed, err := NewNode(NodeSpec{
+		ID: w.ID, HostRef: w.HostRef, IdentityRef: w.IdentityRef, Profiles: w.Profiles, Aliases: w.Aliases, Tags: w.Tags,
+		Proxy: w.Proxy.route, Execution: w.Execution, Options: w.Options,
+		Privilege: w.Privilege, PrivilegePasswordRef: w.PrivilegePasswordRef, Origin: origin, SyncSource: w.SyncSource, Description: w.Description,
 	})
+	if err == nil {
+		*n = parsed
+	}
+	return err
 }
 func (b ImportBundle) MarshalJSONTo(e *jsontext.Encoder) error {
 	return marshalValidWire(e, b.IsValid(), ErrInvalidImportBundle, importBundleWire{
@@ -343,5 +504,17 @@ func (b ImportBundle) MarshalJSONTo(e *jsontext.Encoder) error {
 	})
 }
 func (b *ImportBundle) UnmarshalJSONFrom(d *jsontext.Decoder) error {
-	return unmarshalJSON(b, d, ErrInvalidImportBundle, func(w importBundleWire) (ImportBundle, error) { return NewImportBundle(ImportBundleSpec(w)) })
+	if b == nil || d == nil {
+		return ErrNilReceiver
+	}
+	*b = ImportBundle{}
+	var w importBundleWire
+	if err := decodeJSONNoNull(d, &w, ErrInvalidImportBundle); err != nil {
+		return err
+	}
+	parsed, err := NewImportBundle(ImportBundleSpec(w))
+	if err == nil {
+		*b = parsed
+	}
+	return err
 }

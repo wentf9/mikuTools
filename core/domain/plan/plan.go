@@ -305,9 +305,9 @@ func (p SealedConnectionPlan) CanonicalJSON() ([]byte, error) {
 }
 
 type sealedPlanWire struct {
-	Hops       []HopSpec                    `json:"hops"`
-	HopDigests []HopDigest                  `json:"hop_digests"`
-	PlanDigest algebraic.Option[PlanDigest] `json:"plan_digest"`
+	Hops       []HopSpec   `json:"hops"`
+	HopDigests []HopDigest `json:"hop_digests"`
+	PlanDigest *PlanDigest `json:"plan_digest"`
 }
 
 func (p SealedConnectionPlan) MarshalJSONTo(enc *jsontext.Encoder) error {
@@ -317,33 +317,39 @@ func (p SealedConnectionPlan) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return jsonv2.MarshalEncode(enc, sealedPlanWire{
 		Hops:       p.hops.Slice(),
 		HopDigests: p.hopDigests.Slice(),
-		PlanDigest: algebraic.Some(p.planDigest),
+		PlanDigest: &p.planDigest,
 	})
 }
 
 func (p *SealedConnectionPlan) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	return unmarshalJSONWithNullReject(p, dec, ErrInvalidConnectionPlan, func(w sealedPlanWire) (SealedConnectionPlan, error) {
-		neHops, err := algebraic.NonEmptyFromSlice(w.Hops)
-		if err != nil {
-			return SealedConnectionPlan{}, fmt.Errorf("%w: %w", ErrInvalidConnectionPlan, err)
-		}
-		pd, hasPD := w.PlanDigest.Get()
-		if !hasPD || len(w.HopDigests) == 0 {
-			return SealedConnectionPlan{}, fmt.Errorf("%w: missing required field hop_digests/plan_digest", ErrTamperedPlanDigest)
-		}
-		rebuilt, err := NewSealedConnectionPlan(neHops)
-		if err != nil {
-			return SealedConnectionPlan{}, err
-		}
-		if !slices.EqualFunc(w.Hops, rebuilt.hops.Slice(), HopSpec.Equal) {
-			return SealedConnectionPlan{}, fmt.Errorf("%w: hops digest verification failed", ErrTamperedPlanDigest)
-		}
-		if !slices.EqualFunc(w.HopDigests, rebuilt.hopDigests.Slice(), HopDigest.Equal) {
-			return SealedConnectionPlan{}, fmt.Errorf("%w: hop_digests digest verification failed", ErrTamperedPlanDigest)
-		}
-		if !pd.Equal(rebuilt.planDigest) {
-			return SealedConnectionPlan{}, fmt.Errorf("%w: plan_digest digest verification failed", ErrTamperedPlanDigest)
-		}
-		return rebuilt, nil
-	})
+	if p == nil || dec == nil {
+		return ErrNilReceiver
+	}
+	*p = SealedConnectionPlan{}
+	var w sealedPlanWire
+	if err := decodeJSONStrict(dec, &w, ErrInvalidConnectionPlan); err != nil {
+		return err
+	}
+	neHops, err := algebraic.NonEmptyFromSlice(w.Hops)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidConnectionPlan, err)
+	}
+	if w.PlanDigest == nil || len(w.HopDigests) == 0 {
+		return fmt.Errorf("%w: missing required field hop_digests/plan_digest", ErrTamperedPlanDigest)
+	}
+	rebuilt, err := NewSealedConnectionPlan(neHops)
+	if err != nil {
+		return err
+	}
+	if !slices.EqualFunc(w.Hops, rebuilt.hops.Slice(), HopSpec.Equal) {
+		return fmt.Errorf("%w: hops digest verification failed", ErrTamperedPlanDigest)
+	}
+	if !slices.EqualFunc(w.HopDigests, rebuilt.hopDigests.Slice(), HopDigest.Equal) {
+		return fmt.Errorf("%w: hop_digests digest verification failed", ErrTamperedPlanDigest)
+	}
+	if !w.PlanDigest.Equal(rebuilt.planDigest) {
+		return fmt.Errorf("%w: plan_digest digest verification failed", ErrTamperedPlanDigest)
+	}
+	*p = rebuilt
+	return nil
 }

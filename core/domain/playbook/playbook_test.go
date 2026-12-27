@@ -728,3 +728,150 @@ func TestUnmarshalExactMissingFields(t *testing.T) {
 		t.Fatalf("copy 缺 dest 报错不精准: %v", err)
 	}
 }
+
+func TestUnmarshalStepActionFromErrorReturnsUntypedNil(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr error
+	}{
+		{
+			name:    "shell negative timeout",
+			raw:     `{"kind":"shell","command":"echo hi","timeout":"-1s"}`,
+			wantErr: ErrInvalidStepAction,
+		},
+		{
+			name:    "shell whitespace command",
+			raw:     `{"kind":"shell","command":"   "}`,
+			wantErr: ErrInvalidStepAction,
+		},
+		{
+			name:    "script negative timeout",
+			raw:     `{"kind":"script","source":"scripts/run.sh","timeout":"-1s"}`,
+			wantErr: ErrInvalidStepAction,
+		},
+		{
+			name:    "copy disallowed symlink policy",
+			raw:     `{"kind":"copy","source":"files/app.conf","symlink_policy":"skip","dest":"/etc/app.conf"}`,
+			wantErr: ErrInvalidStepAction,
+		},
+		{
+			name:    "template invalid var key",
+			raw:     `{"kind":"template","source":"templates/nginx.tmpl","dest":"/etc/nginx/site.conf","vars":{"1BAD":"x"}}`,
+			wantErr: ErrInvalidStepAction,
+		},
+		{
+			name:    "ensure invalid check variant",
+			raw:     `{"kind":"ensure","check":{"kind":"copy","source":"files/a.txt","dest":"/tmp/a.txt"},"action":{"kind":"shell","command":"echo hi"}}`,
+			wantErr: ErrInvalidEnsureCheck,
+		},
+		{
+			name:    "ensure max_retries exceeded",
+			raw:     `{"kind":"ensure","check":{"kind":"shell","command":"true"},"action":{"kind":"shell","command":"echo hi"},"max_retries":11}`,
+			wantErr: ErrInvalidStepAction,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := UnmarshalStepActionFrom(jsontext.NewDecoder(strings.NewReader(tc.raw)))
+			if err == nil || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("UnmarshalStepActionFrom 期望错误 %v，实际 err=%v", tc.wantErr, err)
+			}
+			if got != nil {
+				t.Fatalf("UnmarshalStepActionFrom 失败时必须返回无类型 nil 接口，实际得到 %T", got)
+			}
+			var w stepActionWire
+			if err := decodeJSONStrict(jsontext.NewDecoder(strings.NewReader(tc.raw)), &w, ErrInvalidStepAction); err != nil {
+				t.Fatalf("测试夹具 wire 解码意外失败: %v", err)
+			}
+			gotWire, errWire := decodeStepActionWire(w, 0)
+			if errWire == nil || !errors.Is(errWire, tc.wantErr) {
+				t.Fatalf("decodeStepActionWire 期望错误 %v，实际 err=%v", tc.wantErr, errWire)
+			}
+			if gotWire != nil {
+				t.Fatalf("decodeStepActionWire 失败时必须返回无类型 nil 接口，实际得到 %T", gotWire)
+			}
+		})
+	}
+}
+
+func TestReportZeroDurationOmitZeroStructFieldsRoundTrip(t *testing.T) {
+	pb := mustFullPlaybook(t)
+	nA := mustNodeID(t, "node-a")
+	s1 := mustStepID(t, "s1-shell")
+	rec, err := NewStepExecutionRecord(StepExecutionRecordSpec{
+		NodeID:   nA,
+		StepID:   s1,
+		Status:   StepStatusSkipped,
+		Duration: algebraic.ZeroDuration(),
+	})
+	if err != nil {
+		t.Fatalf("NewStepExecutionRecord(0s) 失败: %v", err)
+	}
+	rawRec, err := jsonv2.Marshal(rec, jsonv2.Deterministic(true), jsonv2.OmitZeroStructFields(true))
+	if err != nil {
+		t.Fatalf("Marshal StepExecutionRecord(OmitZeroStructFields) 失败: %v", err)
+	}
+	if !strings.Contains(string(rawRec), `"duration":"0s"`) {
+		t.Fatalf("OmitZeroStructFields(true) 下 0s duration 被丢弃: %s", rawRec)
+	}
+	var rtRec StepExecutionRecord
+	if err := jsonv2.Unmarshal(rawRec, &rtRec); err != nil || !rtRec.Equal(rec) || !rtRec.Duration().Equal(algebraic.ZeroDuration()) {
+		t.Fatalf("0s StepExecutionRecord JSON 往返失败: err=%v rt=%+v", err, rtRec)
+	}
+
+	rep, err := FoldPlaybookReport(pb, []StepExecutionRecord{rec})
+	if err != nil {
+		t.Fatalf("FoldPlaybookReport 失败: %v", err)
+	}
+	nr := rep.Nodes()[0]
+	rawNR, err := jsonv2.Marshal(nr, jsonv2.Deterministic(true), jsonv2.OmitZeroStructFields(true))
+	if err != nil {
+		t.Fatalf("Marshal NodeReport(OmitZeroStructFields) 失败: %v", err)
+	}
+	if !strings.Contains(string(rawNR), `"total_duration":"0s"`) || !strings.Contains(string(rawNR), `"duration":"0s"`) {
+		t.Fatalf("OmitZeroStructFields(true) 下 NodeReport 0s 时长字段被丢弃: %s", rawNR)
+	}
+	var rtNR NodeReport
+	if err := jsonv2.Unmarshal(rawNR, &rtNR); err != nil || !rtNR.Equal(nr) || !rtNR.TotalDuration().Equal(algebraic.ZeroDuration()) {
+		t.Fatalf("0s NodeReport JSON 往返失败: err=%v rt=%+v", err, rtNR)
+	}
+
+	rawRep, err := jsonv2.Marshal(rep, jsonv2.Deterministic(true), jsonv2.OmitZeroStructFields(true))
+	if err != nil {
+		t.Fatalf("Marshal PlaybookReport(OmitZeroStructFields) 失败: %v", err)
+	}
+	var rtRep PlaybookReport
+	if err := jsonv2.Unmarshal(rawRep, &rtRep); err != nil || !rtRep.Equal(rep) {
+		t.Fatalf("0s PlaybookReport JSON 往返失败: err=%v", err)
+	}
+	assertReportMissingZeroDurationRejected(t, string(rawRec), string(rawNR))
+}
+
+func assertReportMissingZeroDurationRejected(t *testing.T, rawRec, rawNR string) {
+	t.Helper()
+	for _, badRec := range []string{
+		strings.Replace(rawRec, `,"duration":"0s"`, "", 1),
+		strings.Replace(rawRec, `"duration":"0s"`, `"duration":null`, 1),
+	} {
+		if badRec == rawRec {
+			t.Fatalf("测试夹具未命中 StepExecutionRecord duration 字段: %s", rawRec)
+		}
+		var dst StepExecutionRecord
+		if err := jsonv2.Unmarshal([]byte(badRec), &dst); !errors.Is(err, ErrInvalidStepRecord) || dst.IsValid() {
+			t.Fatalf("缺失/null duration 的 StepExecutionRecord 必须拒绝: json=%s err=%v", badRec, err)
+		}
+	}
+	for _, badNR := range []string{
+		strings.Replace(rawNR, `,"total_duration":"0s"`, "", 1),
+		strings.Replace(rawNR, `"total_duration":"0s"`, `"total_duration":null`, 1),
+	} {
+		if badNR == rawNR {
+			t.Fatalf("测试夹具未命中 NodeReport total_duration 字段: %s", rawNR)
+		}
+		var dst NodeReport
+		if err := jsonv2.Unmarshal([]byte(badNR), &dst); !errors.Is(err, ErrEmptyReport) || dst.IsValid() {
+			t.Fatalf("缺失/null total_duration 的 NodeReport 必须拒绝: json=%s err=%v", badNR, err)
+		}
+	}
+}
