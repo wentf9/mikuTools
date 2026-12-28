@@ -28,11 +28,9 @@ func assertMigrateSentinelsDistinct(t *testing.T, enLoc, zhLoc *Localizer) {
 		KeyMigrateSchemaUnsupportedVersion,
 		KeyMigrateSchemaInvalidConfig,
 		KeyMigrateSchemaInvalidPlaybook,
-		KeyMigrateVaultCorrupt,
 		KeyMigrateTransformFailed,
 		KeyMigrateApplyFailed,
 		KeyMigrateWizardCanceled,
-		KeyMigrateCLIUsage,
 	}
 	sentinels := make([]error, len(sentinelIDs))
 	for i, id := range sentinelIDs {
@@ -57,7 +55,6 @@ func assertMigrateSampleErrorsRender(t *testing.T, enLoc, zhLoc *Localizer) {
 	t.Helper()
 	v1Sent := Sentinel(KeyMigrateSchemaV1Unsupported)
 	cfgSent := Sentinel(KeyMigrateSchemaInvalidConfig)
-	vaultSent := Sentinel(KeyMigrateVaultCorrupt)
 	applySent := Sentinel(KeyMigrateApplyFailed)
 
 	samples := []error{
@@ -66,7 +63,7 @@ func assertMigrateSampleErrorsRender(t *testing.T, enLoc, zhLoc *Localizer) {
 		EF(Sentinel(KeyMigrateSchemaUnsupportedVersion), KeyMigrateSchemaUnsupportedVersionDetail, Int("version", 3)),
 		EF(cfgSent, KeyMigrateSchemaPlaintextForbidden, Str("field", "password"), Str("section", "identities.root")),
 		EF(cfgSent, KeyMigrateSchemaDuplicateSSHOption, Str("option", "ControlMaster"), Str("section", "ssh_options")),
-		EF(vaultSent, KeyMigrateVaultMacOSCDHashDenied, Str("store", "system"), Str("item", "prod-pw"), Int("status", -25293)),
+		E(KeyMigrateVaultMacOSCDHashDenied, Str("store", "system"), Str("item", "prod-pw"), Int("status", -25293)),
 		E(KeyMigrateVaultExpiredSkipped, Str("store", "file"), Str("item", "old-pw"), Str("expired_at", "2025-01-01T00:00:00Z")),
 		E(KeyMigrateTransformIgnoredAuditLog, BoundStr("path", "~/.xops/audit.jsonl")),
 		E(KeyMigrateTransformIgnoredCanonicalize, BoundStr("option", "canonicalize_hostname"), BoundStr("section", "ssh_options")),
@@ -80,7 +77,7 @@ func assertMigrateSampleErrorsRender(t *testing.T, enLoc, zhLoc *Localizer) {
 		E(KeyMigrateWizardPromptNewPassphrase, BoundStr("store", "local")),
 		E(KeyMigrateWizardConfirmNewPassphrase, BoundStr("store", "local")),
 		E(KeyMigrateWizardPassphraseMismatch),
-		EF(Sentinel(KeyMigrateCLIUsage), KeyMigrateCLIUnknownCommand, BoundStr("cmd", "bogus")),
+		E(KeyMigrateCLIUnknownCommand, BoundStr("cmd", "bogus")),
 	}
 	for _, sample := range samples {
 		if gotEn := enLoc.RenderError(sample); gotEn != sample.Error() {

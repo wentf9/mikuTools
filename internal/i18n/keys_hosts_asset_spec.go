@@ -176,13 +176,8 @@ const (
 	KeyCLIHostsIDArgConflict              domi18n.MessageID = "cli.err.hosts.id_arg_conflict"
 	KeyCLIVaultMigrateSameStore           domi18n.MessageID = "cli.err.vault.migrate_same_store"
 
-	KeyCLIRememberSaved            domi18n.MessageID = "cli.remember.saved"
-	KeyCLIHostsProbeSummary        domi18n.MessageID = "cli.hosts.probe_summary"
-	KeyCLIHostsProbeOK             domi18n.MessageID = "cli.hosts.probe_ok"
-	KeyCLIHostsProbeOKPriv         domi18n.MessageID = "cli.hosts.probe_ok_priv"
 	KeyCLIHostsProbeFail           domi18n.MessageID = "cli.hosts.probe_fail"
 	KeyCLIHostsVerifyEnrolled      domi18n.MessageID = "cli.hosts.verify_enrolled"
-	KeyCLIHostsRenameOK            domi18n.MessageID = "cli.hosts.rename_ok"
 	KeyCLIHostsSyncRenameLine      domi18n.MessageID = "cli.hosts.sync_rename_line"
 	KeyCLIHostsPolicyDriftWarn     domi18n.MessageID = "cli.hosts.policy_drift_warn"
 	KeyCLIHostsStaleIDWarn         domi18n.MessageID = "cli.hosts.stale_id_warn"

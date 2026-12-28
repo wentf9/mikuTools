@@ -288,9 +288,6 @@ func TestNewCatalogFromEntriesContractAndValidation(t *testing.T) {
 	if got := cat.For(domi18n.LocaleEn).T(domi18n.KeyCommonTimeout); got != "timed out" {
 		t.Fatalf("调用方修改入参 map 不得影响已构建 Catalog: got=%q", got)
 	}
-	if got := cat.For(domi18n.LocaleEn).TPlural(domi18n.KeyCommonNotFound, 1); got != "1 host missing" {
-		t.Fatalf("NewCatalogFromEntries 复数单数渲染异常: got=%q", got)
-	}
 	if got := cat.For(domi18n.LocaleZh).T(domi18n.KeyCommonTimeout); got != "操作超时" {
 		t.Fatalf("NewCatalogFromEntries 中文渲染异常: got=%q", got)
 	}

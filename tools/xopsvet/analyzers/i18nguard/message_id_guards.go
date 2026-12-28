@@ -199,9 +199,9 @@ func isI18nConstructorOrRenderer(obj types.Object) bool {
 		}, obj.Name())
 	case internalI18nPkgPath:
 		return slices.Contains([]string{
-			"NewMessage", "NewPluralMessage",
+			"NewMessage",
 			"Sentinel", "E", "EF", "Wrap", "WrapS",
-			"T", "TPlural",
+			"T",
 		}, obj.Name())
 	default:
 		return false

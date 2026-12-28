@@ -227,7 +227,7 @@ func assertJSONErrorEnvelopeBilingual(t *testing.T, cat *i18n.Catalog) {
 	t.Helper()
 	envEn := runUnsupportedJSON(t, cat, "en")
 	envZh := runUnsupportedJSON(t, cat, "zh")
-	if envEn.Error == envZh.Error || !strings.Contains(envZh.Error, "暂未开放") {
+	if envEn.Error == envZh.Error || !strings.Contains(envZh.Error, "不支持该命令能力") {
 		t.Fatalf("ErrorEnvelope.Error 必须双语本地化: en=%q zh=%q", envEn.Error, envZh.Error)
 	}
 }
@@ -236,7 +236,7 @@ func runUnsupportedJSON(t *testing.T, cat *i18n.Catalog, lang string) clikit.Err
 	t.Helper()
 	h := newFullAppHarness(t, func(cfg *cli.AppConfig) { cfg.Catalog = cat }, nil)
 	h.eng.runStdioFn = func(context.Context, engine.StdioForwardRequest) (execution.ExecutionOutcome, error) {
-		return nil, i18n.EF(engine.ErrUnsupported, i18n.KeyCLISSHStdioFwdUnsupported)
+		return nil, i18n.EF(engine.ErrUnsupported, i18n.KeyCLIUnsupportedRunner)
 	}
 	code := h.app.Run(context.Background(), []string{"--lang", lang, "--json", "ssh", "-W", "10.0.0.5:443", "bastion"})
 	if code != clikit.ExitSSHError {

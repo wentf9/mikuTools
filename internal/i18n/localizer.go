@@ -53,10 +53,6 @@ func (l *Localizer) T(id domi18n.MessageID, params ...domi18n.Param) string {
 	return l.renderByID(id, false, 0, params, 0)
 }
 
-func (l *Localizer) TPlural(id domi18n.MessageID, count int64, params ...domi18n.Param) string {
-	return l.renderByID(id, true, count, params, 0)
-}
-
 func (l *Localizer) Render(msg domi18n.Message) string {
 	return l.renderMessage(msg, 0)
 }

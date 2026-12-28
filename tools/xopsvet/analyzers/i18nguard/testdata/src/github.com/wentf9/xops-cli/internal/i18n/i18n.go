@@ -31,8 +31,7 @@ func EF(s error, id domi18n.MessageID, params ...domi18n.Param) error {
 func WrapS(s, c error, id domi18n.MessageID, params ...domi18n.Param) error {
 	return domi18n.NewErrorWithFallback(s, c, id, "root", params...)
 }
-func (*Localizer) T(id domi18n.MessageID) string                { return "" }
-func (*Localizer) TPlural(id domi18n.MessageID, n int64) string { return "" }
+func (*Localizer) T(id domi18n.MessageID) string { return "" }
 
 // 合法：属主包内 YAML 词库加载可将键字符串转换为 MessageID，且允许 errors.Join、实现匹配方法集 LocalizableView 的结构体错误与 TUI 非 CJK 符号。
 func LoadKey(raw string) domi18n.MessageID {

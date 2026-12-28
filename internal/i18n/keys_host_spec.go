@@ -159,7 +159,6 @@ const (
 	KeyHostAgentKeyNotFound         domi18n.MessageID = "host.agent.key_not_found"
 	KeyHostSSHFPDNSRcode            domi18n.MessageID = "host.sshfp.dns_rcode"
 	KeyHostSSHFPNoServers           domi18n.MessageID = "host.sshfp.no_servers"
-	KeyHostSSHFPInvalidServerAddr   domi18n.MessageID = "host.sshfp.invalid_server_addr"
 	KeyHostSSHFPWinAdaptersFailed   domi18n.MessageID = "host.sshfp.win_adapters_failed"
 	KeyHostSSHFPInvalidDNSName      domi18n.MessageID = "host.sshfp.invalid_dns_name"
 	KeyHostSSHFPDNSHeaderMismatch   domi18n.MessageID = "host.sshfp.dns_header_mismatch"
@@ -210,5 +209,4 @@ const (
 	KeyHostFilePickerInvalidURI      domi18n.MessageID = "host.filepicker.invalid_uri"
 	KeyHostFilePickerDBusInvalidAddr domi18n.MessageID = "host.filepicker.dbus_invalid_addr"
 	KeyHostFilePickerDBusFailed      domi18n.MessageID = "host.filepicker.dbus_failed"
-	KeyHostFilePickerDefaultTitle    domi18n.MessageID = "host.filepicker.default_title"
 )

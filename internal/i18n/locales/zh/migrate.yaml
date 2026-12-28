@@ -16,7 +16,6 @@ migrate.schema.root_must_be_mapping: "旧版 YAML 根节点必须为映射对象
 migrate.schema.duplicate_key: "分节 {section} 中存在重复的 YAML 键 {key}"
 migrate.schema.alias_forbidden: "分节 {section} 中禁止使用 YAML 锚点或别名"
 migrate.schema.plaintext_forbidden: "分节 {section} 包含禁止的明文机密字段 {field}；请先使用旧版 xops 将凭据迁移至 Schema v2"
-migrate.schema.unknown_field: "分节 {section} 包含未知字段 {field}"
 migrate.schema.invalid_field: "分节 {section} 中的字段 {field} 取值非法"
 migrate.schema.invalid_field_value: "分节 {section} 中的字段 {field} 取值 {value} 非法"
 migrate.schema.invalid_duration: "分节 {section} 中的字段 {field} 时长 {value} 非法"
@@ -33,13 +32,7 @@ migrate.schema.nil_context: "迁移上下文不能为空"
 migrate.schema.nil_fs: "受限文件系统依赖不能为空"
 
 # ---- 旧版凭据库解密、过期跳过与系统钥匙串诊断 ----
-migrate.vault.corrupt: "旧版凭据库已损坏或不可读"
-migrate.vault.magic_mismatch: "旧版凭据库文件 {file} 的魔数头不匹配"
-migrate.vault.meta_hash_mismatch: "旧版凭据库 CURRENT 中的 MetaHash 与 vault.meta 摘要不匹配"
-migrate.vault.store_id_mismatch: "旧版凭据库 StoreID {got} 与预期存储 {want} 不匹配"
 migrate.vault.unsupported_wrap: "不支持的旧版凭据库密钥包装模式 {mode}"
-migrate.vault.decrypt_failed: "解密旧版凭据库存储 {store} 失败"
-migrate.vault.item_decrypt_failed: "解密旧版凭据库条目 {store}/{item} 失败"
 migrate.vault.item_not_found: "未找到旧版凭据条目 {store}/{item}"
 migrate.vault.expired_skipped: "已跳过过期旧版凭据 {store}/{item}（过期时间 {expired_at}；可传 --include-expired 强制迁移）"
 migrate.vault.passphrase_required: "解锁旧版离线凭据库存储 {store} 需要主口令"
@@ -48,8 +41,6 @@ migrate.vault.keychain_read_failed: "读取旧版系统钥匙串条目 {store}/{
 migrate.vault.macos_cdhash_denied: "macOS 钥匙串拒绝了非交互访问 {store}/{item}（OSStatus {status}，通常由二进制签名/CDHash ACL 变更触发）；请在钥匙串访问中授权新版 xops 或改迁至 offline_aead 离线库"
 migrate.vault.external_denied: "读取旧版外部凭据存储 {store}（{kind}）需要显式授权"
 migrate.vault.external_read_failed: "从旧版 {kind} 存储读取凭据 {store}/{item} 失败"
-migrate.vault.key_fingerprint_failed: "为身份 {identity} 推导 SSH 公钥指纹失败"
-migrate.vault.symlink_rejected: "拒绝旧版凭据库中的符号链接或非预期文件类型 {path}"
 
 # ---- 纯转换引擎、残余不兼容项与标识符重映射 ----
 migrate.transform.failed: "旧版配置转换失败"
@@ -97,7 +88,6 @@ migrate.wizard.confirm_new_passphrase: "请再次输入新版 v2 离线凭据库
 migrate.wizard.passphrase_mismatch: "两次输入的新版离线凭据库主口令不一致"
 
 # ---- CLI 错误 ----
-migrate.cli.err.usage: "xops-migrate：命令行参数无效"
 migrate.cli.err.unknown_command: "未知命令 {cmd}（请运行 'xops-migrate --help' 查看用法）"
 migrate.cli.err.unknown_flag: "未知选项 {flag}"
 migrate.cli.err.missing_flag_value: "选项 {flag} 缺少参数值"

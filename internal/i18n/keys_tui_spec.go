@@ -150,7 +150,6 @@ const (
 	KeyTUIModalNodeFieldEndpoint      domi18n.MessageID = "tui.modal.node.field_endpoint"
 	KeyTUIModalNodeFieldUser          domi18n.MessageID = "tui.modal.node.field_user"
 	KeyTUIModalNodeFieldAuth          domi18n.MessageID = "tui.modal.node.field_auth"
-	KeyTUIModalNodeFieldCredential    domi18n.MessageID = "tui.modal.node.field_credential"
 	KeyTUIModalNodeFieldCredNone      domi18n.MessageID = "tui.modal.node.field_cred_none"
 	KeyTUIModalNodeFieldCredKey       domi18n.MessageID = "tui.modal.node.field_cred_key"
 	KeyTUIModalNodeFieldCredPass      domi18n.MessageID = "tui.modal.node.field_cred_pass"
