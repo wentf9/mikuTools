@@ -305,8 +305,7 @@ func (u *Upgrader) doBoundedGET(
 }
 
 func mapHTTPRequestError(err error, parsed *url.URL) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.Err != nil {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Err != nil {
 		err = urlErr.Err
 	}
 	if errors.Is(err, ErrInvalidRelease) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

@@ -69,8 +69,7 @@ func serveLoopbackDNSLoop(ctx context.Context, pc net.PacketConn, records map[st
 		_ = pc.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 		nr, addr, rErr := pc.ReadFrom(buf)
 		if rErr != nil {
-			var ne net.Error
-			if errors.As(rErr, &ne) && ne.Timeout() {
+			if ne, ok := errors.AsType[net.Error](rErr); ok && ne.Timeout() {
 				continue
 			}
 			return

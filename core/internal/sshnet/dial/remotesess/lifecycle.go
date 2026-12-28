@@ -221,16 +221,14 @@ func (s *Session) buildWaitOutcome(ctx context.Context, waitErr, ioErr error) (e
 		}
 		return out, err
 	}
-	var exitErr *ssh.ExitError
-	if errors.As(waitErr, &exitErr) {
+	if exitErr, ok := errors.AsType[*ssh.ExitError](waitErr); ok {
 		out, err := buildExitErrorOutcome(exitErr, trunc)
 		if err == nil && ioErr != nil {
 			return out, ioErr
 		}
 		return out, err
 	}
-	var missingErr *ssh.ExitMissingError
-	if errors.As(waitErr, &missingErr) {
+	if missingErr, ok := errors.AsType[*ssh.ExitMissingError](waitErr); ok {
 		out, err := execution.NewOutcomeCompleted(execution.NewExitUnknown(missingErr.Error()), trunc)
 		if err == nil && ioErr != nil {
 			return out, ioErr

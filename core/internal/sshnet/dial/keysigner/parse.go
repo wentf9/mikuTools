@@ -86,8 +86,8 @@ func ParsePrivateKeyBytes(
 	if err == nil {
 		return s, nil
 	}
-	var missingErr *ssh.PassphraseMissingError
-	if !errors.As(err, &missingErr) {
+	missingErr, ok := errors.AsType[*ssh.PassphraseMissingError](err)
+	if !ok {
 		return nil, domi18n.WrapS(ports.ErrAuthFailed, err, domi18n.KeyKeySignerParseKeyFailed)
 	}
 	binding, hasPass := passOpt.Get()

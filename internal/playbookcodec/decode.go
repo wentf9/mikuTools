@@ -153,12 +153,10 @@ func escapeJSONPointerToken(s string) string {
 }
 
 func translateDecodeError(err error, locs sourceMap) error {
-	var semErr *jsonv2.SemanticError
-	if errors.As(err, &semErr) {
+	if semErr, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
 		return translateSemanticError(semErr, locs)
 	}
-	var synErr *jsontext.SyntacticError
-	if errors.As(err, &synErr) {
+	if synErr, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
 		ptr := string(synErr.JSONPointer)
 		if loc, ok := lookupBestLoc(ptr, locs); ok {
 			return i18n.Wrap(synErr.Err, i18n.KeyCLIPlaybookYAMLAtLine,
@@ -202,11 +200,13 @@ func translateSemanticError(semErr *jsonv2.SemanticError, locs sourceMap) error 
 }
 
 func cleanJSONErrorTail(err error) error {
-	var nested *jsonv2.SemanticError
-	for errors.As(err, &nested) && nested.Err != nil {
+	for {
+		nested, ok := errors.AsType[*jsonv2.SemanticError](err)
+		if !ok || nested.Err == nil {
+			return err
+		}
 		err = nested.Err
 	}
-	return err
 }
 
 func lookupBestLoc(ptr string, locs sourceMap) (yamlLoc, bool) {

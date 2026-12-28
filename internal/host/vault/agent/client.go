@@ -196,8 +196,8 @@ func isClosingConnErr(err error) bool {
 		sys.IsConnResetErr(err) {
 		return true
 	}
-	var te netTimeoutErr
-	return errors.As(err, &te) && !te.Timeout()
+	te, ok := errors.AsType[netTimeoutErr](err)
+	return ok && !te.Timeout()
 }
 
 func (c *Client) exchangeRead(ctx context.Context, op byte, reqPayload []byte) (byte, []byte, bool, error) {

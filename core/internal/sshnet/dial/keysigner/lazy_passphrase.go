@@ -202,16 +202,14 @@ func wrapHardAuthErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	var existing *hardAuthError
-	if errors.As(err, &existing) {
+	if _, ok := errors.AsType[*hardAuthError](err); ok {
 		return err
 	}
 	return &hardAuthError{err: err}
 }
 
 func unwrapHardAuthErr(err error) (error, bool) {
-	var hard *hardAuthError
-	if errors.As(err, &hard) {
+	if hard, ok := errors.AsType[*hardAuthError](err); ok {
 		return hard.err, true
 	}
 	return err, false
@@ -382,8 +380,8 @@ func parseOrVerifyEncryptedHeader(keyBytes []byte, expectedOpt algebraic.Option[
 		}
 		return plain, nil
 	}
-	var miss *ssh.PassphraseMissingError
-	if !errors.As(err, &miss) {
+	miss, ok := errors.AsType[*ssh.PassphraseMissingError](err)
+	if !ok {
 		return nil, wrapHardAuthErr(domi18n.WrapS(ports.ErrAuthFailed, err, domi18n.KeyKeySignerParseKeyFailed))
 	}
 	if hasExpected && expectedFP.IsValid() && miss.PublicKey != nil && !FingerprintOfSSHKey(miss.PublicKey).Equal(expectedFP) {

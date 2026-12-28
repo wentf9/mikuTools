@@ -231,8 +231,7 @@ func inspectUnboundKeyBytes(keyBytes []byte) (unboundKeyInspect, error) {
 	if err == nil {
 		return unboundKeyInspect{signer: s}, nil
 	}
-	var miss *ssh.PassphraseMissingError
-	if errors.As(err, &miss) {
+	if miss, ok := errors.AsType[*ssh.PassphraseMissingError](err); ok {
 		return unboundKeyInspect{needsPass: true, encryptedPub: miss.PublicKey}, nil
 	}
 	return unboundKeyInspect{}, domi18n.WrapS(ports.ErrAuthFailed, err, domi18n.KeyKeySignerParseKeyFailed)
