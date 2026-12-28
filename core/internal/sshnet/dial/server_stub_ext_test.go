@@ -27,6 +27,7 @@ var (
 type loopbackSSHSpec struct {
 	hostSigner        ssh.Signer
 	rekeyThreshold    uint64
+	maxAuthTries      int
 	password          string
 	authorizedPubs    []ssh.PublicKey
 	trustedUserCA     ssh.PublicKey
@@ -152,7 +153,8 @@ func (s *loopbackSSHSpec) dialOnDemandLoopback(ctx context.Context) (net.Conn, e
 
 func (s *loopbackSSHSpec) buildServerConfig() *ssh.ServerConfig {
 	cfg := &ssh.ServerConfig{
-		Config: ssh.Config{RekeyThreshold: s.rekeyThreshold},
+		Config:       ssh.Config{RekeyThreshold: s.rekeyThreshold},
+		MaxAuthTries: s.maxAuthTries,
 	}
 	if s.password != "" {
 		cfg.PasswordCallback = func(_ ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {

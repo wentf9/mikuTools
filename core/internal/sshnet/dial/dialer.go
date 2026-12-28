@@ -413,8 +413,19 @@ func classifyHandshakeErr(ctx context.Context, err error) error {
 		errors.Is(err, ports.ErrSignerUnavailable) || errors.Is(err, ports.ErrDialFailed) {
 		return err
 	}
-	if strings.Contains(err.Error(), "unable to authenticate") {
+	if isSSHHandshakeAuthErr(err) {
 		return domi18n.WrapSentinel(ports.ErrAuthFailed, err)
 	}
 	return domi18n.WrapSentinel(ports.ErrDialFailed, err)
+}
+
+func isSSHHandshakeAuthErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "unable to authenticate") ||
+		strings.Contains(lower, "too many authentication failures") ||
+		strings.Contains(lower, "too many authentication attempts") ||
+		strings.Contains(lower, "ssh: disconnect, reason 14:")
 }

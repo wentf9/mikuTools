@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,6 +265,47 @@ func TestDialer_HostKeyPoliciesAndRealKnownHostsDB(t *testing.T) {
 	hopRev, digRev := mustSingleHopPlan(t, ep, agentAuth, layerNo)
 	if _, err := dB.DialHop(ctx, hopRev, digRev, nil); !errors.Is(err, ports.ErrHostKeyRevoked) {
 		t.Fatalf("@revoked 密钥在 No 模式下也须返回 ErrHostKeyRevoked，实际 %v", err)
+	}
+}
+
+func TestDialer_TooManyAuthenticationFailuresClassifiedAsAuthFailed(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	ctx := context.Background()
+
+	goodKey, _, _, _ := generateTestEd25519Key(t, "")
+	badKey1, _, _, _ := generateTestEd25519Key(t, "")
+	badKey2, _, _, _ := generateTestEd25519Key(t, "")
+	badKey3, _, _, _ := generateTestEd25519Key(t, "")
+
+	srv, srvPub := newLoopbackSSHSpec(t)
+	srv.authorizedPubs = []ssh.PublicKey{goodKey.PublicKey()}
+	srv.maxAuthTries = 1
+
+	db, _ := newRealKnownHostsDB(t)
+	ep := tck.MustEndpoint(t, "max-auth.example.test", 22)
+	if err := db.RecordHostKey(ctx, ep, srvPub, option.UnsetKnownHostsList()); err != nil {
+		t.Fatalf("RecordHostKey: %v", err)
+	}
+
+	d, err := dial.NewDialer(dial.Config{
+		HostTrust:   db,
+		Agent:       newMultiKeyAgentStub(t, badKey1, badKey2, badKey3),
+		DialContext: srv.dialFunc(),
+	})
+	if err != nil {
+		t.Fatalf("NewDialer: %v", err)
+	}
+
+	hop, dig := mustSingleHopPlan(t, ep, mustAgentAuth(t), option.UnsetOptionLayer())
+	_, dErr := d.DialHop(ctx, hop, dig, nil)
+	if !errors.Is(dErr, ports.ErrAuthFailed) {
+		t.Fatalf("服务端因 MaxAuthTries 断开须归类为 ErrAuthFailed，实际 %v", dErr)
+	}
+	if errors.Is(dErr, ports.ErrDialFailed) {
+		t.Fatalf("服务端因 MaxAuthTries 断开不应归类为 ErrDialFailed，实际 %v", dErr)
+	}
+	if !strings.Contains(strings.ToLower(dErr.Error()), "too many authentication failures") {
+		t.Fatalf("错误明细应保留服务端断开原因，实际 %v", dErr)
 	}
 }
 
