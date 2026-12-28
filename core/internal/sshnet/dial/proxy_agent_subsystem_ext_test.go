@@ -194,8 +194,8 @@ func mustParseAgentSpec(t *testing.T, raw string) inventory.AgentSpec {
 }
 
 func isSSHProhibited(err error) bool {
-	var openErr *ssh.OpenChannelError
-	return errors.As(err, &openErr) && openErr.Reason == ssh.Prohibited
+	openErr, ok := errors.AsType[*ssh.OpenChannelError](err)
+	return ok && openErr.Reason == ssh.Prohibited
 }
 
 func TestDialer_ProxyCommandTwoStage(t *testing.T) {

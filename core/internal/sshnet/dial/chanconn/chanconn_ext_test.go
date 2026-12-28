@@ -146,8 +146,7 @@ func TestWatchedConn_IOCloseWriteAndDeadlineSentinels(t *testing.T) {
 		t.Fatalf("SetReadDeadline: %v", err)
 	}
 	_, rErr := wc.Read(make([]byte, 8))
-	var netErr net.Error
-	if !errors.As(rErr, &netErr) || !netErr.Timeout() {
+	if netErr, ok := errors.AsType[net.Error](rErr); !ok || !netErr.Timeout() {
 		t.Fatalf("活跃读截止到期须返回 net.Error Timeout，实际 %v", rErr)
 	}
 	close(reqs)

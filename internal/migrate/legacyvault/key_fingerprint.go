@@ -57,8 +57,7 @@ func classifyPrivateKeyDecryptError(err error) error {
 	if errors.Is(err, x509.IncorrectPasswordError) {
 		return ports.ErrAuthFailed
 	}
-	var missingErr *ssh.PassphraseMissingError
-	if errors.As(err, &missingErr) {
+	if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); ok {
 		return ports.ErrAuthFailed
 	}
 	msg := strings.ToLower(err.Error())
