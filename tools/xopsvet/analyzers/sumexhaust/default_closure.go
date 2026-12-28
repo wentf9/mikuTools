@@ -2,12 +2,31 @@ package sumexhaust
 
 import (
 	"go/ast"
-	"go/token"
 	"go/types"
 	"slices"
 
+	"github.com/wentf9/xops-cli/tools/xopsvet/internal/failclosedast"
 	"github.com/wentf9/xops-cli/tools/xopsvet/internal/vetutil"
 )
+
+func isPermissiveExpr(info *types.Info, expr ast.Expr, st defaultScanState) bool {
+	return isPermissiveExprSeen(info, expr, st, make(map[*ast.FuncLit]bool))
+}
+
+func isPermissiveExprSeen(info *types.Info, expr ast.Expr, st defaultScanState, visited map[*ast.FuncLit]bool) bool {
+	return failclosedast.IsPermissiveExpr(failclosedast.EvalContext{
+		Info:           info,
+		Policy:         failclosedast.SecurityPolarityPolicy(),
+		PermissiveVars: st.permissiveVars,
+		EvalPermissiveCall: func(callExpr ast.Expr) (bool, bool) {
+			lit := resolveCalledFuncLit(info, callExpr, st.funcLitVars)
+			if lit == nil {
+				return false, false
+			}
+			return funcLitHasFailOpenReturn(info, lit, st, visited), true
+		},
+	}, expr)
+}
 
 func resolveCalledFuncLit(info *types.Info, expr ast.Expr, funcLitVars map[*types.Var]*ast.FuncLit) *ast.FuncLit {
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
@@ -56,9 +75,9 @@ func inspectFuncLitBody(info *types.Info, lit *ast.FuncLit, st defaultScanState,
 func inspectFuncLitNode(info *types.Info, n ast.Node, litSig *types.Signature, st defaultScanState, visited map[*ast.FuncLit]bool) bool {
 	switch node := n.(type) {
 	case *ast.AssignStmt:
-		trackPairBindingsSilent(info, node.Lhs, node.Rhs, node.Tok == token.DEFINE, st, visited)
+		trackPairBindingsSilent(info, node.Lhs, node.Rhs, st, visited)
 	case *ast.ValueSpec:
-		trackPairBindingsSilent(info, vetutil.IdentSliceToExprs(node.Names), node.Values, true, st, visited)
+		trackPairBindingsSilent(info, vetutil.IdentSliceToExprs(node.Names), node.Values, st, visited)
 	case *ast.ExprStmt:
 		return inspectNestedFuncLitStmt(info, node.X, nil, st, visited)
 	case *ast.DeferStmt:
@@ -67,10 +86,10 @@ func inspectFuncLitNode(info *types.Info, n ast.Node, litSig *types.Signature, s
 		return inspectNestedFuncLitStmt(info, node.Call, litSig, st, visited)
 	case *ast.ReturnStmt:
 		if len(node.Results) == 0 {
-			return hasPermissiveNamedResult(litSig, st.permissiveVars)
+			return failclosedast.HasPermissiveNamedResult(litSig, st.permissiveVars)
 		}
 		return slices.ContainsFunc(node.Results, func(expr ast.Expr) bool { return isPermissiveExprSeen(info, expr, st, visited) }) ||
-			returnsBareNilError(info, litSig, node.Results)
+			failclosedast.ReturnsBareNilError(info, failclosedast.SecurityPolarityPolicy(), litSig, node.Results)
 	}
 	return false
 }
@@ -81,12 +100,12 @@ func inspectNestedFuncLitStmt(info *types.Info, callExpr ast.Expr, deferGoOuterS
 		return false
 	}
 	return inspectFuncLitBody(info, lit, st, visited, true) ||
-		(deferGoOuterSig != nil && hasPermissiveNamedResult(deferGoOuterSig, st.permissiveVars))
+		(deferGoOuterSig != nil && failclosedast.HasPermissiveNamedResult(deferGoOuterSig, st.permissiveVars))
 }
 
-func trackPairBindingsSilent(info *types.Info, lhs, rhs []ast.Expr, isDef bool, st defaultScanState, visited map[*ast.FuncLit]bool) {
+func trackPairBindingsSilent(info *types.Info, lhs, rhs []ast.Expr, st defaultScanState, visited map[*ast.FuncLit]bool) {
 	for i, expr := range rhs {
-		lhsVar := resolveLHSVar(info, lhs, i, isDef)
+		lhsVar := vetutil.ResolveLHSVar(info, lhs, i)
 		if lhsVar == nil {
 			continue
 		}
@@ -100,18 +119,6 @@ func trackPairBindingsSilent(info *types.Info, lhs, rhs []ast.Expr, isDef bool, 
 			st.permissiveVars[lhsVar] = true
 		}
 	}
-}
-
-func hasPermissiveNamedResult(sig *types.Signature, permissiveVars map[*types.Var]bool) bool {
-	if sig == nil || sig.Results() == nil || len(permissiveVars) == 0 {
-		return false
-	}
-	for rv := range sig.Results().Variables() {
-		if rv != nil && rv.Name() != "" && permissiveVars[rv] {
-			return true
-		}
-	}
-	return false
 }
 
 func inspectCalledFuncLitStmt(expr ast.Expr, st defaultScanState) bool {

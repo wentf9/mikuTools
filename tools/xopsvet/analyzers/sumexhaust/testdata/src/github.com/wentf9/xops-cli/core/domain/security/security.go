@@ -861,3 +861,106 @@ func invalidNewExprTrue(d GuardrailDecision) (*bool, error) {
 		return new(true), nil // want "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）"
 	}
 }
+
+// Slice 3 回归用例：多变量 := 重声明、new(bool) 极性反转、AllowPtr(nil)、三态 hook 短路与透传、自递归闭包防栈溢出。
+type PtrDecision struct {
+	Allowed *bool
+	Denied  *bool
+}
+
+type AllowPtr *int
+
+func invalidNamedResultRedeclInFuncLitDefault(d GuardrailDecision) bool {
+	switch d.(type) {
+	case *DecisionDeny:
+		return false
+	case *DecisionAllow:
+		return true
+	default:
+		return func() (ok bool) { // want "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）"
+			ok, tmp := true, 1
+			_ = tmp
+			return
+		}()
+	}
+}
+
+func validPtrDecisionDeniedNewTrue(d GuardrailDecision) (PtrDecision, error) {
+	switch d.(type) {
+	case *DecisionDeny:
+		return PtrDecision{Denied: new(true)}, nil
+	case *DecisionAllow:
+		return PtrDecision{Allowed: new(true)}, nil
+	default:
+		return PtrDecision{Denied: new(true)}, nil
+	}
+}
+
+func invalidPtrDecisionDeniedNewFalse(d GuardrailDecision) (PtrDecision, error) {
+	switch d.(type) {
+	case *DecisionDeny:
+		return PtrDecision{Denied: new(true)}, nil
+	case *DecisionAllow:
+		return PtrDecision{Allowed: new(true)}, nil
+	default:
+		return PtrDecision{Denied: new(false)}, nil // want "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）"
+	}
+}
+
+func validAllowPtrNilWithErr(d GuardrailDecision) (AllowPtr, error) {
+	switch d.(type) {
+	case *DecisionDeny:
+		return nil, errors.New("denied")
+	case *DecisionAllow:
+		return new(1), nil
+	default:
+		return AllowPtr(nil), errors.New("denied")
+	}
+}
+
+func validSafeAllowNamedClosureDefault(d GuardrailDecision) bool {
+	switch d.(type) {
+	case *DecisionDeny:
+		return false
+	case *DecisionAllow:
+		return true
+	default:
+		allowFn := func() bool { return false }
+		return allowFn()
+	}
+}
+
+func validSelfRecursiveClosureDefault(d GuardrailDecision) bool {
+	switch d.(type) {
+	case *DecisionDeny:
+		return false
+	case *DecisionAllow:
+		return true
+	default:
+		var fn func() bool
+		fn = func() bool { return fn() }
+		return fn()
+	}
+}
+
+func invalidCompositeFieldClosureDefault(d GuardrailDecision) (Decision, error) {
+	switch d.(type) {
+	case *DecisionDeny:
+		return Decision{Denied: true}, nil
+	case *DecisionAllow:
+		return Decision{Allowed: true}, nil
+	default:
+		return Decision{Allowed: func() bool { return true }()}, nil // want "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）"
+	}
+}
+
+func invalidNewExprClosureDefault(d GuardrailDecision) (*bool, error) {
+	switch d.(type) {
+	case *DecisionDeny:
+		return new(false), nil
+	case *DecisionAllow:
+		return new(true), nil
+	default:
+		return new(func() bool { return true }()), nil // want "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）"
+	}
+}

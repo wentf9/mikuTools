@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/wentf9/xops-cli/tools/xopsvet/internal/failclosedast"
 	"github.com/wentf9/xops-cli/tools/xopsvet/internal/vetutil"
 	"golang.org/x/tools/go/analysis"
 )
@@ -47,7 +48,7 @@ func checkFailClosedDefault(pass *analysis.Pass, ts *ast.TypeSwitchStmt, info *s
 		pass.ReportRangef(defaultClause, "sumexhaust: 安全决策 default 分支禁止为空，必须显式返回拒绝/错误或 panic")
 		return
 	}
-	enclosing, sig := enclosingFuncInfo(pass, ts)
+	enclosing, _, sig := vetutil.EnclosingFunc(pass, ts)
 	inTest := vetutil.IsPosInTestFile(pass, defaultClause.Pos()) || vetutil.ClassifyPass(pass).Layer == vetutil.LayerCorePortsTCK
 	state := defaultScanState{
 		pass: pass, sig: sig, inTest: inTest, permissiveVars: make(map[*types.Var]bool),
@@ -61,36 +62,6 @@ func checkFailClosedDefault(pass *analysis.Pass, ts *ast.TypeSwitchStmt, info *s
 
 func nonEmptyStmts(stmts []ast.Stmt) []ast.Stmt {
 	return slices.DeleteFunc(slices.Clone(stmts), func(s ast.Stmt) bool { _, ok := s.(*ast.EmptyStmt); return ok })
-}
-
-func enclosingFuncInfo(pass *analysis.Pass, target ast.Node) (ast.Node, *types.Signature) {
-	var enclosing ast.Node
-	for _, file := range pass.Files {
-		if target.Pos() < file.Pos() || target.Pos() > file.End() {
-			continue
-		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			if n == nil || target.Pos() < n.Pos() || target.Pos() > n.End() {
-				return false
-			}
-			switch n.(type) {
-			case *ast.FuncDecl, *ast.FuncLit:
-				enclosing = n
-			}
-			return true
-		})
-	}
-	switch fn := enclosing.(type) {
-	case *ast.FuncDecl:
-		if obj := pass.TypesInfo.Defs[fn.Name]; obj != nil {
-			sig, _ := obj.Type().(*types.Signature)
-			return enclosing, sig
-		}
-	case *ast.FuncLit:
-		sig, _ := pass.TypesInfo.TypeOf(fn).(*types.Signature)
-		return enclosing, sig
-	}
-	return enclosing, nil
 }
 
 func collectOuterFuncLitVars(info *types.Info, enclosing ast.Node, beforePos token.Pos) map[*types.Var]*ast.FuncLit {
@@ -107,18 +78,18 @@ func collectOuterFuncLitVars(info *types.Info, enclosing ast.Node, beforePos tok
 		}
 		switch node := n.(type) {
 		case *ast.AssignStmt:
-			recordFuncLitPair(info, node.Lhs, node.Rhs, node.Tok == token.DEFINE, out)
+			recordFuncLitPair(info, node.Lhs, node.Rhs, out)
 		case *ast.ValueSpec:
-			recordFuncLitPair(info, vetutil.IdentSliceToExprs(node.Names), node.Values, true, out)
+			recordFuncLitPair(info, vetutil.IdentSliceToExprs(node.Names), node.Values, out)
 		}
 		return true
 	})
 	return out
 }
 
-func recordFuncLitPair(info *types.Info, lhs, rhs []ast.Expr, isDef bool, out map[*types.Var]*ast.FuncLit) {
+func recordFuncLitPair(info *types.Info, lhs, rhs []ast.Expr, out map[*types.Var]*ast.FuncLit) {
 	for i, expr := range rhs {
-		v := resolveLHSVar(info, lhs, i, isDef)
+		v := vetutil.ResolveLHSVar(info, lhs, i)
 		if v == nil {
 			continue
 		}
@@ -159,7 +130,7 @@ func inspectDefaultStmt(s ast.Stmt, st defaultScanState) defaultScanResult {
 	case *ast.ReturnStmt:
 		res.reportedFailOpen = checkReturnStmt(node, st, &res)
 	case *ast.AssignStmt:
-		res.reportedFailOpen = checkExprPairPermissive(node, node.Lhs, node.Rhs, node.Tok == token.DEFINE, st)
+		res.reportedFailOpen = checkExprPairPermissive(node, node.Lhs, node.Rhs, st)
 	case *ast.DeclStmt:
 		res.reportedFailOpen = checkDeclStmt(node, st)
 	case *ast.ExprStmt:
@@ -247,7 +218,7 @@ func checkReturnStmt(ret *ast.ReturnStmt, st defaultScanState, res *defaultScanR
 		st.pass.ReportRangef(ret, "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）")
 		return true
 	}
-	if returnsBareNilError(st.pass.TypesInfo, st.sig, ret.Results) {
+	if failclosedast.ReturnsBareNilError(st.pass.TypesInfo, failclosedast.SecurityPolarityPolicy(), st.sig, ret.Results) {
 		st.pass.ReportRangef(ret, "sumexhaust: 安全决策 default 分支禁止返回 nil error 且无显式拒绝值")
 		return true
 	}
@@ -256,7 +227,7 @@ func checkReturnStmt(ret *ast.ReturnStmt, st defaultScanState, res *defaultScanR
 }
 
 func checkBareReturnStmt(ret *ast.ReturnStmt, st defaultScanState, res *defaultScanResult) bool {
-	if hasPermissiveNamedResult(st.sig, st.permissiveVars) {
+	if failclosedast.HasPermissiveNamedResult(st.sig, st.permissiveVars) {
 		st.pass.ReportRangef(ret, "sumexhaust: 安全决策 default 分支禁止返回放行值（fail-open）")
 		return true
 	}
@@ -287,21 +258,6 @@ func namedResultRejectStatus(st defaultScanState) (hasUnassignedErr, hasReject b
 	return hasUnassignedErr, hasReject
 }
 
-func returnsBareNilError(info *types.Info, sig *types.Signature, results []ast.Expr) bool {
-	if sig == nil || sig.Results() == nil || sig.Results().Len() != len(results) {
-		return false
-	}
-	hasNilErr, hasReject := false, false
-	for i := range results {
-		if vetutil.IsErrorInterfaceType(sig.Results().At(i).Type()) {
-			hasNilErr = hasNilErr || isNilIdent(info, results[i])
-		} else if isFailClosedValueExpr(info, results[i]) {
-			hasReject = true
-		}
-	}
-	return hasNilErr && !hasReject
-}
-
 func checkDeclStmt(decl *ast.DeclStmt, st defaultScanState) bool {
 	gen, ok := decl.Decl.(*ast.GenDecl)
 	if !ok || gen.Tok != token.VAR {
@@ -310,16 +266,16 @@ func checkDeclStmt(decl *ast.DeclStmt, st defaultScanState) bool {
 	reported := false
 	for _, spec := range gen.Specs {
 		if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Values) > 0 {
-			reported = checkExprPairPermissive(vs, vetutil.IdentSliceToExprs(vs.Names), vs.Values, true, st) || reported
+			reported = checkExprPairPermissive(vs, vetutil.IdentSliceToExprs(vs.Names), vs.Values, st) || reported
 		}
 	}
 	return reported
 }
 
-func checkExprPairPermissive(reportNode ast.Node, lhs, rhs []ast.Expr, isDef bool, st defaultScanState) bool {
+func checkExprPairPermissive(reportNode ast.Node, lhs, rhs []ast.Expr, st defaultScanState) bool {
 	reported := false
 	for i, expr := range rhs {
-		if checkSingleExprPermissive(resolveLHSVar(st.pass.TypesInfo, lhs, i, isDef), expr, st) && !reported {
+		if checkSingleExprPermissive(vetutil.ResolveLHSVar(st.pass.TypesInfo, lhs, i), expr, st) && !reported {
 			st.pass.ReportRangef(reportNode, "sumexhaust: 安全决策 default 分支禁止赋值放行值（fail-open）")
 			reported = true
 		}
@@ -347,32 +303,16 @@ func checkSingleExprPermissive(lhsVar *types.Var, expr ast.Expr, st defaultScanS
 	delete(st.permissiveVars, lhsVar)
 	if lhsVar != nil {
 		if vetutil.IsErrorInterfaceType(lhsVar.Type()) {
-			if isNilIdent(st.pass.TypesInfo, expr) {
+			if vetutil.IsNilIdent(st.pass.TypesInfo, expr) {
 				delete(st.assignedNonNilErr, lhsVar)
 			} else if st.assignedNonNilErr != nil {
 				st.assignedNonNilErr[lhsVar] = true
 			}
-		} else if isFailClosedValueExpr(st.pass.TypesInfo, expr) && st.failClosedNamedVars != nil {
+		} else if failclosedast.IsFailClosedValueExpr(st.pass.TypesInfo, failclosedast.SecurityPolarityPolicy(), expr) && st.failClosedNamedVars != nil {
 			st.failClosedNamedVars[lhsVar] = true
 		}
 	}
 	return false
-}
-
-func resolveLHSVar(info *types.Info, lhs []ast.Expr, idx int, isDef bool) *types.Var {
-	if info == nil || idx >= len(lhs) {
-		return nil
-	}
-	id, ok := ast.Unparen(lhs[idx]).(*ast.Ident)
-	if !ok || id.Name == "_" {
-		return nil
-	}
-	obj := info.Uses[id]
-	if isDef {
-		obj = info.Defs[id]
-	}
-	v, _ := obj.(*types.Var)
-	return v
 }
 
 func isFailClosedCall(st defaultScanState, expr ast.Expr) bool {
