@@ -139,8 +139,8 @@ func namedHasBareTimeDuration(named *types.Named, mode dtoFormat, seen map[dtoSe
 	}
 	seen[k] = true
 	if typeArgs := named.TypeArgs(); typeArgs != nil {
-		for i := range typeArgs.Len() {
-			if hasBareTimeDuration(typeArgs.At(i), mode, seen) {
+		for t := range typeArgs.Types() {
+			if hasBareTimeDuration(t, mode, seen) {
 				return true
 			}
 		}

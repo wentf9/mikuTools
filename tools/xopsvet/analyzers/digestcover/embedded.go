@@ -25,8 +25,8 @@ func allEmbeddedFieldsPromoted(passPkg *types.Package, embSt *types.Struct, hits
 		return false
 	}
 	seen[embSt] = true
-	for i := range embSt.NumFields() {
-		if !isEmbeddedSubFieldCovered(passPkg, embSt.Field(i), hits, seen) {
+	for field := range embSt.Fields() {
+		if !isEmbeddedSubFieldCovered(passPkg, field, hits, seen) {
 			return false
 		}
 	}

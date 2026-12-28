@@ -273,8 +273,7 @@ func namedResultRejectStatus(st defaultScanState) (hasUnassignedErr, hasReject b
 	if st.sig == nil || st.sig.Results() == nil {
 		return false, false
 	}
-	for i := range st.sig.Results().Len() {
-		rv := st.sig.Results().At(i)
+	for rv := range st.sig.Results().Variables() {
 		if rv == nil || rv.Name() == "" {
 			continue
 		}

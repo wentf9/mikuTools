@@ -54,8 +54,8 @@ func hasBoolWithoutError(sig *types.Signature) bool {
 		return false
 	}
 	hasBool := false
-	for i := range sig.Results().Len() {
-		rt := sig.Results().At(i).Type()
+	for v := range sig.Results().Variables() {
+		rt := v.Type()
 		if vetutil.IsErrorInterfaceType(rt) {
 			return false
 		}
@@ -70,8 +70,8 @@ func sigReturnsError(sig *types.Signature) bool {
 	if sig == nil || sig.Results() == nil {
 		return false
 	}
-	for i := range sig.Results().Len() {
-		if vetutil.IsErrorInterfaceType(sig.Results().At(i).Type()) {
+	for v := range sig.Results().Variables() {
+		if vetutil.IsErrorInterfaceType(v.Type()) {
 			return true
 		}
 	}
@@ -190,8 +190,8 @@ func typeIsOrContainsError(t types.Type) bool {
 		return true
 	}
 	if tup, ok := t.(*types.Tuple); ok {
-		for i := range tup.Len() {
-			if vetutil.IsErrorInterfaceType(tup.At(i).Type()) {
+		for v := range tup.Variables() {
+			if vetutil.IsErrorInterfaceType(v.Type()) {
 				return true
 			}
 		}

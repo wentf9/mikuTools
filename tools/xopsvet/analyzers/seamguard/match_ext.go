@@ -82,8 +82,8 @@ func checkEmbeddedInterfaceMethods(info *types.Info, expr ast.Expr, rules []Seam
 		return nil
 	}
 	var diags []vetutil.Diag
-	for i := range iface.NumMethods() {
-		diags = append(diags, matchInterfaceMethodRules(expr, iface.Method(i).Name(), rules)...)
+	for method := range iface.Methods() {
+		diags = append(diags, matchInterfaceMethodRules(expr, method.Name(), rules)...)
 	}
 	return diags
 }
@@ -163,8 +163,8 @@ func typeContainsError(t types.Type, seen map[types.Type]bool, depth int) bool {
 	}
 	switch u := types.Unalias(t).Underlying().(type) {
 	case *types.Tuple:
-		for i := range u.Len() {
-			if typeContainsError(u.At(i).Type(), seen, depth+1) {
+		for v := range u.Variables() {
+			if typeContainsError(v.Type(), seen, depth+1) {
 				return true
 			}
 		}
@@ -179,8 +179,8 @@ func typeContainsError(t types.Type, seen map[types.Type]bool, depth int) bool {
 	case *types.Chan:
 		return typeContainsError(u.Elem(), seen, depth+1)
 	case *types.Struct:
-		for i := range u.NumFields() {
-			if typeContainsError(u.Field(i).Type(), seen, depth+1) {
+		for field := range u.Fields() {
+			if typeContainsError(field.Type(), seen, depth+1) {
 				return true
 			}
 		}

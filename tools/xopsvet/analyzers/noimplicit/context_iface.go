@@ -228,8 +228,8 @@ func isNarrowValueAnyIfaceSubst(iface *types.Interface, subst map[*types.TypePar
 	if iface == nil || embedsContextContext(iface, make(map[*types.Interface]bool)) {
 		return false
 	}
-	for i := range iface.NumMethods() {
-		if isValueAnyAnyMethodSubst(iface.Method(i), subst) {
+	for method := range iface.Methods() {
+		if isValueAnyAnyMethodSubst(method, subst) {
 			return true
 		}
 	}
@@ -263,8 +263,8 @@ func embedsContextContext(iface *types.Interface, seen map[*types.Interface]bool
 		return false
 	}
 	seen[iface] = true
-	for i := range iface.NumEmbeddeds() {
-		emb := types.Unalias(iface.EmbeddedType(i))
+	for etyp := range iface.EmbeddedTypes() {
+		emb := types.Unalias(etyp)
 		if named, ok := emb.(*types.Named); ok && vetutil.IsPkgSymbol(named.Obj(), "context", "Context") {
 			return true
 		}

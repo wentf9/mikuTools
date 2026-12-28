@@ -44,8 +44,7 @@ func methodSetImplementsGeneric(ms *types.MethodSet, iface *types.Interface) boo
 	if ms == nil || iface == nil {
 		return false
 	}
-	for i := range iface.NumMethods() {
-		im := iface.Method(i)
+	for im := range iface.Methods() {
 		sel := ms.Lookup(im.Pkg(), im.Name())
 		if sel == nil {
 			return false

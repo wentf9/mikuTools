@@ -86,8 +86,8 @@ func underlyingInterface(t types.Type) (*types.Interface, bool) {
 }
 
 func instanceHasBlockedArg(typeArgs *types.TypeList, cfg ErasureConfig) bool {
-	for i := range typeArgs.Len() {
-		if arg := typeArgs.At(i); cfg.MatchType(arg) && (cfg.MatchInstance == nil || cfg.MatchInstance(arg)) {
+	for arg := range typeArgs.Types() {
+		if cfg.MatchType(arg) && (cfg.MatchInstance == nil || cfg.MatchInstance(arg)) {
 			return true
 		}
 	}

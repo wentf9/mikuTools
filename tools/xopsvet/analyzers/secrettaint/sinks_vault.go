@@ -138,8 +138,8 @@ func markLocalStructTypes(t types.Type, pkg *types.Package, out map[*types.Named
 	case *types.Array:
 		markLocalStructTypes(u.Elem(), pkg, out, seen)
 	case *types.Struct:
-		for i := range u.NumFields() {
-			markLocalStructTypes(u.Field(i).Type(), pkg, out, seen)
+		for field := range u.Fields() {
+			markLocalStructTypes(field.Type(), pkg, out, seen)
 		}
 	}
 }

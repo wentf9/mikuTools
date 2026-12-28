@@ -128,8 +128,7 @@ func (w *typeWalker) walkStruct(st *types.Struct, inNamed bool) bool {
 	if !markFirstSeen(w.seen, st) {
 		return false
 	}
-	for i := range st.NumFields() {
-		f := st.Field(i)
+	for f := range st.Fields() {
 		if w.opt.skipUnexported && inNamed && !f.Exported() && !f.Embedded() {
 			continue
 		}
@@ -214,8 +213,8 @@ func (w *typeWalker) walkValueIfaceTerms(iface *types.Interface) bool {
 	if !markFirstSeen(w.seen, iface) {
 		return false
 	}
-	for i := range iface.NumEmbeddeds() {
-		emb := types.Unalias(iface.EmbeddedType(i))
+	for etyp := range iface.EmbeddedTypes() {
+		emb := types.Unalias(etyp)
 		if named, ok := emb.(*types.Named); ok && w.pred != nil && w.pred(named) {
 			return true
 		}
