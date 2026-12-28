@@ -281,8 +281,8 @@ func canCarryRemotePathValue(t types.Type) bool {
 
 	switch v := types.Unalias(t).(type) {
 	case *types.Tuple:
-		for i := range v.Len() {
-			if canCarryRemotePathValue(v.At(i).Type()) {
+		for v0 := range v.Variables() {
+			if canCarryRemotePathValue(v0.Type()) {
 				return true
 			}
 		}

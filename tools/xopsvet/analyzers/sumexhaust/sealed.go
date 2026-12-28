@@ -38,8 +38,8 @@ func extractSealedInterface(passPkg *types.Package, switchedType types.Type) *se
 
 func findSealedMethods(iface *types.Interface) []*types.Func {
 	var out []*types.Func
-	for i := range iface.NumMethods() {
-		if m := iface.Method(i); !m.Exported() && strings.HasPrefix(m.Name(), "sealed") {
+	for m := range iface.Methods() {
+		if !m.Exported() && strings.HasPrefix(m.Name(), "sealed") {
 			out = append(out, m)
 		}
 	}
@@ -121,8 +121,8 @@ func structEmbedsType(container, target types.Type) bool {
 	if !ok {
 		return false
 	}
-	for i := range st.NumFields() {
-		if f := st.Field(i); f.Embedded() {
+	for f := range st.Fields() {
+		if f.Embedded() {
 			ft, _ := unwrapPointerElem(f.Type())
 			if types.Identical(ft, target) {
 				return true

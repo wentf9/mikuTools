@@ -111,8 +111,8 @@ func checkClonedNetStructTypeSpec(info *types.Info, ts *ast.TypeSpec, addDiag di
 	if !ok {
 		return
 	}
-	for i := range st.NumFields() {
-		if f := st.Field(i); f.Pkg() != nil && f.Pkg().Path() == "net" {
+	for f := range st.Fields() {
+		if f.Pkg() != nil && f.Pkg().Path() == "net" {
 			addDiag(ts.Pos(), ts.End(), "archbound: core/osfs 禁止通过定义类型同构克隆 net 包结构体 "+ts.Name.Name)
 			return
 		}

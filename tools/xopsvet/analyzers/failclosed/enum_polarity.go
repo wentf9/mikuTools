@@ -271,8 +271,8 @@ func isMultiValueErrorCall(info *types.Info, expr ast.Expr) bool {
 	if !ok || tup == nil {
 		return false
 	}
-	for i := range tup.Len() {
-		if vetutil.IsErrorInterfaceType(tup.At(i).Type()) {
+	for v := range tup.Variables() {
+		if vetutil.IsErrorInterfaceType(v.Type()) {
 			return true
 		}
 	}
@@ -315,8 +315,8 @@ func isStopActionTypeName(name string) bool {
 }
 
 func signatureHasBoolResult(sig *types.Signature) bool {
-	for i := range sig.Results().Len() {
-		if b, ok := types.Unalias(sig.Results().At(i).Type()).Underlying().(*types.Basic); ok && b.Kind() == types.Bool {
+	for v := range sig.Results().Variables() {
+		if b, ok := types.Unalias(v.Type()).Underlying().(*types.Basic); ok && b.Kind() == types.Bool {
 			return true
 		}
 	}
@@ -373,8 +373,8 @@ func enumHasPermissiveNamedResult(sig *types.Signature, permissiveVars map[*type
 	if sig == nil || sig.Results() == nil || len(permissiveVars) == 0 {
 		return false
 	}
-	for i := range sig.Results().Len() {
-		if rv := sig.Results().At(i); rv != nil && permissiveVars[rv] {
+	for rv := range sig.Results().Variables() {
+		if rv != nil && permissiveVars[rv] {
 			return true
 		}
 	}

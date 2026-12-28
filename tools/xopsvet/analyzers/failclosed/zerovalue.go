@@ -70,8 +70,8 @@ func checkSingleFailClosedType(
 }
 
 func hasSealedMethod(iface *types.Interface) bool {
-	for i := range iface.NumMethods() {
-		if m := iface.Method(i); !m.Exported() && strings.HasPrefix(m.Name(), "sealed") {
+	for m := range iface.Methods() {
+		if !m.Exported() && strings.HasPrefix(m.Name(), "sealed") {
 			return true
 		}
 	}
@@ -160,8 +160,8 @@ func walkFailClosedStruct(pass *analysis.Pass, ts *ast.TypeSpec, typeName string
 		return
 	}
 	seen[st] = true
-	for i := range st.NumFields() {
-		checkFailClosedField(pass, ts, typeName, st.Field(i), negField, hasPositiveGate, seen)
+	for field := range st.Fields() {
+		checkFailClosedField(pass, ts, typeName, field, negField, hasPositiveGate, seen)
 	}
 }
 

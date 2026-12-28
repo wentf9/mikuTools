@@ -96,14 +96,14 @@ func hasStringUnderlyingTerm(t types.Type, seen map[types.Type]bool) bool {
 	case *types.Named:
 		return hasStringUnderlyingTerm(v.Underlying(), seen)
 	case *types.Union:
-		for i := range v.Len() {
-			if hasStringUnderlyingTerm(v.Term(i).Type(), seen) {
+		for term := range v.Terms() {
+			if hasStringUnderlyingTerm(term.Type(), seen) {
 				return true
 			}
 		}
 	case *types.Interface:
-		for i := range v.NumEmbeddeds() {
-			if hasStringUnderlyingTerm(v.EmbeddedType(i), seen) {
+		for etyp := range v.EmbeddedTypes() {
+			if hasStringUnderlyingTerm(etyp, seen) {
 				return true
 			}
 		}

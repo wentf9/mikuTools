@@ -106,8 +106,8 @@ func hasPermissiveNamedResult(sig *types.Signature, permissiveVars map[*types.Va
 	if sig == nil || sig.Results() == nil || len(permissiveVars) == 0 {
 		return false
 	}
-	for i := range sig.Results().Len() {
-		if rv := sig.Results().At(i); rv != nil && rv.Name() != "" && permissiveVars[rv] {
+	for rv := range sig.Results().Variables() {
+		if rv != nil && rv.Name() != "" && permissiveVars[rv] {
 			return true
 		}
 	}
