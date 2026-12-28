@@ -22,6 +22,7 @@ import (
 	"github.com/wentf9/xops-cli/core/ports"
 	"github.com/wentf9/xops-cli/core/ports/tck"
 	"github.com/wentf9/xops-cli/internal/host/store"
+	"github.com/wentf9/xops-cli/internal/host/store/yamlcodec"
 	"go.uber.org/goleak"
 )
 
@@ -439,7 +440,7 @@ inventory: {}
 	if err != nil || layer.IsUnset() || !layer.IdentitiesOnly().OrElse(false) {
 		t.Fatalf("DecodeOptionLayerDTO 失配: layer=%+v err=%v", layer, err)
 	}
-	if _, err := store.EncodeOptionLayerDTO(layer); err != nil {
+	if _, err := yamlcodec.EncodeOptionLayerDTO(layer); err != nil {
 		t.Fatalf("EncodeOptionLayerDTO 失败: %v", err)
 	}
 	ov, err := store.DecodeNodeOverridesDTO(doc.Policy.Guardrail.NodeOverrides)
@@ -449,7 +450,7 @@ inventory: {}
 	if dec := ov.EvaluateNode(security.RiskModerate, security.RiskSafe, "prod-db-1"); dec.Kind() != security.DecisionKindDeny {
 		t.Fatalf("prod-* 决策下限应为 Deny，实际=%s", dec.Kind())
 	}
-	if encOv, err := store.EncodeNodeOverridesDTO(ov); err != nil || len(encOv) != 2 || encOv["prod-*"].DecisionFloor != "deny" {
+	if encOv, err := yamlcodec.EncodeNodeOverridesDTO(ov); err != nil || len(encOv) != 2 || encOv["prod-*"].DecisionFloor != "deny" {
 		t.Fatalf("EncodeNodeOverridesDTO 失配: %+v err=%v", encOv, err)
 	}
 
