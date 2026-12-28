@@ -20,32 +20,16 @@ type (
 	VaultStoreDTO      = yamlcodec.VaultStoreDTO
 	PolicyConfigDTO    = yamlcodec.PolicyConfigDTO
 	DNSConfigDTO       = yamlcodec.DNSConfigDTO
-	DNSRouteDTO        = yamlcodec.DNSRouteDTO
 	AdHocRuleDTO       = yamlcodec.AdHocRuleDTO
-	ProfileDTO         = yamlcodec.ProfileDTO
-	SyncSourceDTO      = yamlcodec.SyncSourceDTO
 	NodeOverrideDTO    = yamlcodec.NodeOverrideDTO
 	GuardrailConfigDTO = yamlcodec.GuardrailConfigDTO
 	MCPConfigDTO       = yamlcodec.MCPConfigDTO
 	MCPAuthDTO         = yamlcodec.MCPAuthDTO
 	ZModemConfigDTO    = yamlcodec.ZModemConfigDTO
 	InventoryConfigDTO = yamlcodec.InventoryConfigDTO
-	SecretRefDTO       = yamlcodec.SecretRefDTO
 	HostDTO            = yamlcodec.HostDTO
 	LaunchProfileDTO   = yamlcodec.LaunchProfileDTO
-	PrivilegePolicyDTO = yamlcodec.PrivilegePolicyDTO
-	NodeOriginDTO      = yamlcodec.NodeOriginDTO
 	NodeDTO            = yamlcodec.NodeDTO
-	IdentityDTO        = yamlcodec.IdentityDTO
-	AuthMethodDTO      = yamlcodec.AuthMethodDTO
-	ChallengeRuleDTO   = yamlcodec.ChallengeRuleDTO
-	ProxyRouteDTO      = yamlcodec.ProxyRouteDTO
-	ControlPolicyDTO   = yamlcodec.ControlPolicyDTO
-	AlgoPolicyDTO      = yamlcodec.AlgoPolicyDTO
-	PathListDTO        = yamlcodec.PathListDTO
-	KnownHostsListDTO  = yamlcodec.KnownHostsListDTO
-	EnvFilterDTO       = yamlcodec.EnvFilterDTO
-	EnvAssignmentDTO   = yamlcodec.EnvAssignmentDTO
 	OptionLayerDTO     = yamlcodec.OptionLayerDTO
 )
 
@@ -73,54 +57,22 @@ func DecodeOptionLayerDTO(dto *OptionLayerDTO) (option.OptionLayer, error) {
 	return yamlcodec.DecodeOptionLayerDTO(dto)
 }
 
-func EncodeOptionLayerDTO(layer option.OptionLayer) (*OptionLayerDTO, error) {
-	return yamlcodec.EncodeOptionLayerDTO(layer)
-}
-
 func DecodeNodeOverridesDTO(entries map[string]NodeOverrideDTO) (security.NodeOverrides, error) {
 	return yamlcodec.DecodeNodeOverridesDTO(entries)
-}
-
-func EncodeNodeOverridesDTO(ov security.NodeOverrides) (map[string]NodeOverrideDTO, error) {
-	return yamlcodec.EncodeNodeOverridesDTO(ov)
 }
 
 func DecodeLaunchProfileDTO(dto *LaunchProfileDTO) (algebraic.Option[execution.LaunchProfile], error) {
 	return yamlcodec.DecodeLaunchProfileDTO(dto)
 }
 
-func EncodeLaunchProfileDTO(opt algebraic.Option[execution.LaunchProfile]) *LaunchProfileDTO {
-	return yamlcodec.EncodeLaunchProfileDTO(opt)
-}
-
-func DecodePrivilegePolicyDTO(dto *PrivilegePolicyDTO) (algebraic.Option[inventory.PrivilegePolicy], error) {
-	return yamlcodec.DecodePrivilegePolicyDTO(dto)
-}
-
-func EncodePrivilegePolicyDTO(opt algebraic.Option[inventory.PrivilegePolicy]) *PrivilegePolicyDTO {
-	return yamlcodec.EncodePrivilegePolicyDTO(opt)
-}
-
 func DecodeDNSConfigDTO(dto *DNSConfigDTO) (domdns.Config, error) {
 	return yamlcodec.DecodeDNSConfigDTO(dto)
-}
-
-func EncodeDNSConfigDTO(cfg domdns.Config) (*DNSConfigDTO, error) {
-	return yamlcodec.EncodeDNSConfigDTO(cfg)
 }
 
 func DecodeAdHocRulesDTO(dtos []AdHocRuleDTO) (inventory.AdHocRuleSet, error) {
 	return yamlcodec.DecodeAdHocRulesDTO(dtos)
 }
 
-func EncodeAdHocRulesDTO(rs inventory.AdHocRuleSet) ([]AdHocRuleDTO, error) {
-	return yamlcodec.EncodeAdHocRulesDTO(rs)
-}
-
 func DecodeZModemConfigDTO(dto *ZModemConfigDTO) (zmodem.Config, error) {
 	return yamlcodec.DecodeZModemConfigDTO(dto)
-}
-
-func EncodeZModemConfigDTO(cfg zmodem.Config) (*ZModemConfigDTO, error) {
-	return yamlcodec.EncodeZModemConfigDTO(cfg)
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/wentf9/xops-cli/core/osfs"
 	"github.com/wentf9/xops-cli/core/ports"
 	"github.com/wentf9/xops-cli/internal/host/store"
+	"github.com/wentf9/xops-cli/internal/host/store/yamlcodec"
 	"github.com/wentf9/xops-cli/internal/host/vault/offline"
 	"github.com/wentf9/xops-cli/internal/migrate/apply"
 	"github.com/wentf9/xops-cli/internal/migrate/legacyschema"
@@ -96,7 +97,7 @@ mcp:
 	if err != nil || plan.Report.HasBlocking() {
 		t.Fatalf("TransformConfig: err=%v findings=%+v", err, plan.Report.Findings)
 	}
-	plan.Document.MCP.Auth = &store.MCPAuthDTO{TokenRef: &store.SecretRefDTO{Store: "offline", Item: "mcp_tok"}}
+	plan.Document.MCP.Auth = &store.MCPAuthDTO{TokenRef: &yamlcodec.SecretRefDTO{Store: "offline", Item: "mcp_tok"}}
 	plan.SecretMigrations = append(plan.SecretMigrations, transform.SecretMigrationTask{
 		LegacyStore:     "offline",
 		LegacyItem:      "mcp_tok",
