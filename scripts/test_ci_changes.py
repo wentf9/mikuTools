@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -245,6 +246,21 @@ class TestCIChangesClassification(unittest.TestCase):
 class TestGitIntegrationAndFailSafe(unittest.TestCase):
     """Case 7: Git integration tests in temporary repository and fail-safe fallbacks."""
 
+    _AMBIENT_GIT_ENV_KEYS = (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    )
+
+    def setUp(self):
+        saved = {
+            key: os.environ.pop(key)
+            for key in self._AMBIENT_GIT_ENV_KEYS
+            if key in os.environ
+        }
+        self.addCleanup(os.environ.update, saved)
+
     def _run_git(self, repo: str, *args: str) -> str:
         proc = subprocess.run(
             ["git"] + list(args),
@@ -340,83 +356,110 @@ class TestGitIntegrationAndFailSafe(unittest.TestCase):
 
     def test_failsafe_fallback_on_git_failure(self):
         """Test fail-safe fallback when git fails or repository is invalid."""
-        with tempfile.TemporaryDirectory() as non_repo:
-            with self.subTest(case="non_repo_pr_ready_fallback"):
-                files, fallback = ci_changes.get_changed_files(
-                    event_name="pull_request",
-                    base_sha="invalid-sha",
-                    cwd=non_repo,
-                )
-                self.assertTrue(fallback)
-                self.assertEqual(files, [])
-                res_ready = ci_changes.classify_changes(
-                    changed_files=files,
-                    fallback=fallback,
-                    event_name="pull_request",
-                    is_draft=False,
-                )
-                self.assertEqual(res_ready, {"code": True, "core": True, "cross_platform": True})
+        with tempfile.TemporaryDirectory() as td:
+            non_repo_path = Path(td).resolve()
+            non_repo = str(non_repo_path)
+            with mock.patch.dict(
+                os.environ, {"GIT_CEILING_DIRECTORIES": str(non_repo_path.parent)}
+            ):
+                with self.subTest(case="non_repo_pr_ready_fallback"):
+                    files, fallback = ci_changes.get_changed_files(
+                        event_name="pull_request",
+                        base_sha="invalid-sha",
+                        cwd=non_repo,
+                    )
+                    self.assertTrue(fallback)
+                    self.assertEqual(files, [])
+                    res_ready = ci_changes.classify_changes(
+                        changed_files=files,
+                        fallback=fallback,
+                        event_name="pull_request",
+                        is_draft=False,
+                    )
+                    self.assertEqual(res_ready, {"code": True, "core": True, "cross_platform": True})
 
-            with self.subTest(case="non_repo_pr_draft_cross_platform_false"):
-                res_draft = ci_changes.classify_changes(
-                    changed_files=[],
-                    fallback=True,
-                    event_name="pull_request",
-                    is_draft=True,
-                )
-                self.assertEqual(res_draft, {"code": True, "core": True, "cross_platform": False})
+                with self.subTest(case="non_repo_pr_draft_cross_platform_false"):
+                    res_draft = ci_changes.classify_changes(
+                        changed_files=[],
+                        fallback=True,
+                        event_name="pull_request",
+                        is_draft=True,
+                    )
+                    self.assertEqual(res_draft, {"code": True, "core": True, "cross_platform": False})
 
-            with self.subTest(case="non_repo_push_fallback"):
-                files_push, fallback_push = ci_changes.get_changed_files(
-                    event_name="push",
-                    before_sha="invalid-sha",
-                    cwd=non_repo,
-                )
-                self.assertTrue(fallback_push)
-                res_push = ci_changes.classify_changes(
-                    changed_files=files_push,
-                    fallback=fallback_push,
-                    event_name="push",
-                    is_draft=False,
-                )
-                self.assertEqual(res_push, {"code": True, "core": True, "cross_platform": True})
+                with self.subTest(case="non_repo_push_fallback"):
+                    files_push, fallback_push = ci_changes.get_changed_files(
+                        event_name="push",
+                        before_sha="invalid-sha",
+                        cwd=non_repo,
+                    )
+                    self.assertTrue(fallback_push)
+                    res_push = ci_changes.classify_changes(
+                        changed_files=files_push,
+                        fallback=fallback_push,
+                        event_name="push",
+                        is_draft=False,
+                    )
+                    self.assertEqual(res_push, {"code": True, "core": True, "cross_platform": True})
+
+    def _clean_cli_env(self, non_repo: Path, **overrides: str) -> dict[str, str]:
+        env = os.environ.copy()
+        for key in (
+            "GITHUB_EVENT_NAME",
+            "GITHUB_BASE_SHA",
+            "GITHUB_BEFORE_SHA",
+            "PR_DRAFT",
+            *self._AMBIENT_GIT_ENV_KEYS,
+        ):
+            env.pop(key, None)
+        env["GIT_CEILING_DIRECTORIES"] = str(non_repo.parent)
+        env.update(overrides)
+        return env
 
     def test_cli_execution_and_stdout_format(self):
         """Test CLI execution produces exactly 3 lines of key=value on stdout."""
         script_path = SCRIPTS_DIR / "ci_changes.py"
 
-        with self.subTest(case="workflow_dispatch_cli"):
-            env = os.environ.copy()
-            env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
-            proc = subprocess.run(
-                [sys.executable, str(script_path)],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            self.assertEqual(
-                proc.stdout.splitlines(),
-                ["code=true", "core=true", "cross_platform=true"],
-            )
-            self.assertIn("[ci_changes]", proc.stderr)
+        with tempfile.TemporaryDirectory() as td:
+            non_repo = Path(td).resolve()
 
-        with self.subTest(case="draft_pr_failsafe_cli"):
-            env = os.environ.copy()
-            env["GITHUB_EVENT_NAME"] = "pull_request"
-            env["PR_DRAFT"] = "TRUE"
-            env["GITHUB_BASE_SHA"] = ""
-            proc_draft = subprocess.run(
-                [sys.executable, str(script_path)],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            self.assertEqual(
-                proc_draft.stdout.splitlines(),
-                ["code=true", "core=true", "cross_platform=false"],
-            )
+            with self.subTest(case="workflow_dispatch_cli"):
+                env = self._clean_cli_env(non_repo, GITHUB_EVENT_NAME="workflow_dispatch")
+                proc = subprocess.run(
+                    [sys.executable, str(script_path)],
+                    cwd=str(non_repo),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    proc.stdout.splitlines(),
+                    ["code=true", "core=true", "cross_platform=true"],
+                )
+                self.assertIn("[ci_changes]", proc.stderr)
+                self.assertIn("fallback=True", proc.stderr)
+
+            with self.subTest(case="draft_pr_failsafe_cli"):
+                env = self._clean_cli_env(
+                    non_repo,
+                    GITHUB_EVENT_NAME="pull_request",
+                    PR_DRAFT="TRUE",
+                    GITHUB_BASE_SHA="",
+                )
+                proc_draft = subprocess.run(
+                    [sys.executable, str(script_path)],
+                    cwd=str(non_repo),
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    proc_draft.stdout.splitlines(),
+                    ["code=true", "core=true", "cross_platform=false"],
+                )
+                self.assertIn("fallback=True", proc_draft.stderr)
 
 class TestReleaseArchiveParity(unittest.TestCase):
     """Verify scripts/release/distgen.go coreArchiveNames matches scripts/release/package.go."""
