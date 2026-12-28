@@ -269,15 +269,11 @@ func isPureCompositeLit(info *types.Info, lit *ast.CompositeLit) bool {
 }
 
 func isPureConvOrNewExpr(info *types.Info, call *ast.CallExpr) bool {
-	if len(call.Args) != 1 || call.Ellipsis.IsValid() {
-		return false
+	if arg, ok := UnwrapNewBuiltinArg(info, call); ok {
+		return IsTypeExpr(info, arg) || IsCompileTimePureExpr(info, arg)
 	}
-	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "new" {
-		if b, isB := info.Uses[id].(*types.Builtin); isB && b.Name() == "new" {
-			argTV, ok := info.Types[call.Args[0]]
-			return (ok && argTV.IsType()) || IsCompileTimePureExpr(info, call.Args[0])
-		}
+	if arg, ok := UnwrapSingleTypeConversion(info, call); ok {
+		return IsCompileTimePureExpr(info, arg)
 	}
-	tv, ok := info.Types[call.Fun]
-	return ok && tv.IsType() && IsCompileTimePureExpr(info, call.Args[0])
+	return false
 }
