@@ -106,7 +106,7 @@ func encodeHostDTO(h inventory.Host) HostDTO {
 	ep := h.Endpoint()
 	return HostDTO{
 		Address:     ep.Host().String(),
-		Port:        ptrOf(ep.Port()),
+		Port:        new(ep.Port()),
 		Aliases:     toStrings(h.Aliases()),
 		Description: h.Description(),
 		Tags:        toStrings(h.Tags()),

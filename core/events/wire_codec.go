@@ -67,8 +67,6 @@ func optOutcomeFromBox(box *outcomeJSONBox) algebraic.Option[execution.Execution
 	return algebraic.None[execution.ExecutionOutcome]()
 }
 
-func kindPtr(k EventKind) *EventKind { return &k }
-
 func derefEventMeta(p *EventMeta) EventMeta {
 	if p == nil {
 		return EventMeta{}

@@ -13,8 +13,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func ptrOf[T any](v T) *T { return &v }
-
 func optPtr[T any](o algebraic.Option[T]) *T {
 	if v, ok := o.Get(); ok {
 		return &v
