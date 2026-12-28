@@ -65,3 +65,26 @@ func goodBatchNodeIDsOnly(nodeIDs []string, pd string) security.OperationBinding
 		PlanDigest: pd,
 	}
 }
+
+func badNodeIDWithTypedNilNodeIDs(nodeID, ep, pd string) security.OperationBindingSpec {
+	return security.OperationBindingSpec{ // want "不得遗漏 NodeIDs"
+		Tool:       "ssh",
+		Action:     "exec",
+		NodeID:     nodeID,
+		NodeIDs:    ([]string)(nil),
+		Endpoint:   ep,
+		PlanDigest: pd,
+	}
+}
+
+func goodShadowedNilNodeIDs(nodeID, ep, pd string) security.OperationBindingSpec {
+	nil := []string{nodeID}
+	return security.OperationBindingSpec{
+		Tool:       "ssh",
+		Action:     "exec",
+		NodeID:     nodeID,
+		NodeIDs:    nil,
+		Endpoint:   ep,
+		PlanDigest: pd,
+	}
+}

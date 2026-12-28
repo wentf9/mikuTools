@@ -170,7 +170,7 @@ func checkNoDefaultEnumSwitch(
 	baseTypeName string,
 	missing []string,
 ) {
-	enclosing, funcName, sig := enclosingFuncMeta(pass, sw)
+	enclosing, funcName, sig := vetutil.EnclosingFunc(pass, sw)
 	nextRet := findImmediateNextReturn(enclosing, sw)
 	if nextRet == nil {
 		return

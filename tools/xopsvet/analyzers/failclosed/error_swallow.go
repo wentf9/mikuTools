@@ -39,10 +39,10 @@ func collectLocalVoidFuncVars(pass *analysis.Pass) map[*types.Var][]*ast.FuncLit
 	vetutil.InspectorOf(pass).Preorder([]ast.Node{(*ast.AssignStmt)(nil), (*ast.ValueSpec)(nil)}, func(n ast.Node) {
 		switch node := n.(type) {
 		case *ast.AssignStmt:
-			recordVoidFuncLitPair(pass.TypesInfo, pkgScope, node.Lhs, node.Rhs, node.Tok == token.DEFINE, out)
+			recordVoidFuncLitPair(pass.TypesInfo, pkgScope, node.Lhs, node.Rhs, out)
 		case *ast.ValueSpec:
 			if len(node.Values) > 0 {
-				recordVoidFuncLitPair(pass.TypesInfo, pkgScope, vetutil.IdentSliceToExprs(node.Names), node.Values, true, out)
+				recordVoidFuncLitPair(pass.TypesInfo, pkgScope, vetutil.IdentSliceToExprs(node.Names), node.Values, out)
 			}
 		}
 	})
@@ -110,30 +110,17 @@ func checkBoolScopeNode(pass *analysis.Pass, n ast.Node, voidFuncVars map[*types
 	}
 }
 
-func recordVoidFuncLitPair(info *types.Info, pkgScope *types.Scope, lhs, rhs []ast.Expr, isDef bool, voidFuncVars map[*types.Var][]*ast.FuncLit) {
+func recordVoidFuncLitPair(info *types.Info, pkgScope *types.Scope, lhs, rhs []ast.Expr, voidFuncVars map[*types.Var][]*ast.FuncLit) {
 	for i := range min(len(lhs), len(rhs)) {
 		lit, ok := ast.Unparen(rhs[i]).(*ast.FuncLit)
 		if !ok || !isVoidInspectableFuncLit(info, lit) {
 			continue
 		}
-		id, ok := ast.Unparen(lhs[i]).(*ast.Ident)
-		if !ok || id.Name == "_" {
-			continue
-		}
-		v := resolveVarObj(info, id, isDef)
+		v := vetutil.ResolveLHSVar(info, lhs, i)
 		if v != nil && v.Parent() != nil && v.Parent() != pkgScope {
 			voidFuncVars[v] = append(voidFuncVars[v], lit)
 		}
 	}
-}
-
-func resolveVarObj(info *types.Info, id *ast.Ident, isDef bool) *types.Var {
-	if isDef {
-		v, _ := info.Defs[id].(*types.Var)
-		return v
-	}
-	v, _ := info.Uses[id].(*types.Var)
-	return v
 }
 
 func isVoidInspectableFuncLit(info *types.Info, lit *ast.FuncLit) bool {

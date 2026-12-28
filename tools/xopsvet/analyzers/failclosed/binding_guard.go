@@ -43,7 +43,7 @@ func checkOperationBindingSpecLit(pass *analysis.Pass, lit *ast.CompositeLit) {
 		case "NodeID":
 			hasNodeID = true
 		case "NodeIDs":
-			if !isNilExpr(pass.TypesInfo, kv.Value) {
+			if !vetutil.IsNilIdent(pass.TypesInfo, kv.Value) {
 				hasNodeIDs = true
 			}
 		case "Endpoint", "PlanDigest":

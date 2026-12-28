@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 
+	"github.com/wentf9/xops-cli/tools/xopsvet/internal/failclosedast"
 	"github.com/wentf9/xops-cli/tools/xopsvet/internal/vetutil"
 	"golang.org/x/tools/go/analysis"
 )
@@ -46,7 +47,7 @@ func checkEnumDefaultPolarity(
 	typeName string,
 	baseTypeName string,
 ) {
-	enclosing, funcName, sig := enclosingFuncMeta(pass, sw)
+	enclosing, funcName, sig := vetutil.EnclosingFunc(pass, sw)
 	state := newEnumDefaultState(pass, enclosing, sw, funcName, typeName, baseTypeName, sig)
 	inspectEnumDefaultStmts(defaultClause.Body, state, true)
 }
@@ -66,7 +67,7 @@ func isFailClosedFallthroughReturn(ret *ast.ReturnStmt, st enumDefaultState) boo
 		return true
 	}
 	for _, expr := range ret.Results {
-		if isEnumFailClosedValueExpr(st.pass.TypesInfo, expr) {
+		if failclosedast.IsFailClosedValueExpr(st.pass.TypesInfo, failclosedast.EnumPolarityPolicy(), expr) {
 			return true
 		}
 	}
@@ -97,7 +98,7 @@ func inspectEnumDefaultStmt(s ast.Stmt, st enumDefaultState, topLevel, hasPriorC
 	case *ast.ReturnStmt:
 		checkEnumDefaultReturn(node, st, topLevel, hasPriorCall)
 	case *ast.AssignStmt:
-		checkEnumDefaultAssign(node, node.Lhs, node.Rhs, node.Tok == token.DEFINE, st)
+		checkEnumDefaultAssign(node, node.Lhs, node.Rhs, st)
 	case *ast.DeclStmt:
 		checkEnumDefaultDecl(node, st)
 	case *ast.LabeledStmt:
@@ -162,15 +163,15 @@ func checkEnumDefaultDecl(decl *ast.DeclStmt, st enumDefaultState) {
 	}
 	for _, spec := range gen.Specs {
 		if vs, ok := spec.(*ast.ValueSpec); ok && len(vs.Values) > 0 {
-			checkEnumDefaultAssign(vs, vetutil.IdentSliceToExprs(vs.Names), vs.Values, true, st)
+			checkEnumDefaultAssign(vs, vetutil.IdentSliceToExprs(vs.Names), vs.Values, st)
 		}
 	}
 }
 
-func checkEnumDefaultAssign(reportNode ast.Node, lhs, rhs []ast.Expr, isDef bool, st enumDefaultState) {
+func checkEnumDefaultAssign(reportNode ast.Node, lhs, rhs []ast.Expr, st enumDefaultState) {
 	reported := false
 	for i, expr := range rhs {
-		lhsVar := resolveEnumLHSVar(st.pass.TypesInfo, lhs, i, isDef)
+		lhsVar := vetutil.ResolveLHSVar(st.pass.TypesInfo, lhs, i)
 		var lhsExpr ast.Expr
 		if i < len(lhs) {
 			lhsExpr = lhs[i]
@@ -192,24 +193,28 @@ func checkEnumDefaultAssign(reportNode ast.Node, lhs, rhs []ast.Expr, isDef bool
 }
 
 func isEnumPermissiveAssign(info *types.Info, lhsExpr, rhsExpr ast.Expr, permissiveVars map[*types.Var]bool) bool {
-	if lhsExpr != nil && isEnumBoolConst(info, rhsExpr, true) && isFailClosedLHSTarget(lhsExpr) {
+	if lhsExpr != nil && failclosedast.IsUnwrappedBoolConst(info, rhsExpr, true) && isFailClosedLHSTarget(lhsExpr) {
 		return false
 	}
-	return isEnumPermissiveExpr(info, rhsExpr, permissiveVars)
+	return failclosedast.IsPermissiveExpr(failclosedast.EvalContext{
+		Info:           info,
+		Policy:         failclosedast.EnumPolarityPolicy(),
+		PermissiveVars: permissiveVars,
+	}, rhsExpr)
 }
 
 func isFailClosedLHSTarget(lhsExpr ast.Expr) bool {
 	cur := ast.Unparen(lhsExpr)
-	if idx, ok := cur.(*ast.IndexExpr); ok {
-		cur = ast.Unparen(idx.X)
+	for star, ok := cur.(*ast.StarExpr); ok; star, ok = cur.(*ast.StarExpr) {
+		cur = ast.Unparen(star.X)
 	}
-	id := enumRightmostIdent(cur)
-	return id != nil && isEnumFailClosedIdent(id.Name)
+	id := failclosedast.RightmostIdent(cur)
+	return id != nil && failclosedast.EnumPolarityPolicy().IsFailClosedIdent(id.Name)
 }
 
 func checkEnumDefaultReturn(ret *ast.ReturnStmt, st enumDefaultState, topLevel, hasPriorCall bool) bool {
 	if len(ret.Results) == 0 {
-		if enumHasPermissiveNamedResult(st.sig, st.permissiveVars) {
+		if failclosedast.HasPermissiveNamedResult(st.sig, st.permissiveVars) {
 			st.pass.ReportRangef(ret, "failclosed: //xops:failclosed 枚举 %s 的 switch default 分支禁止返回放行值（fail-open）", st.typeName)
 			return true
 		}
@@ -228,13 +233,18 @@ func checkEnumDefaultReturn(ret *ast.ReturnStmt, st enumDefaultState, topLevel, 
 	if st.tagPreValidated && isSingleBoolConstReturn(st.pass.TypesInfo, ret.Results, true) {
 		return false
 	}
+	enumCtx := failclosedast.EvalContext{
+		Info:           st.pass.TypesInfo,
+		Policy:         failclosedast.EnumPolarityPolicy(),
+		PermissiveVars: st.permissiveVars,
+	}
 	for _, expr := range ret.Results {
-		if isEnumPermissiveExpr(st.pass.TypesInfo, expr, st.permissiveVars) {
+		if failclosedast.IsPermissiveExpr(enumCtx, expr) {
 			st.pass.ReportRangef(ret, "failclosed: //xops:failclosed 枚举 %s 的 switch default 分支禁止返回放行值（fail-open）", st.typeName)
 			return true
 		}
 	}
-	if topLevel && !hasPriorCall && enumReturnsBareNilError(st.pass.TypesInfo, st.sig, ret.Results) {
+	if topLevel && !hasPriorCall && failclosedast.ReturnsBareNilError(st.pass.TypesInfo, failclosedast.EnumPolarityPolicy(), st.sig, ret.Results) {
 		st.pass.ReportRangef(ret, "failclosed: //xops:failclosed 枚举 %s 的 switch default 分支禁止返回 nil error 且无显式拒绝值", st.typeName)
 		return true
 	}
@@ -242,7 +252,7 @@ func checkEnumDefaultReturn(ret *ast.ReturnStmt, st enumDefaultState, topLevel, 
 }
 
 func isSingleBoolConstReturn(info *types.Info, results []ast.Expr, want bool) bool {
-	return len(results) == 1 && isEnumBoolConst(info, results[0], want)
+	return len(results) == 1 && vetutil.IsBoolConstExpr(info, results[0], want)
 }
 
 func enumReturnsNonNilError(info *types.Info, sig *types.Signature, results []ast.Expr) bool {
@@ -256,7 +266,7 @@ func enumReturnsNonNilError(info *types.Info, sig *types.Signature, results []as
 		return false
 	}
 	for i, expr := range results {
-		if vetutil.IsErrorInterfaceType(sig.Results().At(i).Type()) && !isEnumNilIdent(info, expr) {
+		if vetutil.IsErrorInterfaceType(sig.Results().At(i).Type()) && !vetutil.IsNilIdent(info, expr) {
 			return true
 		}
 	}
@@ -286,10 +296,11 @@ func isNegativeBoolPredicateFunc(funcName, baseTypeName string, sig *types.Signa
 	if !signatureHasBoolResult(sig) {
 		return false
 	}
-	if funcName != "" && isEnumFailClosedIdent(funcName) {
+	policy := failclosedast.EnumPolarityPolicy()
+	if funcName != "" && policy.IsFailClosedIdent(funcName) {
 		return true
 	}
-	if funcName != "" && (isEnumPermissiveIdent(funcName) || isPositivePredicateIdent(funcName)) {
+	if funcName != "" && (policy.IsPermissiveIdent(funcName) || isPositivePredicateIdent(funcName)) {
 		return false
 	}
 	return baseTypeName != "" && isStopActionTypeName(baseTypeName)
@@ -367,31 +378,4 @@ func simpleExprPath(expr ast.Expr) string {
 	default:
 		return ""
 	}
-}
-
-func enumHasPermissiveNamedResult(sig *types.Signature, permissiveVars map[*types.Var]bool) bool {
-	if sig == nil || sig.Results() == nil || len(permissiveVars) == 0 {
-		return false
-	}
-	for rv := range sig.Results().Variables() {
-		if rv != nil && permissiveVars[rv] {
-			return true
-		}
-	}
-	return false
-}
-
-func enumReturnsBareNilError(info *types.Info, sig *types.Signature, results []ast.Expr) bool {
-	if sig == nil || sig.Results() == nil || sig.Results().Len() != len(results) {
-		return false
-	}
-	hasNilErr, hasReject := false, false
-	for i := range results {
-		if vetutil.IsErrorInterfaceType(sig.Results().At(i).Type()) {
-			hasNilErr = hasNilErr || isEnumNilIdent(info, results[i])
-		} else if isEnumFailClosedValueExpr(info, results[i]) {
-			hasReject = true
-		}
-	}
-	return hasNilErr && !hasReject
 }

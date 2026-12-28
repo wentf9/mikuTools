@@ -86,21 +86,19 @@ func checkImplicitOpaqueConstExpr(pass *analysis.Pass, expr ast.Expr) {
 }
 
 func checkOpaqueCall(pass *analysis.Pass, call *ast.CallExpr) bool {
+	if arg, ok := vetutil.UnwrapNewBuiltinArg(pass.TypesInfo, call); ok {
+		checkOpaqueNewArg(pass, call, arg)
+		return true
+	}
 	if len(call.Args) != 1 {
 		return false
-	}
-	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && id.Name == "new" {
-		if b, isB := pass.TypesInfo.Uses[id].(*types.Builtin); isB && b.Name() == "new" {
-			checkOpaqueNewArg(pass, call)
-			return true
-		}
 	}
 	return checkOpaqueTypeConversion(pass, call)
 }
 
-func checkOpaqueNewArg(pass *analysis.Pass, call *ast.CallExpr) {
+func checkOpaqueNewArg(pass *analysis.Pass, call *ast.CallExpr, arg ast.Expr) {
 	// 仅拦截 new(pkg.T) 类型实参；Go 1.26+ 的 new(expr) 若源自合法构造器则放行。
-	tv, ok := pass.TypesInfo.Types[call.Args[0]]
+	tv, ok := pass.TypesInfo.Types[ast.Unparen(arg)]
 	if !ok || !tv.IsType() {
 		return
 	}
@@ -126,20 +124,11 @@ func checkOpaqueTypeConversion(pass *analysis.Pass, call *ast.CallExpr) bool {
 		return true
 	}
 	orig := externalOpaqueOrigin(pass, named)
-	if orig == nil || (isPtr && isNilExpr(pass.TypesInfo, call.Args[0])) || isSameNamedTypeArg(pass.TypesInfo, call.Args[0], targetType) {
+	if orig == nil || (isPtr && vetutil.IsDirectNilIdent(pass.TypesInfo, call.Args[0])) || isSameNamedTypeArg(pass.TypesInfo, call.Args[0], targetType) {
 		return true
 	}
 	pass.ReportRangef(call, "failclosed: 禁止在包外通过类型转换构造 //xops:opaque 类型 %s，请调用导出构造器", orig.Name())
 	return true
-}
-
-func isNilExpr(info *types.Info, expr ast.Expr) bool {
-	id, ok := ast.Unparen(expr).(*ast.Ident)
-	if !ok {
-		return false
-	}
-	_, isNil := info.Uses[id].(*types.Nil)
-	return isNil || id.Name == "nil"
 }
 
 func isSameNamedTypeArg(info *types.Info, expr ast.Expr, targetType types.Type) bool {

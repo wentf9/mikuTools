@@ -194,3 +194,13 @@ func validOuterVoidClosurePureIsInNestedBool(err error) {
 	}
 	_ = check()
 }
+
+func swallowInRedeclaredLocalVoidClosureVar() bool {
+	var fn func()
+	fn, tmp := func() {
+		_ = produceErr() // want "failclosed: 返回 bool 的函数禁止吞噬新产生的局部 error"
+	}, 1
+	_ = tmp
+	fn()
+	return true
+}

@@ -36,3 +36,9 @@ func badConstructions() {
 	_ = (*opaquedef.OpID)(&raw)                    // want "failclosed: 禁止在包外通过类型转换构造 //xops:opaque 类型 OpID，请调用导出构造器"
 	_ = (*opaquedef.Wrap)(&struct{ V int }{V: 42}) // want "failclosed: 禁止在包外通过类型转换构造 //xops:opaque 类型 Wrap，请调用导出构造器"
 }
+
+func badShadowedNilPtrConversion() {
+	raw := "raw"
+	nil := &raw
+	_ = (*opaquedef.OpID)(nil) // want "failclosed: 禁止在包外通过类型转换构造 //xops:opaque 类型 OpID，请调用导出构造器"
+}
