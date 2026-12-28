@@ -107,7 +107,7 @@ func encodeEventWire(ev Event) (any, error) {
 	switch v := ev.(type) {
 	case *OperationStartedEvent:
 		return opStartedWire{
-			Kind:       kindPtr(EventKindOperationStarted),
+			Kind:       new(EventKindOperationStarted),
 			Meta:       &v.meta,
 			Capability: &v.capability,
 			Tool:       &v.tool,
@@ -117,7 +117,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *OperationCompletedEvent:
 		return opCompletedWire{
-			Kind:       kindPtr(EventKindOperationCompleted),
+			Kind:       new(EventKindOperationCompleted),
 			Meta:       &v.meta,
 			Capability: &v.capability,
 			Duration:   algebraic.Some(v.duration),
@@ -132,7 +132,7 @@ func encodeEventWire(ev Event) (any, error) {
 			dataPtr = &v.data
 		}
 		return outputChunkWire{
-			Kind:       kindPtr(EventKindOutputChunk),
+			Kind:       new(EventKindOutputChunk),
 			Meta:       &v.meta,
 			Stream:     &v.stream,
 			ChunkIndex: &v.chunkIndex,
@@ -141,7 +141,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *StepEvent:
 		return stepEventWire{
-			Kind:       kindPtr(EventKindStep),
+			Kind:       new(EventKindStep),
 			Meta:       &v.meta,
 			PlaybookID: v.playbookID,
 			StepID:     &v.stepID,
@@ -152,7 +152,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *FSMTransitionEvent:
 		return fsmTransitionWire{
-			Kind:      kindPtr(EventKindFSMTransition),
+			Kind:      new(EventKindFSMTransition),
 			Meta:      &v.meta,
 			Machine:   &v.machine,
 			FromState: &v.fromState,
@@ -163,7 +163,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *ApprovalChallengeEvent:
 		return approvalChallengeWire{
-			Kind:      kindPtr(EventKindApprovalChallenge),
+			Kind:      new(EventKindApprovalChallenge),
 			Meta:      &v.meta,
 			Envelope:  &v.envelope,
 			Phase:     &v.phase,
@@ -172,7 +172,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *TransferProgressEvent:
 		return transferProgressWire{
-			Kind: kindPtr(EventKindTransferProgress), Meta: &v.meta,
+			Kind: new(EventKindTransferProgress), Meta: &v.meta,
 			TransferID: &v.transferID, Direction: &v.direction,
 			BytesTransferred: &v.bytesTransferred, TotalBytes: v.totalBytes,
 			ChunksCompleted: v.chunksCompleted, Elapsed: algebraic.Some(v.elapsed),
@@ -183,7 +183,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *MetricSampleEvent:
 		return metricSampleWire{
-			Kind:       kindPtr(EventKindMetricSample),
+			Kind:       new(EventKindMetricSample),
 			Meta:       &v.meta,
 			MetricName: &v.metricName,
 			Unit:       v.unit,
@@ -193,7 +193,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *AuditRecordEvent:
 		return auditRecordWire{
-			Kind:              kindPtr(EventKindAuditRecord),
+			Kind:              new(EventKindAuditRecord),
 			Meta:              &v.meta,
 			Stage:             &v.stage,
 			ProcessInstanceID: &v.processInstanceID,
@@ -207,7 +207,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *PoolStateEvent:
 		return poolStateWire{
-			Kind:         kindPtr(EventKindPoolState),
+			Kind:         new(EventKindPoolState),
 			Meta:         &v.meta,
 			Action:       &v.action,
 			PlanDigest:   v.planDigest,
@@ -222,7 +222,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *DiagnosticEvent:
 		return diagnosticWire{
-			Kind:     kindPtr(EventKindDiagnostic),
+			Kind:     new(EventKindDiagnostic),
 			Meta:     &v.meta,
 			Scope:    &v.scope,
 			Severity: &v.severity,
@@ -232,7 +232,7 @@ func encodeEventWire(ev Event) (any, error) {
 		}, nil
 	case *BusDroppedEvent:
 		return busDroppedWire{
-			Kind:         kindPtr(EventKindBusDropped),
+			Kind:         new(EventKindBusDropped),
 			Meta:         &v.meta,
 			Scope:        &v.scope,
 			DroppedTotal: &v.droppedTotal,

@@ -118,13 +118,13 @@ func EncodeZModemConfigDTO(cfg zmodem.Config) (*ZModemConfigDTO, error) {
 	}
 	dto := &ZModemConfigDTO{}
 	if cfg.Enabled() != def.Enabled() {
-		dto.Enabled = ptrOf(cfg.Enabled())
+		dto.Enabled = new(cfg.Enabled())
 	}
 	if dir, ok := cfg.DownloadDir().Get(); ok {
 		dto.DownloadDir = dir.String()
 	}
 	if cfg.ConfirmDownload() != def.ConfirmDownload() {
-		dto.ConfirmDownload = ptrOf(cfg.ConfirmDownload())
+		dto.ConfirmDownload = new(cfg.ConfirmDownload())
 	}
 	if cfg.Overwrite() != def.Overwrite() {
 		dto.Overwrite = cfg.Overwrite().String()
@@ -133,25 +133,25 @@ func EncodeZModemConfigDTO(cfg zmodem.Config) (*ZModemConfigDTO, error) {
 		dto.FilePicker = cfg.FilePicker().String()
 	}
 	if cfg.EscapeCtrlChars() != def.EscapeCtrlChars() {
-		dto.EscapeCtrlChars = ptrOf(cfg.EscapeCtrlChars())
+		dto.EscapeCtrlChars = new(cfg.EscapeCtrlChars())
 	}
 	if cfg.MaxFileSize() != def.MaxFileSize() {
-		dto.MaxFileSize = ptrOf(cfg.MaxFileSize())
+		dto.MaxFileSize = new(cfg.MaxFileSize())
 	}
 	if cfg.MaxFiles() != def.MaxFiles() {
-		dto.MaxFiles = ptrOf(cfg.MaxFiles())
+		dto.MaxFiles = new(cfg.MaxFiles())
 	}
 	if cfg.WindowSize() != def.WindowSize() {
-		dto.WindowSize = ptrOf(cfg.WindowSize())
+		dto.WindowSize = new(cfg.WindowSize())
 	}
 	if cfg.BlockSize() != def.BlockSize() {
-		dto.BlockSize = ptrOf(cfg.BlockSize())
+		dto.BlockSize = new(cfg.BlockSize())
 	}
 	if !cfg.HandshakeTimeout().Equal(def.HandshakeTimeout()) {
-		dto.HandshakeTimeout = ptrOf(cfg.HandshakeTimeout())
+		dto.HandshakeTimeout = new(cfg.HandshakeTimeout())
 	}
 	if !cfg.IdleTimeout().Equal(def.IdleTimeout()) {
-		dto.IdleTimeout = ptrOf(cfg.IdleTimeout())
+		dto.IdleTimeout = new(cfg.IdleTimeout())
 	}
 	return dto, nil
 }

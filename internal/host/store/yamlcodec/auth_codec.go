@@ -250,7 +250,7 @@ func encodeChallengeRuleDTO(r inventory.ChallengeRule) (ChallengeRuleDTO, error)
 	case *inventory.RuleCommand:
 		dto.Command, dto.Args = v.Command(), v.Args()
 		if d, ok := v.Timeout().Get(); ok {
-			dto.Timeout = ptrOf(d)
+			dto.Timeout = new(d)
 		}
 	case *inventory.RuleLoginPassword:
 	default:
