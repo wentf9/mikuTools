@@ -225,7 +225,6 @@ muxdaemon.err.handshake_decode: "failed to decode detached mux handshake payload
 muxdaemon.err.handshake_encode: "failed to encode detached mux handshake payload"
 muxdaemon.err.handshake_payload_limit: "detached mux handshake payload exceeds limit of {max} bytes"
 muxdaemon.err.detach_failed: "failed to detach mux daemon from controlling terminal"
-muxdaemon.err.no_work: "detached mux daemon has no active control master, forwards, or remote command"
 
 # --- transfer-ux ---
 sftpshell.msg.remote_not_found: "{path}: remote path does not exist"

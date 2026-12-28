@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
 	"unicode"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -195,9 +194,6 @@ func assertInvalidLocalizerBehavior(t *testing.T, loc *Localizer, msg domi18n.Me
 	if got := loc.T(KeyHostAuditCorruptLog); got != string(KeyHostAuditCorruptLog) {
 		t.Fatalf("零值 Localizer.T 应失败关闭返回键名, 实际 %q", got)
 	}
-	if got := loc.TPlural(KeyHostAuditCorruptLog, 2); got != string(KeyHostAuditCorruptLog) {
-		t.Fatalf("零值 Localizer.TPlural 应失败关闭返回键名, 实际 %q", got)
-	}
 	if got := loc.T(domi18n.MessageIDInvalid); got != "" {
 		t.Fatalf("MessageIDInvalid Render 应为空串, 实际 %q", got)
 	}
@@ -278,8 +274,6 @@ func assertParamForwarders(t *testing.T) {
 		{"Uint64", Uint64("u64", 42), domi18n.Uint64("u64", 42)},
 		{"Float", Float("f", 3.14159, 2), domi18n.Float("f", 3.14159, 2)},
 		{"Bool", Bool("ok", true), domi18n.Bool("ok", true)},
-		{"Dur", Dur("d", 5*time.Second), domi18n.Dur("d", 5*time.Second)},
-		{"DurNanos", DurNanos("dn", 1250000), domi18n.DurNanos("dn", 1250000)},
 		{"Msg", Msg("m", nestedMsg), domi18n.Msg("m", nestedMsg)},
 	}
 	for _, tc := range pairs {
@@ -314,22 +308,10 @@ func TestLoadCatalogFromFSPluralAndMultiFile(t *testing.T) {
 	enLoc := cat.For(domi18n.LocaleEn)
 	zhLoc := cat.For(domi18n.LocaleZh)
 
-	if got := enLoc.TPlural(domi18n.KeyCommonNotFound, 1); got != "1 host missing" {
-		t.Fatalf("en plural(1) = %q", got)
-	}
-	if got := enLoc.TPlural(domi18n.KeyCommonNotFound, 0); got != "0 hosts missing" {
-		t.Fatalf("en plural(0) = %q", got)
-	}
-	if got := enLoc.TPlural(domi18n.KeyCommonNotFound, 3); got != "3 hosts missing" {
-		t.Fatalf("en plural(3) = %q", got)
-	}
-	if got := zhLoc.TPlural(domi18n.KeyCommonNotFound, 1); got != "缺少 1 台主机" {
-		t.Fatalf("zh scalar plural(1) = %q", got)
-	}
-	if got := zhLoc.Render(NewPluralMessage(domi18n.KeyCommonTimeout, 1)); got != "已等待 1 秒（单数）" {
+	if got := zhLoc.Render(domi18n.NewPluralMessage(domi18n.KeyCommonTimeout, 1)); got != "已等待 1 秒（单数）" {
 		t.Fatalf("zh mapping plural(1) = %q", got)
 	}
-	if got := zhLoc.Render(NewPluralMessage(domi18n.KeyCommonTimeout, 5)); got != "已等待 5 秒" {
+	if got := zhLoc.Render(domi18n.NewPluralMessage(domi18n.KeyCommonTimeout, 5)); got != "已等待 5 秒" {
 		t.Fatalf("zh mapping plural(5) = %q", got)
 	}
 	if got := enLoc.T(domi18n.KeyCommonNotFound, domi18n.Int("count", 2)); got != "2 hosts missing" {
@@ -545,10 +527,6 @@ func assertADR021DisplayTemplates(t *testing.T, enLoc, zhLoc *Localizer) {
 		id     domi18n.MessageID
 		params []domi18n.Param
 	}{
-		{KeyCLIConfigImportSummary, []domi18n.Param{
-			Str("label", "sync"), Str("format", "openssh"), Str("revision", "r2"), Bool("applied", true),
-			Int("add", 1), Int("update", 2), Int("prune", 3), Int("unchanged", 4), Int("conflict", 0), Int("warnings", 1),
-		}},
 		{KeyCLIHostsAllSummary, []domi18n.Param{
 			Str("revision", "r3"), Int("hosts", 2), Int("identities", 1), Int("profiles", 2), Int("nodes", 3), Str("default_identity", "id-ops"),
 		}},
@@ -556,13 +534,6 @@ func assertADR021DisplayTemplates(t *testing.T, enLoc, zhLoc *Localizer) {
 			Bool("healthy", true), Int("hosts", 2), Int("identities", 1), Int("profiles", 2), Int("nodes", 3), Int("dag_depth", 1), Int("errors", 0), Int("warns", 0),
 		}},
 		{KeyCLIHostsProfilesEmpty, nil},
-		{KeyCLIHostsProfileRow, []domi18n.Param{
-			Str("id", "prod"), Str("identity", "id-ops"), Str("proxy", "jump:bastion"), Str("privilege", "sudo"), Str("tags", "corp"),
-		}},
-		{KeyCLIHostsProfileDetail, []domi18n.Param{
-			Str("id", "prod"), Str("identity", "id-ops"), Str("proxy", "jump:bastion"), Str("execution", "posix/bash"),
-			Str("privilege", "sudo"), Str("tags", "corp"), Str("description", "prod profile"), Str("revision", "r4"),
-		}},
 		{KeyCLIHostsProfileCreated, []domi18n.Param{Str("id", "prod"), Str("revision", "r4"), Str("durability", "durable")}},
 		{KeyCLIHostsProfileUpdated, []domi18n.Param{Str("id", "prod"), Str("revision", "r5"), Str("durability", "durable")}},
 		{KeyCLIHostsProfileDeleted, []domi18n.Param{Str("id", "prod"), Str("revision", "r6"), Str("durability", "durable")}},

@@ -83,10 +83,10 @@ func classifyLogOrErrorSink(pkgPath, name string) SinkKind {
 		}
 	case internalI18nPkgPath:
 		if slices.Contains([]string{
-			"Str", "BoundStr", "Int", "Int64", "Uint64", "Float", "Bool", "Dur", "DurNanos", "Msg",
-			"NewMessage", "NewPluralMessage",
+			"Str", "BoundStr", "Int", "Int64", "Uint64", "Float", "Bool", "Msg",
+			"NewMessage",
 			"Sentinel", "E", "EF", "Wrap", "WrapS",
-			"T", "TPlural", "Render", "RenderError",
+			"T", "Render", "RenderError",
 		}, name) {
 			return SinkError
 		}

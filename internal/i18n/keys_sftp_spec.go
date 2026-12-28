@@ -175,5 +175,4 @@ const (
 	KeyMuxDaemonHandshakeEncode         domi18n.MessageID = "muxdaemon.err.handshake_encode"
 	KeyMuxDaemonHandshakePayloadLimit   domi18n.MessageID = "muxdaemon.err.handshake_payload_limit"
 	KeyMuxDaemonDetachFailed            domi18n.MessageID = "muxdaemon.err.detach_failed"
-	KeyMuxDaemonNoWork                  domi18n.MessageID = "muxdaemon.err.no_work"
 )

@@ -2,7 +2,6 @@ package i18n
 
 import (
 	"errors"
-	"time"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 )
@@ -25,10 +24,6 @@ func Sentinel(id domi18n.MessageID) error {
 
 func NewMessage(id domi18n.MessageID, params ...domi18n.Param) domi18n.Message {
 	return domi18n.NewMessageWithFallback(id, fallbackForID(id), params...)
-}
-
-func NewPluralMessage(id domi18n.MessageID, count int64, params ...domi18n.Param) domi18n.Message {
-	return domi18n.NewPluralMessageWithFallback(id, fallbackForID(id), count, params...)
 }
 
 func E(id domi18n.MessageID, params ...domi18n.Param) error {
@@ -73,14 +68,6 @@ func Float(k string, v float64, prec int) domi18n.Param {
 
 func Bool(k string, v bool) domi18n.Param {
 	return domi18n.Bool(k, v)
-}
-
-func Dur(k string, d time.Duration) domi18n.Param {
-	return domi18n.Dur(k, d)
-}
-
-func DurNanos(k string, nanos int64) domi18n.Param {
-	return domi18n.DurNanos(k, nanos)
 }
 
 func Msg(k string, m domi18n.Message) domi18n.Param {

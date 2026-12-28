@@ -225,7 +225,6 @@ muxdaemon.err.handshake_decode: "解码后台多路复用握手载荷失败"
 muxdaemon.err.handshake_encode: "编码后台多路复用握手载荷失败"
 muxdaemon.err.handshake_payload_limit: "后台多路复用握手载荷超出上限 {max} 字节"
 muxdaemon.err.detach_failed: "后台多路复用守护进程脱离控制终端失败"
-muxdaemon.err.no_work: "后台守护进程缺少活跃主控、端口转发或远端命令"
 
 # --- transfer-ux ---
 sftpshell.msg.remote_not_found: "{path}: 远端路径不存在"
