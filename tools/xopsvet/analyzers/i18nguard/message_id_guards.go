@@ -140,24 +140,11 @@ func peelPointerLayers(t types.Type) (types.Type, bool) {
 }
 
 func isAllowedMessageIDPtrArg(info *types.Info, arg ast.Expr, targetType types.Type) bool {
-	if isNilExpr(info, arg) {
+	if vetutil.IsDirectNilIdent(info, arg) {
 		return true
 	}
 	tv, ok := info.Types[ast.Unparen(arg)]
 	return ok && tv.Type != nil && types.Identical(types.Unalias(tv.Type), targetType)
-}
-
-func isNilExpr(info *types.Info, expr ast.Expr) bool {
-	e := ast.Unparen(expr)
-	if tv, ok := info.Types[e]; ok && tv.Type == types.Typ[types.UntypedNil] {
-		return true
-	}
-	id, ok := e.(*ast.Ident)
-	if !ok {
-		return false
-	}
-	_, isNil := info.Uses[id].(*types.Nil)
-	return isNil
 }
 
 func checkI18nConstructorCall(pass *analysis.Pass, call *ast.CallExpr, reported map[token.Pos]bool) {

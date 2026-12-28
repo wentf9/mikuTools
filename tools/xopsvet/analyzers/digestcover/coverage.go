@@ -106,14 +106,8 @@ func countVarWrites(info *types.Info, body *ast.BlockStmt) map[*types.Var]int {
 }
 
 func countExprWrites(info *types.Info, exprs []ast.Expr, writes map[*types.Var]int) {
-	for _, e := range exprs {
-		id, ok := ast.Unparen(e).(*ast.Ident)
-		if !ok || id.Name == "_" {
-			continue
-		}
-		if v, ok := info.Defs[id].(*types.Var); ok && v != nil {
-			writes[v]++
-		} else if v, ok := info.Uses[id].(*types.Var); ok && v != nil {
+	for i := range exprs {
+		if v := vetutil.ResolveLHSVar(info, exprs, i); v != nil {
 			writes[v]++
 		}
 	}
@@ -122,43 +116,26 @@ func countExprWrites(info *types.Info, exprs []ast.Expr, writes map[*types.Var]i
 func tryAddAliasFromNode(info *types.Info, n ast.Node, aliases map[*types.Var]bool, writes map[*types.Var]int) bool {
 	switch node := n.(type) {
 	case *ast.AssignStmt:
-		return tryAddAliasFromPair(info, node.Lhs, node.Rhs, node.Tok == token.DEFINE, aliases, writes)
+		return tryAddAliasFromPair(info, node.Lhs, node.Rhs, aliases, writes)
 	case *ast.ValueSpec:
-		return tryAddAliasFromPair(info, vetutil.IdentSliceToExprs(node.Names), node.Values, true, aliases, writes)
+		return tryAddAliasFromPair(info, vetutil.IdentSliceToExprs(node.Names), node.Values, aliases, writes)
 	default:
 		return false
 	}
 }
 
-func tryAddAliasFromPair(info *types.Info, lhs, rhs []ast.Expr, isDef bool, aliases map[*types.Var]bool, writes map[*types.Var]int) bool {
+func tryAddAliasFromPair(info *types.Info, lhs, rhs []ast.Expr, aliases map[*types.Var]bool, writes map[*types.Var]int) bool {
 	if len(lhs) != len(rhs) {
 		return false
 	}
 	added := false
 	for i := range lhs {
-		id, ok := ast.Unparen(lhs[i]).(*ast.Ident)
-		if !ok || id.Name == "_" {
-			continue
-		}
-		v := resolveAliasLHSVar(info, id, isDef, writes)
-		if v != nil && !aliases[v] && isAliasExpr(info, rhs[i], aliases) {
+		v := vetutil.ResolveLHSVar(info, lhs, i)
+		if v != nil && writes[v] == 1 && !aliases[v] && isAliasExpr(info, rhs[i], aliases) {
 			aliases[v], added = true, true
 		}
 	}
 	return added
-}
-
-func resolveAliasLHSVar(info *types.Info, id *ast.Ident, isDef bool, writes map[*types.Var]int) *types.Var {
-	var v *types.Var
-	if isDef {
-		v, _ = info.Defs[id].(*types.Var)
-	} else {
-		v, _ = info.Uses[id].(*types.Var)
-	}
-	if v != nil && writes[v] == 1 {
-		return v
-	}
-	return nil
 }
 
 func collectIgnoredSelectors(body *ast.BlockStmt) map[*ast.SelectorExpr]bool {

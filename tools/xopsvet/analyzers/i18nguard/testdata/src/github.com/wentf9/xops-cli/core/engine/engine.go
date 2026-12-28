@@ -66,6 +66,7 @@ func goodUsage(paramID domi18n.MessageID, loc *i18n.Localizer) domi18n.MessageID
 	_ = loc.T(i18n.KeyRoot)
 	// 合法指针转换、标准库泛型与无 ~string 约束的泛型零误报。
 	_ = (*domi18n.MessageID)(nil)
+	_ = (*domi18n.MessageID)((nil))
 	_ = (*domi18n.MessageID)(&id)
 	_ = slices.Contains(s, id)
 	_ = cmp.Compare(id, domi18n.KeyCore)
@@ -129,6 +130,10 @@ func badRule1Positions(existing domi18n.MessageID, raw string, ch chan domi18n.M
 	_ = (**domi18n.MessageID)(unsafe.Pointer(&rawPtr)) // want "禁止在属主包外通过类型转换构造 i18n.MessageID"
 	_ = (*domi18n.MessageID)(unsafe.Pointer(&raw))     // want "禁止在属主包外通过类型转换构造 i18n.MessageID"
 	_ = (*domi18n.MessageID)(lp)                       // want "禁止在属主包外通过类型转换构造 i18n.MessageID"
+	{
+		nil := &raw
+		_ = (*domi18n.MessageID)(nil) // want "禁止在属主包外通过类型转换构造 i18n.MessageID"
+	}
 
 	// Plan v2.1 绕过封堵回归 3：~string / cmp.Ordered / 类型推导 / 指针类型集 / 泛型结构体实例化绕过。
 	_ = castStr[domi18n.MessageID]("forged")     // want "禁止在属主包外将 i18n.MessageID 实例化至含 string 底层约束的非标准库泛型声明"

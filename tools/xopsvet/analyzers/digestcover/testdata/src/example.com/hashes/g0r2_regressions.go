@@ -52,3 +52,35 @@ func (p *MethodExprPlan) WriteCanonical(w io.Writer) {
 	_, _ = io.WriteString(w, p.A)
 	(*MethodExprPlan).writeB(p, w)
 }
+
+//xops:canonicalhash
+type RedeclAliasPlan struct {
+	Host string
+	Port int
+}
+
+// WriteCanonical 验证同块 var 声明后多变量 := 重声明别名（单次写入）能正确解析并覆盖字段，且单键 range 不崩溃。
+func (p *RedeclAliasPlan) WriteCanonical(w io.Writer) {
+	var alias *RedeclAliasPlan
+	alias, tmp := p, 1
+	for k := range []int{tmp} {
+		_ = k
+	}
+	_, _ = io.WriteString(w, alias.Host)
+	if alias.Port > 0 {
+		_, _ = io.WriteString(w, "port")
+	}
+}
+
+//xops:canonicalhash
+type RedeclMultiWriteAliasPlan struct {
+	Host string
+}
+
+// WriteCanonical 验证多变量 := 重写已有别名（累计 2 次写入）不得被视为不可变别名。
+func (p *RedeclMultiWriteAliasPlan) WriteCanonical(w io.Writer) { // want "WriteCanonical 未覆盖字段 Host"
+	alias := &RedeclMultiWriteAliasPlan{}
+	_, _ = io.WriteString(w, alias.Host)
+	alias, tmp := p, 1
+	_, _ = alias, tmp
+}
