@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -17,10 +18,11 @@ import (
 )
 
 const (
-	defaultSFTPHistoryMaxLines             = 500
-	defaultSFTPHistoryMaxBytes int64       = 256 * 1024
-	sftpHistoryDirPerm         fs.FileMode = 0o700
-	sftpHistoryFilePerm        fs.FileMode = 0o600
+	defaultSFTPHistoryMaxLines            = 500
+	defaultSFTPHistoryMaxBytes      int64 = 256 * 1024
+	defaultSFTPHistoryMaxEntryBytes int64 = 16 * 1024
+	sftpHistoryDirPerm                    = fs.FileMode(0o700)
+	sftpHistoryFilePerm                   = fs.FileMode(0o600)
 )
 
 var (
@@ -238,12 +240,14 @@ func (h *sftpRawTermHandleAdapter) ResizeEvents() <-chan struct{} {
 //xops:opaque
 //xops:failclosed
 type sftpHistoryStoreAdapter struct {
-	fs       ports.ScopedRootFS
-	rootDir  pathalg.LocalDir
-	fileDest pathalg.LocalRootedDest
-	maxLines int
-	limits   ports.ReadLimits
-	valid    bool
+	fs            ports.ScopedRootFS
+	rootDir       pathalg.LocalDir
+	fileDest      pathalg.LocalRootedDest
+	maxLines      int
+	maxBytes      int64
+	maxEntryBytes int64
+	limits        ports.ReadLimits
+	valid         bool
 }
 
 func newSFTPHistoryStoreAdapter(
@@ -263,12 +267,14 @@ func newSFTPHistoryStoreAdapter(
 		return nil, err
 	}
 	return &sftpHistoryStoreAdapter{
-		fs:       fsPort,
-		rootDir:  rootDir,
-		fileDest: fileDest,
-		maxLines: maxLines,
-		limits:   limits,
-		valid:    true,
+		fs:            fsPort,
+		rootDir:       rootDir,
+		fileDest:      fileDest,
+		maxLines:      maxLines,
+		maxBytes:      defaultSFTPHistoryMaxBytes,
+		maxEntryBytes: defaultSFTPHistoryMaxEntryBytes,
+		limits:        limits,
+		valid:         true,
 	}, nil
 }
 
@@ -308,7 +314,7 @@ func (h *sftpHistoryStoreAdapter) Load(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sftpshell.MergeHistoryLines(splitRawHistoryLines(raw), nil, h.maxLines), nil
+	return boundMergedHistoryLines(splitRawHistoryLines(raw), nil, h.maxLines, h.maxBytes, h.maxEntryBytes), nil
 }
 
 func (h *sftpHistoryStoreAdapter) AppendAndMerge(ctx context.Context, pending []string) ([]string, error) {
@@ -321,7 +327,7 @@ func (h *sftpHistoryStoreAdapter) AppendAndMerge(ctx context.Context, pending []
 		if rErr != nil && !errors.Is(rErr, ports.ErrNotFound) {
 			return rErr
 		}
-		merged = sftpshell.MergeHistoryLines(splitRawHistoryLines(raw), pending, h.maxLines)
+		merged = boundMergedHistoryLines(splitRawHistoryLines(raw), pending, h.maxLines, h.maxBytes, h.maxEntryBytes)
 		return atomicWriteHistoryPayload(root, h.fileDest, formatHistoryPayload(merged))
 	})
 	if err != nil {
@@ -405,4 +411,68 @@ func formatHistoryPayload(lines []string) []byte {
 		buf.WriteByte('\n')
 	}
 	return buf.Bytes()
+}
+
+func boundMergedHistoryLines(diskLines, pending []string, maxLines int, maxTotalBytes, maxEntryBytes int64) []string {
+	entryCap := effectiveHistoryEntryMaxBytes(maxTotalBytes, maxEntryBytes)
+	if entryCap <= 0 {
+		return nil
+	}
+	var cleanDisk []string
+	if len(diskLines) > 0 {
+		cleanDisk = filterHistoryLinesByEntryBytes(sftpshell.MergeHistoryLines(diskLines, nil, len(diskLines)), entryCap)
+	}
+	var cleanPending []string
+	if len(pending) > 0 {
+		cleanPending = filterHistoryLinesByEntryBytes(sftpshell.MergeHistoryLines(nil, pending, len(pending)), entryCap)
+	}
+	merged := sftpshell.MergeHistoryLines(cleanDisk, cleanPending, maxLines)
+	return trimOldestHistoryLinesToBytes(merged, maxTotalBytes)
+}
+
+func effectiveHistoryEntryMaxBytes(maxTotalBytes, maxEntryBytes int64) int64 {
+	if maxTotalBytes <= 1 {
+		return 0
+	}
+	capBytes := maxTotalBytes - 1 // reserve 1 byte for trailing '\n'
+	if maxEntryBytes > 0 && maxEntryBytes < capBytes {
+		capBytes = maxEntryBytes
+	}
+	return capBytes
+}
+
+func filterHistoryLinesByEntryBytes(lines []string, maxEntryBytes int64) []string {
+	if maxEntryBytes <= 0 || len(lines) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if int64(len(line)) <= maxEntryBytes {
+			out = append(out, line)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func trimOldestHistoryLinesToBytes(lines []string, maxTotalBytes int64) []string {
+	if maxTotalBytes <= 0 || len(lines) == 0 {
+		return nil
+	}
+	var total int64
+	start := len(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		need := int64(len(lines[i])) + 1 // line + '\n'
+		if need > maxTotalBytes || total > maxTotalBytes-need {
+			break
+		}
+		total += need
+		start = i
+	}
+	if start >= len(lines) {
+		return nil
+	}
+	return slices.Clone(lines[start:])
 }

@@ -84,6 +84,15 @@ func runProcessWithSignals(ctx context.Context, sigRouter *sigIntRouter, args []
 		RunSFTPShell: func(callCtx context.Context, req cli.SFTPShellStartRequest) error {
 			return runSFTPShellSubEntryWithColor(callCtx, sigRouter, req, catalog, defaultLocale, hostColor)
 		},
+		EditExecScript: func(callCtx context.Context, req cli.ExecEditRequest) ([]byte, error) {
+			return editExecScriptHook(callCtx, sigRouter, env, req)
+		},
+		ReadExecPrompt: func(callCtx context.Context, req cli.ExecPromptRequest) (string, bool, error) {
+			return readExecPromptHook(callCtx, sigRouter, req)
+		},
+		RunExecREPL: func(callCtx context.Context, req cli.ExecREPLRequest) error {
+			return runExecREPLHook(callCtx, sigRouter, env, req)
+		},
 		RunLocalZModem: func(callCtx context.Context, req cli.LocalZModemRequest) (engine.ZModemTransferSummary, error) {
 			return runLocalZModemSubEntry(callCtx, req, hostColor)
 		},

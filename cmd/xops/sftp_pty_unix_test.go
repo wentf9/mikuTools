@@ -150,16 +150,24 @@ func hasPromptRound(s, prompt string, round int) bool {
 
 func (c *pipeCollector) waitPromptRound(t *testing.T, prompt string, round int, timeout time.Duration) {
 	t.Helper()
+	if err := c.waitPromptRoundErr(context.Background(), prompt, round, timeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (c *pipeCollector) waitPromptRoundErr(ctx context.Context, prompt string, round int, timeout time.Duration) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	for {
 		if hasPromptRound(c.String(), prompt, round) {
-			return
+			return nil
 		}
 		select {
 		case <-c.notify:
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-timer.C:
-			t.Fatalf("等待第 %d 轮提示符 %q 超时，实际输出=%q", round, prompt, c.String())
+			return fmt.Errorf("等待第 %d 轮提示符 %q 超时，实际输出=%q", round, prompt, c.String())
 		}
 	}
 }

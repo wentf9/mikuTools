@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -563,5 +564,189 @@ func TestSFTPHistoryStoreAdapter_UnifiedSanitizeDedupOrderAndLockNotFound(t *tes
 	}
 	if spyFS.ensureCalls != 0 || spyFS.withCalls != 1 {
 		t.Fatalf("回调内部 ErrNotFound 误触 EnsureRoot: ensureCalls=%d withCalls=%d", spyFS.ensureCalls, spyFS.withCalls)
+	}
+}
+
+func TestSFTPHistoryStoreAdapter_ByteBoundsPreventBrickAndEvictOldest(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	t.Run("EvictsOldestFor500x600ByteLines", testHistoryEvictsOldestFor500x600ByteLines)
+	t.Run("OversizedEntryCannotBrickEmptyOrPopulatedFile", testHistoryOversizedEntryCannotBrick)
+	t.Run("LegacyOversizedDiskEntriesStillRetainFullMaxLines", testHistoryLegacyOversizedDiskRetainsMaxLines)
+	t.Run("ExactMaxBytesBoundaryAndNextAppend", testHistoryExactMaxBytesBoundary)
+}
+
+func newTempHistoryStoreForTest(t *testing.T) (*sftpHistoryStoreAdapter, string) {
+	t.Helper()
+	rawDir := t.TempDir()
+	rootDir, err := pathalg.ParseLocalDir(rawDir)
+	if err != nil {
+		t.Fatalf("ParseLocalDir: %v", err)
+	}
+	dest, err := pathalg.ParseLocalRootedDest("exec_history")
+	if err != nil {
+		t.Fatalf("ParseLocalRootedDest: %v", err)
+	}
+	hs, err := newSFTPHistoryStoreAdapter(osfs.NewScopedRootFS(), rootDir, dest, defaultSFTPHistoryMaxLines)
+	if err != nil {
+		t.Fatalf("newSFTPHistoryStoreAdapter: %v", err)
+	}
+	return hs, filepath.Join(rawDir, "exec_history")
+}
+
+func testHistoryEvictsOldestFor500x600ByteLines(t *testing.T) {
+	ctx := context.Background()
+	hs, histPath := newTempHistoryStoreForTest(t)
+
+	const totalLines = 500
+	const lineLen = 600
+	batch := make([]string, totalLines)
+	for i := range totalLines {
+		prefix := fmt.Sprintf("cmd-%03d-", i)
+		batch[i] = prefix + strings.Repeat("x", lineLen-len(prefix))
+	}
+	merged, err := hs.AppendAndMerge(ctx, batch)
+	if err != nil {
+		t.Fatalf("AppendAndMerge(500x600B) failed: %v", err)
+	}
+	wantKept := int(defaultSFTPHistoryMaxBytes / (lineLen + 1)) // 262144 / 601 = 436
+	if len(merged) != wantKept {
+		t.Fatalf("kept count = %d, want %d", len(merged), wantKept)
+	}
+	if merged[0] != batch[totalLines-wantKept] || merged[len(merged)-1] != batch[totalLines-1] {
+		t.Fatalf("oldest eviction window mismatch: first=%q last=%q", merged[0][:16], merged[len(merged)-1][:16])
+	}
+	info, sErr := os.Stat(histPath)
+	if sErr != nil {
+		t.Fatalf("Stat history: %v", sErr)
+	}
+	if info.Size() > defaultSFTPHistoryMaxBytes {
+		t.Fatalf("persisted file size = %d exceeds %d", info.Size(), defaultSFTPHistoryMaxBytes)
+	}
+	loaded, err := hs.Load(ctx)
+	if err != nil {
+		t.Fatalf("Load after 500x600B write failed (bricked?): %v", err)
+	}
+	if !slices.Equal(loaded, merged) {
+		t.Fatalf("Load mismatch: got %d lines, want %d", len(loaded), len(merged))
+	}
+	afterMore, err := hs.AppendAndMerge(ctx, []string{"after-evict"})
+	if err != nil {
+		t.Fatalf("subsequent AppendAndMerge failed: %v", err)
+	}
+	if len(afterMore) == 0 || afterMore[len(afterMore)-1] != "after-evict" {
+		t.Fatalf("expected newest entry 'after-evict', got len=%d", len(afterMore))
+	}
+	if _, err := hs.Load(ctx); err != nil {
+		t.Fatalf("Load after subsequent AppendAndMerge failed: %v", err)
+	}
+}
+
+func testHistoryOversizedEntryCannotBrick(t *testing.T) {
+	ctx := context.Background()
+	hs, _ := newTempHistoryStoreForTest(t)
+
+	huge300K := strings.Repeat("a", 300*1024)
+	overEntry := strings.Repeat("b", int(defaultSFTPHistoryMaxEntryBytes)+1)
+
+	merged, err := hs.AppendAndMerge(ctx, []string{huge300K})
+	if err != nil {
+		t.Fatalf("AppendAndMerge(empty + >256KiB) failed: %v", err)
+	}
+	if len(merged) != 0 {
+		t.Fatalf("expected oversized entry dropped, got %d entries", len(merged))
+	}
+	loaded, err := hs.Load(ctx)
+	if err != nil || len(loaded) != 0 {
+		t.Fatalf("Load after oversized-only write = (%v, %v), want (nil, nil)", loaded, err)
+	}
+
+	if _, err := hs.AppendAndMerge(ctx, []string{"cmd-1", "cmd-2"}); err != nil {
+		t.Fatalf("seed AppendAndMerge: %v", err)
+	}
+	merged, err = hs.AppendAndMerge(ctx, []string{huge300K, "cmd-3", overEntry})
+	if err != nil {
+		t.Fatalf("AppendAndMerge(mixed oversized) failed: %v", err)
+	}
+	want := []string{"cmd-1", "cmd-2", "cmd-3"}
+	if !slices.Equal(merged, want) {
+		t.Fatalf("mixed oversized merged = %v, want %v", merged, want)
+	}
+	loaded, err = hs.Load(ctx)
+	if err != nil || !slices.Equal(loaded, want) {
+		t.Fatalf("Load after mixed oversized = (%v, %v), want %v", loaded, err, want)
+	}
+}
+
+func testHistoryLegacyOversizedDiskRetainsMaxLines(t *testing.T) {
+	ctx := context.Background()
+	rawDir := t.TempDir()
+	rootDir, err := pathalg.ParseLocalDir(rawDir)
+	if err != nil {
+		t.Fatalf("ParseLocalDir: %v", err)
+	}
+	dest, err := pathalg.ParseLocalRootedDest("exec_history")
+	if err != nil {
+		t.Fatalf("ParseLocalRootedDest: %v", err)
+	}
+	overEntry := strings.Repeat("o", int(defaultSFTPHistoryMaxEntryBytes)+64)
+	diskContent := strings.Join([]string{"cmd-1", "cmd-2", "cmd-3", overEntry}, "\n") + "\n"
+	if wErr := os.WriteFile(filepath.Join(rawDir, "exec_history"), []byte(diskContent), 0o600); wErr != nil {
+		t.Fatalf("WriteFile: %v", wErr)
+	}
+
+	hs, err := newSFTPHistoryStoreAdapter(osfs.NewScopedRootFS(), rootDir, dest, 3)
+	if err != nil {
+		t.Fatalf("newSFTPHistoryStoreAdapter: %v", err)
+	}
+	wantLoaded := []string{"cmd-1", "cmd-2", "cmd-3"}
+	loaded, err := hs.Load(ctx)
+	if err != nil || !slices.Equal(loaded, wantLoaded) {
+		t.Fatalf("Load with legacy oversized tail = (%v, %v), want %v", loaded, err, wantLoaded)
+	}
+	merged, err := hs.AppendAndMerge(ctx, []string{"cmd-4"})
+	if err != nil {
+		t.Fatalf("AppendAndMerge: %v", err)
+	}
+	wantMerged := []string{"cmd-2", "cmd-3", "cmd-4"}
+	if !slices.Equal(merged, wantMerged) {
+		t.Fatalf("AppendAndMerge after legacy oversized tail = %v, want %v", merged, wantMerged)
+	}
+}
+
+func testHistoryExactMaxBytesBoundary(t *testing.T) {
+	ctx := context.Background()
+	hs, histPath := newTempHistoryStoreForTest(t)
+
+	// 16 lines of 16383 bytes (+ '\n' = 16384 bytes each) => exact 262144 bytes == defaultSFTPHistoryMaxBytes.
+	exactBatch := make([]string, 16)
+	for i := range exactBatch {
+		prefix := fmt.Sprintf("exact-%02d-", i)
+		exactBatch[i] = prefix + strings.Repeat("z", 16383-len(prefix))
+	}
+	merged, err := hs.AppendAndMerge(ctx, exactBatch)
+	if err != nil {
+		t.Fatalf("AppendAndMerge(exact 256KiB) failed: %v", err)
+	}
+	if len(merged) != 16 {
+		t.Fatalf("exact 256KiB count = %d, want 16", len(merged))
+	}
+	info, sErr := os.Stat(histPath)
+	if sErr != nil || info.Size() != defaultSFTPHistoryMaxBytes {
+		t.Fatalf("exact 256KiB file size = %d (err=%v), want %d", info.Size(), sErr, defaultSFTPHistoryMaxBytes)
+	}
+	loaded, err := hs.Load(ctx)
+	if err != nil || len(loaded) != 16 {
+		t.Fatalf("Load(exact 256KiB) = (%d, %v), want (16, nil)", len(loaded), err)
+	}
+
+	after, err := hs.AppendAndMerge(ctx, []string{"newest"})
+	if err != nil {
+		t.Fatalf("AppendAndMerge(after exact 256KiB) failed: %v", err)
+	}
+	if len(after) != 16 || after[0] != exactBatch[1] || after[len(after)-1] != "newest" {
+		t.Fatalf("eviction after exact 256KiB failed: len=%d last=%q", len(after), after[len(after)-1])
+	}
+	if _, err := hs.Load(ctx); err != nil {
+		t.Fatalf("Load(after exact eviction) failed: %v", err)
 	}
 }
