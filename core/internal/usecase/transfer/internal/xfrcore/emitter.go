@@ -3,7 +3,6 @@ package xfrcore
 import (
 	"context"
 	"errors"
-	"math"
 	"sync"
 	"time"
 
@@ -19,9 +18,28 @@ import (
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
+type rateStreamKey struct {
+	transferID security.OperationID
+	dir        fsm.TransferDirection
+	isDir      bool
+}
+
+type emitterRateState struct {
+	tracker         *RateTracker
+	initialized     bool
+	lastBytes       uint64
+	lastTotalBytes  uint64
+	fallbackStarted time.Time
+	fallbackUntil   time.Time
+}
+
 type Emitter struct {
 	base       *opstream.Emitter
+	clock      ports.Clock
+	createdAt  time.Time
 	capability security.CapabilityKind
+	rateMu     sync.Mutex
+	rates      map[rateStreamKey]*emitterRateState
 }
 
 func NewEmitter(stream *events.OperationStream, clock ports.Clock, traceID security.TraceID, opID security.OperationID, capKind security.CapabilityKind, nodeLabel string) *Emitter {
@@ -31,7 +49,19 @@ func NewEmitter(stream *events.OperationStream, clock ports.Clock, traceID secur
 	if base == nil {
 		return nil
 	}
-	return &Emitter{base: base, capability: capKind}
+	return &Emitter{
+		base:       base,
+		clock:      clock,
+		createdAt:  clock.Now(),
+		capability: capKind,
+	}
+}
+
+func (e *Emitter) Now() time.Time {
+	if e == nil || e.clock == nil {
+		return time.Time{}
+	}
+	return e.clock.Now()
 }
 
 //xops:syncclosure
@@ -56,8 +86,36 @@ func (e *Emitter) EmitProgress(ctx context.Context, transferID security.Operatio
 	}, startedAt, stage)
 }
 
+func (e *Emitter) EmitProgressWithDelta(
+	ctx context.Context,
+	transferID security.OperationID,
+	dir fsm.TransferDirection,
+	transferred, total, chunks, deltaBytes uint64,
+	startedAt time.Time,
+	stage string,
+) {
+	e.emitDirProgress(ctx, transferID, dir, DirProgressSnapshot{
+		BytesTransferred: transferred,
+		TotalBytes:       total,
+		ChunksCompleted:  chunks,
+	}, true, deltaBytes, startedAt, stage)
+}
+
 func (e *Emitter) EmitDirProgress(ctx context.Context, transferID security.OperationID, dir fsm.TransferDirection, snap DirProgressSnapshot, startedAt time.Time, stage string) {
-	if e == nil || !transferID.IsValid() || !dir.IsValid() {
+	e.emitDirProgress(ctx, transferID, dir, snap, false, 0, startedAt, stage)
+}
+
+func (e *Emitter) emitDirProgress(
+	ctx context.Context,
+	transferID security.OperationID,
+	dir fsm.TransferDirection,
+	snap DirProgressSnapshot,
+	hasDelta bool,
+	explicitDelta uint64,
+	startedAt time.Time,
+	stage string,
+) {
+	if e == nil || e.clock == nil || !transferID.IsValid() || !dir.IsValid() {
 		return
 	}
 	transferred := snap.BytesTransferred
@@ -72,15 +130,10 @@ func (e *Emitter) EmitDirProgress(ctx context.Context, transferID security.Opera
 	if snap.FilesTotal > 0 {
 		filesDone = min(filesDone, snap.FilesTotal)
 	}
-	elapsed, rate := e.base.Since(startedAt), uint64(0)
-	if elapsed > 0 && transferred > 0 {
-		rateF := float64(transferred) / elapsed.Seconds()
-		if rateF >= float64(math.MaxUint64) || math.IsInf(rateF, 0) || math.IsNaN(rateF) {
-			rate = math.MaxUint64
-		} else {
-			rate = uint64(rateF)
-		}
-	}
+	now := e.clock.Now()
+	elapsed := max(now.Sub(startedAt), 0)
+	key := rateStreamKey{transferID: transferID, dir: dir, isDir: snap.FilesTotal > 0}
+	rate := e.observeRate(key, transferred, snap.TotalBytes, hasDelta, explicitDelta, startedAt, now)
 	e.EmitBuilt(ctx, func(m events.EventMeta) (events.Event, error) {
 		return events.NewTransferProgressEvent(events.TransferProgressSpec{
 			Meta:                 m,
@@ -99,6 +152,82 @@ func (e *Emitter) EmitDirProgress(ctx context.Context, transferID security.Opera
 			FilesTotal:           snap.FilesTotal,
 		})
 	})
+}
+
+func (e *Emitter) observeRate(
+	key rateStreamKey,
+	transferred, total uint64,
+	hasDelta bool,
+	explicitDelta uint64,
+	startedAt, now time.Time,
+) uint64 {
+	e.rateMu.Lock()
+	defer e.rateMu.Unlock()
+	if e.rates == nil {
+		e.rates = make(map[rateStreamKey]*emitterRateState, 2)
+	}
+	st, ok := e.rates[key]
+	if !ok {
+		st = newEmitterRateState(e.createdAt, startedAt, now, transferred, hasDelta)
+		e.rates[key] = st
+	}
+	return st.observe(now, transferred, total, hasDelta, explicitDelta)
+}
+
+func newEmitterRateState(emitterCreatedAt, startedAt, now time.Time, initialTransferred uint64, hasDelta bool) *emitterRateState {
+	if !hasDelta && initialTransferred > 0 && !startedAt.IsZero() && emitterCreatedAt.Sub(startedAt) >= defaultRateColdStart {
+		return &emitterRateState{
+			tracker:         NewRateTracker(now),
+			fallbackStarted: startedAt,
+			fallbackUntil:   now.Add(defaultRateColdStart),
+		}
+	}
+	anchor := startedAt
+	if anchor.IsZero() {
+		anchor = now
+	}
+	return &emitterRateState{
+		tracker: NewRateTracker(anchor),
+	}
+}
+
+func (st *emitterRateState) observe(now time.Time, transferred, total uint64, hasDelta bool, explicitDelta uint64) uint64 {
+	var delta uint64
+	if hasDelta {
+		delta = explicitDelta
+		st.initialized = true
+		st.lastBytes = transferred
+		st.lastTotalBytes = total
+	} else if !st.initialized {
+		st.initialized = true
+		st.lastBytes = transferred
+		st.lastTotalBytes = total
+		if st.fallbackUntil.IsZero() {
+			delta = transferred
+		}
+	} else if isNewSequentialStream(st.lastBytes, st.lastTotalBytes, transferred, total) {
+		delta = transferred
+		st.lastBytes = transferred
+		st.lastTotalBytes = total
+	} else if transferred > st.lastBytes {
+		delta = transferred - st.lastBytes
+		st.lastBytes = transferred
+		if total > 0 {
+			st.lastTotalBytes = total
+		}
+	}
+	rate := st.tracker.Record(now, delta)
+	if !st.fallbackUntil.IsZero() && now.Before(st.fallbackUntil) {
+		return calcBytesPerSec(transferred, now.Sub(st.fallbackStarted))
+	}
+	return rate
+}
+
+func isNewSequentialStream(lastBytes, lastTotal, transferred, total uint64) bool {
+	if total > 0 && lastTotal > 0 && total != lastTotal {
+		return true
+	}
+	return lastTotal > 0 && lastBytes >= lastTotal && transferred < lastBytes
 }
 
 func (e *Emitter) EmitFSMTransitions(ctx context.Context, from fsm.TransferStateKind, to fsm.TransferState, evs []fsm.TransferEvent) {

@@ -26,13 +26,16 @@ type chunkBuf struct {
 }
 
 type UploadChunkParams struct {
-	StagePath   pathalg.RemotePath
-	ChunkSize   int64
-	Concurrency int
-	TransferID  security.OperationID
-	StartedAt   time.Time
-	DirProgress *DirProgress
-	FilePath    string
+	StagePath       pathalg.RemotePath
+	ChunkSize       int64
+	Concurrency     int
+	MaxInFlight     int
+	Resume          bool
+	ExclusiveCreate bool
+	TransferID      security.OperationID
+	StartedAt       time.Time
+	DirProgress     *DirProgress
+	FilePath        string
 }
 
 type DownloadChunkParams struct {
@@ -40,6 +43,7 @@ type DownloadChunkParams struct {
 	RemotePerm   fs.FileMode
 	ChunkSize    int64
 	Concurrency  int
+	MaxInFlight  int
 	TransferID   security.OperationID
 	StartedAt    time.Time
 	DirProgress  *DirProgress
@@ -57,6 +61,9 @@ func StreamUploadChunks(
 ) (security.Digest, int64, int64, error) {
 	if p.ChunkSize <= 0 || p.Concurrency <= 0 {
 		return algebraic.Zero[security.Digest](), 0, 0, domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldPositive, domi18n.Str("field", "ChunkSize/Concurrency"))
+	}
+	if dig, resumed, chunks, handled, err := TryStreamUploadPipelined(ctx, rfs, emitter, r, size, resumeOffset, p); handled {
+		return dig, resumed, chunks, err
 	}
 	if size == 0 {
 		_ = rfs.Remove(ctx, p.StagePath)
