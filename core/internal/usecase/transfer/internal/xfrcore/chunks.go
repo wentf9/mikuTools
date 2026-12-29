@@ -66,8 +66,14 @@ func StreamUploadChunks(
 		return dig, resumed, chunks, err
 	}
 	if size == 0 {
+		if p.DirProgress == nil {
+			emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, 0, 0, 0, p.StartedAt, "uploading")
+		}
 		_ = rfs.Remove(ctx, p.StagePath)
 		return security.DigestBytes(nil), 0, 0, rfs.WriteChunk(ctx, p.StagePath, 0, bytes.NewReader(nil), 0)
+	}
+	if p.DirProgress == nil {
+		emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, uint64(size), 0, 0, p.StartedAt, "uploading")
 	}
 	hasher, jobsCh := sha256.New(), make(chan chunkBuf, p.Concurrency)
 	var writtenBytes, chunksDone, verifiedResumed atomic.Int64
@@ -159,11 +165,20 @@ func StreamDownloadChunks(
 	stagePerm := SanitizeLocalDownloadPerm(p.RemotePerm)
 	if fileSize <= resumeOffset {
 		if fileSize == 0 {
+			if p.DirProgress == nil {
+				emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionDownload, 0, 0, 0, 0, p.StartedAt, "downloading")
+			}
 			_ = root.Remove(stageDest)
 			_, err := root.WriteChunk(stageDest, 0, bytes.NewReader(nil), 0, stagePerm)
 			return 0, err
 		}
+		if p.DirProgress == nil {
+			emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionDownload, uint64(fileSize), uint64(fileSize), 0, 0, p.StartedAt, "downloading")
+		}
 		return 0, nil
+	}
+	if p.DirProgress == nil {
+		emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionDownload, uint64(resumeOffset), uint64(fileSize), 0, 0, p.StartedAt, "downloading")
 	}
 	rem := fileSize - resumeOffset
 	totalChunks := rem/p.ChunkSize + min(rem%p.ChunkSize, 1)

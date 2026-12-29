@@ -32,6 +32,7 @@ type SingleDownloadParams struct {
 	ExpectedDigest algebraic.Option[security.Digest]
 	ChunkSize      int64
 	Concurrency    int
+	MaxInFlight    int
 	TransferID     security.OperationID
 	StartedAt      time.Time
 	StrictPaths    bool
@@ -94,10 +95,16 @@ func DownloadFileIntoRoot(
 	}
 	committed, dropStage := false, false
 	defer func() { xfrcore.RemoveLocalIf(root, stageDest, (!committed && !p.Resume) || dropStage) }()
-	if chunksN, err = xfrcore.StreamDownloadChunks(ctx, rfs, root, emitter, stageDest, fileSize, resumeOffset, xfrcore.DownloadChunkParams{
+	dlParams := xfrcore.DownloadChunkParams{
 		RemoteSource: p.RemoteSource, RemotePerm: st.Perm(), ChunkSize: p.ChunkSize, Concurrency: p.Concurrency,
-		TransferID: p.TransferID, StartedAt: p.StartedAt, DirProgress: p.DirProgress, FilePath: p.FilePath,
-	}); err == nil {
+		MaxInFlight: p.MaxInFlight, TransferID: p.TransferID, StartedAt: p.StartedAt, DirProgress: p.DirProgress, FilePath: p.FilePath,
+	}
+	var hasInlineDigest, handled bool
+	chunksN, dig, hasInlineDigest, handled, err = xfrcore.TryStreamDownloadPipelined(ctx, rfs, root, emitter, stageDest, fileSize, resumeOffset, dlParams)
+	if !handled {
+		chunksN, err = xfrcore.StreamDownloadChunks(ctx, rfs, root, emitter, stageDest, fileSize, resumeOffset, dlParams)
+	}
+	if err == nil && !hasInlineDigest {
 		dig, err = xfrcore.HashLocalStagedFile(root, stageDest, fileSize)
 	}
 	if err != nil {
@@ -268,13 +275,15 @@ func downloadPlannedFilesConcurrent(
 	}
 	workers := min(max(p.Concurrency, 1), len(jobs))
 	chunkConc := max(1, p.Concurrency/workers)
+	workerMaxInFlight := xfrcore.DirWorkerMaxInFlight(workers)
 	dirProg := xfrcore.NewDirProgress(pl.TotalBytes, uint32(len(jobs)))
+	dirProg.AddBytes(ctx, emitter, p.TransferID, fsm.TransferDirectionDownload, jobs[0].file.Local.String(), 0, 0, uint64(max(jobs[0].file.Stat.Size(), 0)), 0, p.StartedAt, "downloading")
 	var cnt downloadCounters
 	jobsCh := make(chan downloadFileJob, workers)
 	runErr := conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
 		for range workers {
 			if gErr := n.Go(func(c context.Context) error {
-				return runDownloadFileLoop(c, scopedFS, rfs, emitter, jobsCh, chunkConc, dirProg, p, &cnt)
+				return runDownloadFileLoop(c, scopedFS, rfs, emitter, jobsCh, chunkConc, workerMaxInFlight, dirProg, p, &cnt)
 			}); gErr != nil {
 				close(jobsCh)
 				return gErr
@@ -292,7 +301,7 @@ func runDownloadFileLoop(
 	rfs ports.RemoteFSPort,
 	emitter *xfrcore.Emitter,
 	jobsCh <-chan downloadFileJob,
-	chunkConc int,
+	chunkConc, workerMaxInFlight int,
 	dirProg *xfrcore.DirProgress,
 	p DirDownloadParams,
 	cnt *downloadCounters,
@@ -301,7 +310,7 @@ func runDownloadFileLoop(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		b, res, ch, mod, err := downloadOneFileWorker(ctx, scopedFS, rfs, emitter, job, chunkConc, dirProg, p)
+		b, res, ch, mod, err := downloadOneFileWorker(ctx, scopedFS, rfs, emitter, job, chunkConc, workerMaxInFlight, dirProg, p)
 		if err != nil {
 			return err
 		}
@@ -316,7 +325,7 @@ func downloadOneFileWorker(
 	rfs ports.RemoteFSPort,
 	emitter *xfrcore.Emitter,
 	job downloadFileJob,
-	chunkConc int,
+	chunkConc, workerMaxInFlight int,
 	dirProg *xfrcore.DirProgress,
 	p DirDownloadParams,
 ) (bytesN, resumedN, chunksN int64, modPres bool, err error) {
@@ -324,7 +333,7 @@ func downloadOneFileWorker(
 	sp := SingleDownloadParams{
 		RemoteSource: f.Remote, RemoteStat: f.Stat, LocalDest: f.Local, StageDest: algebraic.Some(job.stageDest),
 		NoClobber: p.NoClobber, Resume: false, PreserveTimes: p.PreserveTimes,
-		ChunkSize: p.ChunkSize, Concurrency: chunkConc, TransferID: p.TransferID, StartedAt: p.StartedAt,
+		ChunkSize: p.ChunkSize, Concurrency: chunkConc, MaxInFlight: workerMaxInFlight, TransferID: p.TransferID, StartedAt: p.StartedAt,
 		StrictPaths: p.StrictPaths, AuthBinding: p.AuthBinding, Entropy: p.Entropy,
 		DirProgress: dirProg, FilePath: f.Local.String(),
 	}

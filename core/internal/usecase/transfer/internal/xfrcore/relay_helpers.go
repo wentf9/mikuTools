@@ -399,6 +399,9 @@ func pumpRemoteChunks(ctx context.Context, srcRFS, dstRFS ports.RemoteFSPort, em
 		}
 		return DigestFromHash(h), nil
 	}
+	if p.DirProgress == nil {
+		emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, uint64(p.Size), 0, 0, p.StartedAt, "relay")
+	}
 	var offset, chunks int64
 	for offset < p.Size {
 		if err := ctx.Err(); err != nil {

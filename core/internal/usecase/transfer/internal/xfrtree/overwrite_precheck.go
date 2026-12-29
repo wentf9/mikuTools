@@ -3,7 +3,10 @@ package xfrtree
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync/atomic"
 
+	"github.com/wentf9/xops-cli/core/conc"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/internal/usecase/internal/remotecanon"
@@ -176,12 +179,25 @@ func filterPlannedDownloadSymlinks(ctx context.Context, pl *xfrcore.RecursiveDow
 	return nil
 }
 
-func verifyUploadDirsAvailable(ctx context.Context, rfs ports.RemoteFSPort, ns remotecanon.RemoteNamespace, dirs []xfrcore.PlannedUploadDir, p DirUploadParams, sent remotecanon.Sentinels) error {
-	for _, d := range dirs {
-		if err := remotecanon.VerifyPathAuthorizedWithNS(ctx, p.StrictPaths, rfs, ns, p.Binding, d.Remote, sent); err != nil {
+func verifyUploadDirsAvailable(
+	ctx context.Context,
+	rfs ports.RemoteFSPort,
+	ns remotecanon.RemoteNamespace,
+	dirs []xfrcore.PlannedUploadDir,
+	verifiedRoot pathalg.RemotePath,
+	skipVerifiedRoot bool,
+	p DirUploadParams,
+	sent remotecanon.Sentinels,
+) error {
+	return runIndexedConcurrent(ctx, len(dirs), p.Concurrency, func(wCtx context.Context, i int) error {
+		d := dirs[i]
+		if err := remotecanon.VerifyPathAuthorizedWithNS(wCtx, p.StrictPaths, rfs, ns, p.Binding, d.Remote, sent); err != nil {
 			return err
 		}
-		exists, isDir, err := remotecanon.InspectUploadTarget(ctx, rfs, d.Remote)
+		if skipVerifiedRoot && d.Remote.Equal(verifiedRoot) {
+			return nil
+		}
+		exists, isDir, err := remotecanon.InspectUploadTarget(wCtx, rfs, d.Remote)
 		if err != nil {
 			return err
 		}
@@ -193,12 +209,39 @@ func verifyUploadDirsAvailable(ctx context.Context, rfs ports.RemoteFSPort, ns r
 				domi18n.Msg("reason", domi18n.NewMessage(domi18n.KeyUCTransferReasonExistsNonDir)),
 			)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-func filterUploadOverwriteConflicts(ctx context.Context, rfs ports.RemoteFSPort, pl *xfrcore.RecursiveUploadPlan, p DirUploadParams) error {
+func filterUploadOverwriteConflicts(
+	ctx context.Context,
+	rfs ports.RemoteFSPort,
+	rootRemote pathalg.RemotePath,
+	pl *xfrcore.RecursiveUploadPlan,
+	p DirUploadParams,
+) error {
 	sent := canonSentinels()
+	skipVerifiedRoot := false
+	if !p.StrictPaths && rootRemote.IsValid() {
+		rootExists, rootIsDir, err := remotecanon.InspectUploadTarget(ctx, rfs, rootRemote)
+		if err != nil {
+			return err
+		}
+		if !rootExists && allPlannedUnderRoot(rootRemote, pl) {
+			// Fresh root directory (explicit ports.ErrNotFound): no sub-entries can pre-exist;
+			// concurrent external creation is still caught fail-closed by MkdirAll/RenameAtomic.
+			return nil
+		}
+		if rootExists && !rootIsDir {
+			return domi18n.EF(
+				ports.ErrAlreadyExists,
+				domi18n.KeyCommonPathForbidden,
+				domi18n.BoundStr("path", rootRemote.String()),
+				domi18n.Msg("reason", domi18n.NewMessage(domi18n.KeyUCTransferReasonExistsNonDir)),
+			)
+		}
+		skipVerifiedRoot = rootExists && rootIsDir
+	}
 	var ns remotecanon.RemoteNamespace
 	if p.StrictPaths && (len(pl.Dirs) > 0 || len(pl.Files) > 0) {
 		var nErr error
@@ -207,15 +250,34 @@ func filterUploadOverwriteConflicts(ctx context.Context, rfs ports.RemoteFSPort,
 			return nErr
 		}
 	}
-	if err := verifyUploadDirsAvailable(ctx, rfs, ns, pl.Dirs, p, sent); err != nil {
+	if err := verifyUploadDirsAvailable(ctx, rfs, ns, pl.Dirs, rootRemote, skipVerifiedRoot, p, sent); err != nil {
 		return err
 	}
-	existing := make([]bool, len(pl.Files))
-	for i, f := range pl.Files {
-		if err := remotecanon.VerifyPathAuthorizedWithNS(ctx, p.StrictPaths, rfs, ns, p.Binding, f.Remote, sent); err != nil {
+	existing, err := probeUploadFilesConcurrent(ctx, rfs, ns, pl.Files, p, sent)
+	if err != nil {
+		return err
+	}
+	if !p.OverwritePolicy.NeedsOverwriteCheck() || len(pl.Files) == 0 {
+		return nil
+	}
+	return applyUploadOverwriteDecider(ctx, pl, existing, p)
+}
+
+func probeUploadFilesConcurrent(
+	ctx context.Context,
+	rfs ports.RemoteFSPort,
+	ns remotecanon.RemoteNamespace,
+	files []xfrcore.PlannedUploadFile,
+	p DirUploadParams,
+	sent remotecanon.Sentinels,
+) ([]bool, error) {
+	existing := make([]bool, len(files))
+	err := runIndexedConcurrent(ctx, len(files), p.Concurrency, func(wCtx context.Context, i int) error {
+		f := files[i]
+		if err := remotecanon.VerifyPathAuthorizedWithNS(wCtx, p.StrictPaths, rfs, ns, p.Binding, f.Remote, sent); err != nil {
 			return err
 		}
-		exists, isDir, err := remotecanon.InspectUploadTarget(ctx, rfs, f.Remote)
+		exists, isDir, err := remotecanon.InspectUploadTarget(wCtx, rfs, f.Remote)
 		if err != nil {
 			return err
 		}
@@ -228,11 +290,120 @@ func filterUploadOverwriteConflicts(ctx context.Context, rfs ports.RemoteFSPort,
 			)
 		}
 		existing[i] = exists
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if !p.OverwritePolicy.NeedsOverwriteCheck() || len(pl.Files) == 0 {
+	return existing, nil
+}
+
+// runIndexedConcurrent runs fn(wCtx, i) over [0, count) bounded by concurrency and returns
+// the deterministic smallest-index error without race-canceling smaller in-flight indices.
+func runIndexedConcurrent(ctx context.Context, count, concurrency int, fn func(context.Context, int) error) error {
+	if count <= 0 {
 		return nil
 	}
-	return applyUploadOverwriteDecider(ctx, pl, existing, p)
+	workers := min(max(concurrency, 1), count)
+	if workers == 1 {
+		return runIndexedSequential(ctx, count, fn)
+	}
+	errs := make([]error, count)
+	var nextIdx, firstErrIdx atomic.Int64
+	firstErrIdx.Store(int64(count))
+	runErr := conc.RunWait(ctx, func(_ context.Context, n *conc.Nursery) error {
+		for range workers {
+			if gErr := n.Go(func(wCtx context.Context) error {
+				runIndexedWorker(wCtx, count, &nextIdx, &firstErrIdx, errs, fn)
+				return nil
+			}); gErr != nil {
+				return gErr
+			}
+		}
+		return nil
+	})
+	if runErr != nil {
+		return runErr
+	}
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runIndexedSequential(ctx context.Context, count int, fn func(context.Context, int) error) error {
+	for i := range count {
+		if err := fn(ctx, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runIndexedWorker(
+	wCtx context.Context,
+	count int,
+	nextIdx, firstErrIdx *atomic.Int64,
+	errs []error,
+	fn func(context.Context, int) error,
+) {
+	for {
+		i := int(nextIdx.Add(1) - 1)
+		if i >= count || int64(i) >= firstErrIdx.Load() {
+			return
+		}
+		if cErr := wCtx.Err(); cErr != nil {
+			errs[i] = cErr
+			shrinkAtomicInt64(firstErrIdx, int64(i))
+			return
+		}
+		if err := fn(wCtx, i); err != nil {
+			errs[i] = err
+			shrinkAtomicInt64(firstErrIdx, int64(i))
+		}
+	}
+}
+
+func shrinkAtomicInt64(target *atomic.Int64, candidate int64) {
+	for {
+		cur := target.Load()
+		if candidate >= cur || target.CompareAndSwap(cur, candidate) {
+			return
+		}
+	}
+}
+
+func allPlannedUnderRoot(rootRemote pathalg.RemotePath, pl *xfrcore.RecursiveUploadPlan) bool {
+	if !rootRemote.IsValid() || pl == nil {
+		return false
+	}
+	for _, d := range pl.Dirs {
+		if !isRemoteSameOrUnder(rootRemote, d.Remote) {
+			return false
+		}
+	}
+	for _, f := range pl.Files {
+		if !isRemoteSameOrUnder(rootRemote, f.Remote) {
+			return false
+		}
+	}
+	return true
+}
+
+func isRemoteSameOrUnder(root, candidate pathalg.RemotePath) bool {
+	if !root.IsValid() || !candidate.IsValid() {
+		return false
+	}
+	if candidate.Equal(root) {
+		return true
+	}
+	rs, cs := root.String(), candidate.String()
+	if rs == "/" {
+		return strings.HasPrefix(cs, "/")
+	}
+	return strings.HasPrefix(cs, rs+"/")
 }
 
 func applyUploadOverwriteDecider(ctx context.Context, pl *xfrcore.RecursiveUploadPlan, existing []bool, p DirUploadParams) error {

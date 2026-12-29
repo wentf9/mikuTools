@@ -28,6 +28,7 @@ type SingleUploadParams struct {
 	ExpectedDigest       algebraic.Option[security.Digest]
 	ChunkSize            int64
 	Concurrency          int
+	MaxInFlight          int
 	TransferID           security.OperationID
 	StartedAt            time.Time
 	DirProgress          *xfrcore.DirProgress
@@ -104,7 +105,8 @@ func UploadFromBoundedReader(
 		}
 	}()
 	digest, verifiedResumed, chunksUploaded, err := xfrcore.StreamUploadChunks(ctx, rfs, emitter, r, size, resumeOffset, xfrcore.UploadChunkParams{
-		StagePath: p.StagePath, ChunkSize: p.ChunkSize, Concurrency: p.Concurrency,
+		StagePath: p.StagePath, ChunkSize: p.ChunkSize, Concurrency: p.Concurrency, MaxInFlight: p.MaxInFlight,
+		Resume: p.Resume, ExclusiveCreate: !p.Resume,
 		TransferID: p.TransferID, StartedAt: p.StartedAt, DirProgress: p.DirProgress, FilePath: p.FilePath,
 	})
 	if err != nil {
@@ -247,7 +249,7 @@ func ExecuteUploadDirectoryTree(
 	pl *xfrcore.RecursiveUploadPlan,
 	p DirUploadParams,
 ) (UploadSummary, error) {
-	if err := filterUploadOverwriteConflicts(ctx, rfs, pl, p); err != nil {
+	if err := filterUploadOverwriteConflicts(ctx, rfs, rootRemote, pl, p); err != nil {
 		return UploadSummary{}, err
 	}
 	out := UploadSummary{RemotePath: rootRemote, SymlinksSkipped: pl.SymlinksSkipped, FilesSkipped: pl.FilesSkipped}
@@ -273,20 +275,17 @@ func ExecuteUploadDirectoryTree(
 
 func createRemoteUploadDirs(ctx context.Context, rfs ports.RemoteFSPort, dirs []xfrcore.PlannedUploadDir, p DirUploadParams, out *UploadSummary) error {
 	sent := canonSentinels()
-	for _, d := range dirs {
-		if err := remotecanon.VerifyPathAuthorized(ctx, p.StrictPaths, rfs, p.Binding, d.Remote, sent); err != nil {
-			return err
+	var ns remotecanon.RemoteNamespace
+	if p.StrictPaths && len(dirs) > 0 {
+		var nErr error
+		ns, nErr = remotecanon.ProbeNamespace(ctx, rfs, sent.Invalid)
+		if nErr != nil {
+			return nErr
 		}
-		if exists, isDir, err := remotecanon.InspectUploadTarget(ctx, rfs, d.Remote); err != nil || (exists && !isDir) {
-			if err != nil {
-				return err
-			}
-			return domi18n.EF(
-				ports.ErrAlreadyExists,
-				domi18n.KeyCommonPathForbidden,
-				domi18n.BoundStr("path", d.Remote.String()),
-				domi18n.Msg("reason", domi18n.NewMessage(domi18n.KeyUCTransferReasonExistsNonDir)),
-			)
+	}
+	for _, d := range dirs {
+		if err := remotecanon.VerifyPathAuthorizedWithNS(ctx, p.StrictPaths, rfs, ns, p.Binding, d.Remote, sent); err != nil {
+			return err
 		}
 		if err := rfs.MkdirAll(ctx, d.Remote, d.Perm); err != nil {
 			return err
@@ -350,13 +349,15 @@ func uploadPlannedFilesConcurrent(
 	}
 	workers := min(max(p.Concurrency, 1), len(jobs))
 	chunkConc := max(1, p.Concurrency/workers)
+	workerMaxInFlight := xfrcore.DirWorkerMaxInFlight(workers)
 	dirProg := xfrcore.NewDirProgress(pl.TotalBytes, uint32(len(jobs)))
+	dirProg.AddBytes(ctx, emitter, p.TransferID, fsm.TransferDirectionUpload, jobs[0].file.Local.String(), 0, 0, uint64(max(jobs[0].file.Size, 0)), 0, p.StartedAt, "uploading")
 	var cnt uploadCounters
 	jobsCh := make(chan uploadFileJob, workers)
 	runErr := conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
 		for range workers {
 			if gErr := n.Go(func(c context.Context) error {
-				return runUploadFileLoop(c, scopedFS, rfs, emitter, jobsCh, limits, chunkConc, dirProg, p, &cnt)
+				return runUploadFileLoop(c, scopedFS, rfs, emitter, jobsCh, limits, chunkConc, workerMaxInFlight, dirProg, p, &cnt)
 			}); gErr != nil {
 				close(jobsCh)
 				return gErr
@@ -375,7 +376,7 @@ func runUploadFileLoop(
 	emitter *xfrcore.Emitter,
 	jobsCh <-chan uploadFileJob,
 	limits ports.ReadLimits,
-	chunkConc int,
+	chunkConc, workerMaxInFlight int,
 	dirProg *xfrcore.DirProgress,
 	p DirUploadParams,
 	cnt *uploadCounters,
@@ -384,7 +385,7 @@ func runUploadFileLoop(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		res, err := uploadOneFileWorker(ctx, scopedFS, rfs, emitter, job, limits, chunkConc, dirProg, p)
+		res, err := uploadOneFileWorker(ctx, scopedFS, rfs, emitter, job, limits, chunkConc, workerMaxInFlight, dirProg, p)
 		if err != nil {
 			return err
 		}
@@ -405,33 +406,6 @@ func feedJobs[T any](ctx context.Context, ch chan<- T, jobs []T) error {
 	return nil
 }
 
-func checkUploadTargetAvailable(ctx context.Context, rfs ports.RemoteFSPort, remote pathalg.RemotePath, noClobber bool) error {
-	exists, isDir, err := remotecanon.InspectUploadTarget(ctx, rfs, remote)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return nil
-	}
-	if isDir {
-		return domi18n.EF(
-			ports.ErrRemoteIsDir,
-			domi18n.KeyCommonPathForbidden,
-			domi18n.BoundStr("path", remote.String()),
-			domi18n.Msg("reason", domi18n.NewMessage(domi18n.KeyUCTransferReasonTargetIsDir)),
-		)
-	}
-	if noClobber {
-		return domi18n.EF(
-			ports.ErrAlreadyExists,
-			domi18n.KeyCommonPathForbidden,
-			domi18n.BoundStr("path", remote.String()),
-			domi18n.Msg("reason", domi18n.NewMessage(domi18n.KeyUCTransferReasonAlreadyExist)),
-		)
-	}
-	return nil
-}
-
 func uploadOneFileWorker(
 	ctx context.Context,
 	scopedFS ports.ScopedRootFS,
@@ -439,15 +413,12 @@ func uploadOneFileWorker(
 	emitter *xfrcore.Emitter,
 	job uploadFileJob,
 	limits ports.ReadLimits,
-	chunkConc int,
+	chunkConc, workerMaxInFlight int,
 	dirProg *xfrcore.DirProgress,
 	p DirUploadParams,
 ) (UploadSummary, error) {
 	f := job.file
 	if err := remotecanon.VerifyPathAuthorized(ctx, p.StrictPaths, rfs, p.Binding, f.Remote, canonSentinels()); err != nil {
-		return UploadSummary{}, err
-	}
-	if err := checkUploadTargetAvailable(ctx, rfs, f.Remote, p.NoClobber); err != nil {
 		return UploadSummary{}, err
 	}
 	perm := p.Perm
@@ -461,7 +432,7 @@ func uploadOneFileWorker(
 	fp := SingleUploadParams{
 		FinalDest: f.Remote, StagePath: job.stagePath, RenameSpec: p.RenameSpec,
 		Perm: perm, ApplyPerm: p.ApplyPerm, Resume: p.Resume, PreserveTimes: p.PreserveTimes, ModTime: modTime,
-		ChunkSize: p.ChunkSize, Concurrency: chunkConc, TransferID: p.TransferID, StartedAt: p.StartedAt,
+		ChunkSize: p.ChunkSize, Concurrency: chunkConc, MaxInFlight: workerMaxInFlight, TransferID: p.TransferID, StartedAt: p.StartedAt,
 		DirProgress: dirProg, FilePath: f.Local.String(),
 	}
 	var res UploadSummary

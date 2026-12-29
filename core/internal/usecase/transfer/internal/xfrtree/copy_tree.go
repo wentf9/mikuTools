@@ -312,6 +312,7 @@ func copyPlannedFiles(
 	var dirProg *xfrcore.DirProgress
 	if len(pl.Files) > 0 {
 		dirProg = xfrcore.NewDirProgress(pl.TotalBytes, uint32(len(pl.Files)))
+		dirProg.AddBytes(ctx, emitter, p.OpID, fsm.TransferDirectionUpload, pl.Files[0].Dst.String(), 0, 0, uint64(max(pl.Files[0].Size, 0)), 0, p.StartedAt, "relay")
 	}
 	for _, f := range pl.Files {
 		if err := copyOnePlannedFile(ctx, rfs, ns, emitter, f, p, sent, dirProg, out); err != nil {
