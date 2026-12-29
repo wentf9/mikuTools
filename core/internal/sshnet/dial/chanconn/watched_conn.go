@@ -29,58 +29,38 @@ type watchedIOWorker struct {
 	mu        sync.Mutex
 	started   bool
 	abandoned bool
+	reuseBuf  *[]byte
 	reqCh     chan watchedIOReq
 	resCh     chan channelIOResult
 	done      chan struct{}
 }
 
-type watchedIOBufPool struct {
-	small  sync.Pool
-	medium sync.Pool
-	large  sync.Pool
-}
-
-func (p *watchedIOBufPool) tier(need int) (*sync.Pool, int) {
+func watchedIOBufTierCap(need int) int {
 	switch {
 	case need <= watchedSmallBufCap:
-		return &p.small, watchedSmallBufCap
+		return watchedSmallBufCap
 	case need <= MaxCopyChunk:
-		return &p.medium, MaxCopyChunk
+		return MaxCopyChunk
 	default:
-		return &p.large, watchedIOChunkCap
+		return watchedIOChunkCap
 	}
 }
 
-func (p *watchedIOBufPool) get(need int) *[]byte {
+func (w *watchedIOWorker) takeBufLocked(need int) *[]byte {
 	if need > watchedIOChunkCap {
+		w.reuseBuf = nil
 		buf := make([]byte, need)
 		return &buf
 	}
-	pool, tierCap := p.tier(need)
-	if raw := pool.Get(); raw != nil {
-		if bp, ok := raw.(*[]byte); ok && bp != nil && cap(*bp) >= need {
-			*bp = (*bp)[:need]
-			return bp
-		}
+	if w.reuseBuf != nil && cap(*w.reuseBuf) >= need {
+		bp := w.reuseBuf
+		w.reuseBuf = nil
+		*bp = (*bp)[:need]
+		return bp
 	}
-	buf := make([]byte, need, tierCap)
+	w.reuseBuf = nil
+	buf := make([]byte, need, watchedIOBufTierCap(need))
 	return &buf
-}
-
-func (p *watchedIOBufPool) put(bp *[]byte) {
-	if bp == nil {
-		return
-	}
-	c := cap(*bp)
-	*bp = (*bp)[:c]
-	switch c {
-	case watchedSmallBufCap:
-		p.small.Put(bp)
-	case MaxCopyChunk:
-		p.medium.Put(bp)
-	case watchedIOChunkCap:
-		p.large.Put(bp)
-	}
 }
 
 // WatchedConn 为不支持 SetDeadline 的 ssh.Channel 提供 O(1) 截止看门狗与半开黑洞解阻：仅在活跃 I/O 到期时中止通道，脱离读写使用独立缓冲保 -race 安全。
@@ -100,7 +80,6 @@ type WatchedConn struct {
 	drainersDone chan struct{}
 	watcherDone  chan struct{}
 
-	ioBufPool   watchedIOBufPool
 	readWorker  watchedIOWorker
 	writeWorker watchedIOWorker
 
@@ -382,16 +361,29 @@ func (c *WatchedConn) leaveIO(isRead bool) {
 	}
 }
 
-func (c *WatchedConn) getIOBuf(need int) *[]byte {
-	return c.ioBufPool.get(need)
+func (c *WatchedConn) retainWorkerBufLocked(w *watchedIOWorker, bp *[]byte) {
+	if bp == nil || w.abandoned || cap(*bp) > watchedIOChunkCap || c.closed.Load() || c.deadlineHit.Load() {
+		w.reuseBuf = nil
+		return
+	}
+	*bp = (*bp)[:cap(*bp)]
+	w.reuseBuf = bp
 }
 
-func (c *WatchedConn) putIOBuf(bp *[]byte) {
-	c.ioBufPool.put(bp)
+func (c *WatchedConn) releaseWorkerBuf(w *watchedIOWorker) {
+	w.mu.Lock()
+	w.abandoned = true
+	w.reuseBuf = nil
+	w.mu.Unlock()
 }
 
 func (c *WatchedConn) ensureIOWorkerLocked(w *watchedIOWorker, isRead bool) error {
 	if w.abandoned {
+		return c.abortedErr()
+	}
+	if c.closed.Load() || c.deadlineHit.Load() {
+		w.abandoned = true
+		w.reuseBuf = nil
 		return c.abortedErr()
 	}
 	if w.started {
@@ -401,6 +393,7 @@ func (c *WatchedConn) ensureIOWorkerLocked(w *watchedIOWorker, isRead bool) erro
 	if c.closed.Load() || c.deadlineHit.Load() || c.lifeNursery.Context().Err() != nil {
 		c.mu.Unlock()
 		w.abandoned = true
+		w.reuseBuf = nil
 		return c.abortedErr()
 	}
 	ioFn := c.ch.Write
@@ -417,6 +410,7 @@ func (c *WatchedConn) ensureIOWorkerLocked(w *watchedIOWorker, isRead bool) erro
 	}); err != nil {
 		c.mu.Unlock()
 		w.abandoned = true
+		w.reuseBuf = nil
 		return c.abortedErr()
 	}
 	w.reqCh = reqCh
@@ -502,17 +496,18 @@ func (c *WatchedConn) runDetachedRead(p []byte) (int, error) {
 		return 0, err
 	}
 	want := min(len(p), watchedIOChunkCap)
-	bp := c.getIOBuf(want)
+	bp := c.readWorker.takeBufLocked(want)
 	buf := (*bp)[:want]
 	res, completed, err := c.dispatchIOLocked(&c.readWorker, buf)
 	if !completed {
+		c.readWorker.reuseBuf = nil
 		return 0, err
 	}
 	n := min(max(res.n, 0), len(buf))
 	if n > 0 {
 		copy(p, buf[:n])
 	}
-	c.putIOBuf(bp)
+	c.retainWorkerBufLocked(&c.readWorker, bp)
 	return n, c.mapIOErr(res.err)
 }
 
@@ -522,7 +517,7 @@ func (c *WatchedConn) runDetachedWrite(p []byte) (int, error) {
 	if err := c.ensureIOWorkerLocked(&c.writeWorker, false); err != nil {
 		return 0, err
 	}
-	bp := c.getIOBuf(min(len(p), watchedIOChunkCap))
+	bp := c.writeWorker.takeBufLocked(min(len(p), watchedIOChunkCap))
 	total := 0
 	for total < len(p) {
 		end := min(total+watchedIOChunkCap, len(p))
@@ -531,20 +526,21 @@ func (c *WatchedConn) runDetachedWrite(p []byte) (int, error) {
 		copy(buf, chunk)
 		res, completed, err := c.dispatchIOLocked(&c.writeWorker, buf)
 		if !completed {
+			c.writeWorker.reuseBuf = nil
 			return total, err
 		}
 		n := min(max(res.n, 0), len(chunk))
 		total += n
 		if res.err != nil {
-			c.putIOBuf(bp)
+			c.retainWorkerBufLocked(&c.writeWorker, bp)
 			return total, c.mapIOErr(res.err)
 		}
 		if n == 0 {
-			c.putIOBuf(bp)
+			c.retainWorkerBufLocked(&c.writeWorker, bp)
 			return total, io.ErrShortWrite
 		}
 	}
-	c.putIOBuf(bp)
+	c.retainWorkerBufLocked(&c.writeWorker, bp)
 	return total, nil
 }
 
@@ -599,6 +595,8 @@ func (c *WatchedConn) Close() error {
 		}
 		<-c.watcherDone
 		waitBoundedAll(CloseGraceTimeout, c.drainersDone, readDone, writeDone)
+		c.releaseWorkerBuf(&c.readWorker)
+		c.releaseWorkerBuf(&c.writeWorker)
 		if cb != nil {
 			cb()
 		}
