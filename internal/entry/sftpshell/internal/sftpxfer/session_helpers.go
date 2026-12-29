@@ -12,8 +12,8 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/domain/security"
 	"github.com/wentf9/xops-cli/core/engine"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/history"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
+	"github.com/wentf9/xops-cli/internal/entry/internal/history"
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/i18n"
 	"github.com/wentf9/xops-cli/internal/termstyle"
 )

@@ -8,7 +8,7 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/engine"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpglob"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpls"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpparse"

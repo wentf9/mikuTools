@@ -14,8 +14,8 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/engine"
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
 )
 
 func TestShell_ExternalCommandsRestoreCursorOnTTYOnly(t *testing.T) {

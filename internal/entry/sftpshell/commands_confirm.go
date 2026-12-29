@@ -3,7 +3,7 @@ package sftpshell
 import (
 	"context"
 
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpxfer"
 )
 

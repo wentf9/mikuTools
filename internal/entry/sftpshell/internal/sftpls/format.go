@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/entry/internal/termkit"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/termstyle"
 )
 

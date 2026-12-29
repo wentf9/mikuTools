@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/wentf9/xops-cli/core/engine"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 )
 
 type DirTarget[K any] struct {

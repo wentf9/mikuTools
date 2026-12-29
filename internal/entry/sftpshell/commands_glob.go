@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/wentf9/xops-cli/core/engine"
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/lineedit"
+	"github.com/wentf9/xops-cli/internal/entry/internal/lineedit"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpglob"
 	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/sftpparse"
 	"github.com/wentf9/xops-cli/internal/i18n"

@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/wentf9/xops-cli/internal/entry/sftpshell/internal/complete"
+	"github.com/wentf9/xops-cli/internal/entry/internal/complete"
 	"github.com/wentf9/xops-cli/internal/i18n"
 )
 
