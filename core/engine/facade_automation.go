@@ -20,7 +20,7 @@ func (f *AutomationFacade) BatchExec(ctx context.Context, req BatchExecRequest) 
 			Targets: nodes, Selector: req.Selector, Selection: req.Selection, CLIOptions: req.CLIOptions,
 			AllowDNSResolve: req.AllowDNSResolve, AllowAdHocRules: req.AllowAdHocRules,
 			ExcludeNodes: req.ExcludeNodes, ExcludeTags: req.ExcludeTags,
-			Command: req.Command, CommandIntent: req.CommandIntent, ExecutionOverride: req.ExecutionOverride,
+			Command: req.Command, CommandIntent: req.CommandIntent, StdinData: req.StdinData, ExecutionOverride: req.ExecutionOverride,
 			Privilege: req.Privilege, UseNodePrivilegeFallback: req.UseNodePrivilegeFallback, PrivilegeTargetUser: req.PrivilegeTargetUser,
 			PrivilegePasswordRef: req.PrivilegePasswordRef, PrivilegePromptMode: req.PrivilegePromptMode,
 			Concurrency: req.Concurrency, MaxOutputBytes: req.MaxOutputBytes, OutputDir: req.OutputDir, FailFast: req.FailFast,

@@ -1,6 +1,8 @@
 package autoplan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
@@ -148,6 +150,7 @@ type BatchBindingInput struct {
 	OutputDir         algebraic.Option[pathalg.LocalDir]
 	ExecutionOverride algebraic.Option[execution.LaunchProfile]
 	CommandDigest     security.Digest
+	StdinData         []byte
 	CLIPrivilege      algebraic.Option[inventory.PrivilegePolicy]
 	TargetUser        algebraic.Option[option.Username]
 	PasswordRef       algebraic.Option[secret.Ref]
@@ -167,6 +170,10 @@ func BuildBatchBinding(in BatchBindingInput, paths []string) (security.Operation
 	}
 	if prof, ok := in.ExecutionOverride.Get(); ok {
 		params["execution_override"] = FormatLaunchProfile(prof)
+	}
+	if len(in.StdinData) > 0 {
+		sum := sha256.Sum256(in.StdinData)
+		params["stdin_sha256"] = hex.EncodeToString(sum[:])
 	}
 	AppendBatchPrivilegeBindingParams(params, BatchPrivilegeBindingSpec{
 		Targets: in.Targets, CLIPrivilege: in.CLIPrivilege, TargetUser: in.TargetUser,

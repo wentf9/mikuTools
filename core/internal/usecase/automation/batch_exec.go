@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -64,6 +65,11 @@ func (s *Service) validateAndPrepareBatch(ctx context.Context, req *BatchExecReq
 	if err != nil {
 		return nil, algebraic.Zero[cmdbind.Target](), 0, 0, err
 	}
+	if len(req.StdinData) > 0 {
+		req.StdinData = bytes.Clone(req.StdinData)
+	} else {
+		req.StdinData = nil
+	}
 	concurrency, err := s.resolveConcurrency(req.Concurrency)
 	if err != nil {
 		return nil, algebraic.Zero[cmdbind.Target](), 0, 0, err
@@ -121,6 +127,23 @@ func (s *Service) validateBatchRequestFields(ctx context.Context, req BatchExecR
 	if err != nil {
 		return algebraic.Zero[cmdbind.Target](), err
 	}
+	if len(req.StdinData) > 0 && baseTarget.Kind() == execution.PlanKindScript {
+		return algebraic.Zero[cmdbind.Target](), domi18n.EF(
+			ErrInvalidRequest,
+			domi18n.KeyCommonMutuallyExclusive,
+			domi18n.Str("first", "PlanKindScript"),
+			domi18n.Str("second", "StdinData"),
+		)
+	}
+	if int64(len(req.StdinData)) > s.maxScriptBytes {
+		return algebraic.Zero[cmdbind.Target](), domi18n.EF(
+			ports.ErrLimitExceeded,
+			domi18n.KeyCommonSizeLimit,
+			domi18n.Str("kind", "stdin"),
+			domi18n.Int64("size", int64(len(req.StdinData))),
+			domi18n.Int64("limit", s.maxScriptBytes),
+		)
+	}
 	if prof, ok := req.ExecutionOverride.Get(); ok && !prof.IsValid() {
 		return algebraic.Zero[cmdbind.Target](), domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "ExecutionOverride"))
 	}
@@ -145,6 +168,7 @@ func buildBatchBinding(req BatchExecRequest, targets []TargetNode, concurrency i
 	return autoplan.BuildBatchBinding(autoplan.BatchBindingInput{
 		Targets: toTargetMetas(targets), Concurrency: concurrency, FailFast: req.FailFast,
 		OutputDir: req.OutputDir, ExecutionOverride: req.ExecutionOverride, CommandDigest: cmdDigest,
+		StdinData:    req.StdinData,
 		CLIPrivilege: req.Privilege, TargetUser: req.PrivilegeTargetUser,
 		PasswordRef: req.PrivilegePasswordRef, PromptMode: req.PrivilegePromptMode,
 	}, paths)
@@ -444,7 +468,7 @@ func (rc *batchRunContext) runSingleNode(ctx context.Context, target TargetNode,
 		}
 		outcome, execErr = privRes.outcome, privRes.err
 	} else {
-		outcome, execErr = s.execCommandWithLease(execCtx, target.plan, nodeTarget, rc.authBinding, s.enforceStrictPaths(), outW, errW)
+		outcome, execErr = s.execCommandWithLease(execCtx, target.plan, nodeTarget, rc.authBinding, s.enforceStrictPaths(), req.StdinData, outW, errW)
 	}
 	outW.Flush()
 	errW.Flush()

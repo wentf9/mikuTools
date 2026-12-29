@@ -199,6 +199,7 @@ type BatchExecRequest struct {
 	ExcludeTags              []inventory.Tag
 	Command                  execution.CommandPlan
 	CommandIntent            algebraic.Option[execution.CommandIntent]
+	StdinData                []byte
 	ExecutionOverride        algebraic.Option[execution.LaunchProfile]
 	Privilege                algebraic.Option[inventory.PrivilegePolicy]
 	UseNodePrivilegeFallback bool

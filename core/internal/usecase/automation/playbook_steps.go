@@ -169,7 +169,7 @@ func (rc *playbookRunContext) runCommandPlanForStep(
 		if cErr != nil {
 			return autoplan.MakeNotStartedOutcome(execution.StartPhaseValidate, "invalid_command", cErr), autoplan.StepOutputPreview{}, cErr
 		}
-		out, err = rc.svc.execCommandWithLease(execCtx, target.plan, cmdTarget, rc.authBinding, rc.svc.enforceStrictPaths(), outW, errW)
+		out, err = rc.svc.execCommandWithLease(execCtx, target.plan, cmdTarget, rc.authBinding, rc.svc.enforceStrictPaths(), nil, outW, errW)
 	}
 	return out, autoplan.CaptureStepOutputPreview(outW, errW), err
 }

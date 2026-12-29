@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"bytes"
 	"context"
 	"io"
 
@@ -23,6 +24,7 @@ func (s *Service) execCommandWithLease(
 	target cmdbind.Target,
 	authBinding security.OperationBinding,
 	verifyWorkDir bool,
+	stdinData []byte,
 	stdout, stderr io.Writer,
 ) (execution.ExecutionOutcome, error) {
 	targetHop, ok := connPlan.Target()
@@ -35,7 +37,7 @@ func (s *Service) execCommandWithLease(
 	leaseErr := s.pool.WithLease(ctx, connPlan, func(leaseCtx context.Context, lease *pool.Lease) error {
 		enteredLease = true
 		var err error
-		outcome, started, err = s.runCommandInLease(leaseCtx, lease, targetHop, target, authBinding, verifyWorkDir, stdout, stderr)
+		outcome, started, err = s.runCommandInLease(leaseCtx, lease, targetHop, target, authBinding, verifyWorkDir, stdinData, stdout, stderr)
 		return err
 	})
 	if !enteredLease {
@@ -57,6 +59,7 @@ func (s *Service) runCommandInLease(
 	target cmdbind.Target,
 	authBinding security.OperationBinding,
 	verifyWorkDir bool,
+	stdinData []byte,
 	stdout, stderr io.Writer,
 ) (execution.ExecutionOutcome, bool, error) {
 	if err := verifyCommandWorkDirInLease(ctx, lease, authBinding, verifyWorkDir, target.WorkDir()); err != nil {
@@ -71,7 +74,11 @@ func (s *Service) runCommandInLease(
 		return autoplan.MakeNotStartedOutcome(execution.StartPhaseSessionOpen, "open_session_failed", err), false, err
 	}
 	defer func() { _ = sess.Close() }()
-	if err := sess.Start(ctx, cmd, ports.ExecStreams{Stdin: nil, Stdout: stdout, Stderr: stderr, Env: autoplan.FilterSendEnv(targetHop, s.env)}); err != nil {
+	var stdin io.Reader
+	if len(stdinData) > 0 && cmd.Kind() != execution.PlanKindScript {
+		stdin = bytes.NewReader(stdinData)
+	}
+	if err := sess.Start(ctx, cmd, ports.ExecStreams{Stdin: stdin, Stdout: stdout, Stderr: stderr, Env: autoplan.FilterSendEnv(targetHop, s.env)}); err != nil {
 		return autoplan.MakeNotStartedOutcome(execution.StartPhaseRequestRejected, "session_start_failed", err), false, err
 	}
 	waitOut, waitErr := sess.Wait(ctx)

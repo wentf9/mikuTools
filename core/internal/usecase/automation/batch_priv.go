@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"io"
@@ -427,7 +428,12 @@ func (s *Service) runBatchPrivilegedInLease(
 	if privpass.ShouldUseBoxForMethod(method, loginFallbackOnly) {
 		effBox = passBox
 	}
+	var stdin io.Reader
+	if len(req.StdinData) > 0 && reprojCmd.Kind() != execution.PlanKindScript {
+		stdin = bytes.NewReader(req.StdinData)
+	}
 	streams := ports.ExecStreams{
+		Stdin:  stdin,
 		Stdout: stdout,
 		Stderr: stderr,
 		Env:    autoplan.FilterSendEnv(targetHop, s.env),
