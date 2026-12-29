@@ -18,7 +18,10 @@ type scopedRemoteFS struct {
 	revoked atomic.Bool
 }
 
-var _ ports.RemoteFSPort = (*scopedRemoteFS)(nil)
+var (
+	_ ports.RemoteFSPort      = (*scopedRemoteFS)(nil)
+	_ ports.PipelinedRemoteFS = (*scopedRemoteFS)(nil)
+)
 
 func (r *scopedRemoteFS) revoke() { r.revoked.Store(true) }
 
@@ -106,6 +109,36 @@ func (r *scopedRemoteFS) WriteChunk(ctx context.Context, p pathalg.RemotePath, o
 		return err
 	}
 	return r.inner.WriteChunk(ctx, p, offset, rd, length)
+}
+
+func (r *scopedRemoteFS) StreamUploadRange(
+	ctx context.Context,
+	p pathalg.RemotePath,
+	startOffset int64,
+	//xops:borrowed
+	rd io.Reader,
+	length int64,
+	opts ports.StreamTransferOptions,
+) error {
+	if err := r.check(); err != nil {
+		return err
+	}
+	return r.inner.streamUploadRangeScoped(ctx, p, startOffset, rd, length, &r.revoked, opts)
+}
+
+func (r *scopedRemoteFS) StreamDownloadRange(
+	ctx context.Context,
+	p pathalg.RemotePath,
+	startOffset int64,
+	//xops:borrowed
+	dst io.Writer,
+	length int64,
+	opts ports.StreamTransferOptions,
+) (int64, error) {
+	if err := r.check(); err != nil {
+		return 0, err
+	}
+	return r.inner.streamDownloadRangeScoped(ctx, p, startOffset, dst, length, &r.revoked, opts)
 }
 
 func (r *scopedRemoteFS) RenameAtomic(ctx context.Context, oldPath, newPath pathalg.RemotePath, spec ports.RemoteRenameSpec) error {

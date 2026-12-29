@@ -259,6 +259,23 @@ func readRawPacket(r io.Reader) (byte, []byte, error) {
 	return buf[0], buf[1:], nil
 }
 
+func readRawPacketPooled(r io.Reader, pool *frameBufPool) (byte, []byte, *[]byte, error) {
+	var hdr [4]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return 0, nil, nil, err
+	}
+	pktLen := binary.BigEndian.Uint32(hdr[:])
+	if pktLen < 1 || pktLen > maxInboundPacketBytes {
+		return 0, nil, nil, domi18n.EF(ports.ErrCorruptData, domi18n.KeyCommonFieldInvalid, domi18n.Str("field", "sftp_packet_length"), domi18n.Uint64("value", uint64(pktLen)))
+	}
+	bp := pool.get(int(pktLen))
+	buf := (*bp)[:pktLen]
+	if _, err := io.ReadFull(r, buf); err != nil {
+		return 0, nil, nil, err
+	}
+	return buf[0], buf[1:], bp, nil
+}
+
 func writeFull(w io.Writer, data []byte) error {
 	for len(data) > 0 {
 		n, err := w.Write(data)

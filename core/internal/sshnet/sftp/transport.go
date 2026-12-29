@@ -1,10 +1,12 @@
 package sftp
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -16,9 +18,17 @@ import (
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
+const (
+	readBufSize         = 256 * 1024
+	pipelineTargetBytes = 4 * 1024 * 1024
+	pipelineMinWindow   = 16
+	pipelineMaxWindow   = 64
+)
+
 type sftpReply struct {
 	pktType byte
 	payload []byte
+	buf     *[]byte
 	err     error
 }
 
@@ -26,6 +36,8 @@ type sftpReply struct {
 //xops:failclosed
 type Client struct {
 	rw          io.ReadWriteCloser
+	br          *bufio.Reader
+	pool        frameBufPool
 	entropy     ports.Entropy
 	lifeNursery *conc.Nursery
 	maxReadLen  int
@@ -54,7 +66,8 @@ type Client struct {
 }
 
 func newClient(ctx context.Context, rw io.ReadWriteCloser, cfg Config) (*Client, error) {
-	exts, err := performHandshake(ctx, rw)
+	br := bufio.NewReaderSize(rw, readBufSize)
+	exts, err := performHandshake(ctx, rw, br)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +78,7 @@ func newClient(ctx context.Context, rw io.ReadWriteCloser, cfg Config) (*Client,
 	chunk := clampChunkSize(cfg.MaxPacketSize)
 	c := &Client{
 		rw:             rw,
+		br:             br,
 		entropy:        cfg.Entropy,
 		lifeNursery:    lifeN,
 		maxReadLen:     chunk,
@@ -115,7 +129,7 @@ func (c *Client) startWorkers(waitDone <-chan struct{}) error {
 	return nil
 }
 
-func performHandshake(ctx context.Context, rw io.ReadWriteCloser) (map[string]string, error) {
+func performHandshake(ctx context.Context, rw io.ReadWriteCloser, br *bufio.Reader) (map[string]string, error) {
 	var exts map[string]string
 	err := chanconn.RunWithAbortWatchdog(ctx, func() { _ = rw.Close() }, func() error {
 		initPkt := make([]byte, 9)
@@ -125,7 +139,7 @@ func performHandshake(ctx context.Context, rw io.ReadWriteCloser) (map[string]st
 		if err := writeFull(rw, initPkt); err != nil {
 			return err
 		}
-		pktType, body, err := readRawPacket(rw)
+		pktType, body, err := readRawPacket(br)
 		if err != nil {
 			return err
 		}
@@ -208,7 +222,7 @@ func (c *Client) checkOpen(ctx context.Context) error {
 
 func (c *Client) readLoop() {
 	for {
-		pktType, body, err := readRawPacket(c.rw)
+		pktType, body, bp, err := readRawPacketPooled(c.br, &c.pool)
 		if err != nil {
 			c.failAllPending(mapReadLoopErr(err))
 			return
@@ -218,7 +232,7 @@ func (c *Client) readLoop() {
 			return
 		}
 		reqID := binary.BigEndian.Uint32(body[:4])
-		c.deliverReply(reqID, sftpReply{pktType: pktType, payload: body[4:]})
+		c.deliverReply(reqID, sftpReply{pktType: pktType, payload: body[4:], buf: bp})
 	}
 }
 
@@ -238,7 +252,9 @@ func (c *Client) deliverReply(reqID uint32, rep sftpReply) {
 	c.pendMu.Unlock()
 	if ok {
 		ch <- rep
+		return
 	}
+	c.pool.put(rep.buf)
 }
 
 func (c *Client) failAllPending(err error) {
@@ -278,32 +294,50 @@ func (c *Client) unregisterPending(reqID uint32) {
 	c.pendMu.Unlock()
 }
 
-func (c *Client) roundTrip(ctx context.Context, pktType byte, bodyWithoutID []byte) (byte, []byte, error) {
+func (c *Client) discardPending(reqID uint32, ch chan sftpReply) {
+	c.unregisterPending(reqID)
+	select {
+	case rep := <-ch:
+		c.pool.put(rep.buf)
+	default:
+	}
+}
+
+func (c *Client) roundTripRaw(ctx context.Context, pktType byte, bodyWithoutID []byte) (sftpReply, error) {
 	if err := c.checkOpen(ctx); err != nil {
-		return 0, nil, err
+		return sftpReply{}, err
 	}
 	reqID := c.nextID.Add(1)
 	ch, err := c.registerPending(reqID)
 	if err != nil {
-		return 0, nil, err
+		return sftpReply{}, err
 	}
 	if err := c.writeRequestPacket(ctx, pktType, reqID, bodyWithoutID); err != nil {
 		c.unregisterPending(reqID)
-		return 0, nil, err
+		return sftpReply{}, err
 	}
 	select {
 	case rep := <-ch:
 		if rep.err != nil {
-			return 0, nil, rep.err
+			c.pool.put(rep.buf)
+			return sftpReply{}, rep.err
 		}
-		return rep.pktType, rep.payload, nil
+		return rep, nil
 	case <-c.closedCh:
-		c.unregisterPending(reqID)
-		return 0, nil, c.closedError()
+		c.discardPending(reqID, ch)
+		return sftpReply{}, c.closedError()
 	case <-ctx.Done():
-		c.unregisterPending(reqID)
-		return 0, nil, ctx.Err()
+		c.discardPending(reqID, ch)
+		return sftpReply{}, ctx.Err()
 	}
+}
+
+func (c *Client) roundTrip(ctx context.Context, pktType byte, bodyWithoutID []byte) (byte, []byte, error) {
+	rep, err := c.roundTripRaw(ctx, pktType, bodyWithoutID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return rep.pktType, rep.payload, nil
 }
 
 func (c *Client) closedError() error {
@@ -316,14 +350,59 @@ func (c *Client) closedError() error {
 	return ports.ErrClosed
 }
 
-func (c *Client) writeRequestPacket(ctx context.Context, pktType byte, reqID uint32, bodyWithoutID []byte) error {
-	pktLen := 1 + 4 + len(bodyWithoutID)
-	frame := make([]byte, 4+pktLen)
-	binary.BigEndian.PutUint32(frame[0:4], uint32(pktLen))
-	frame[4] = pktType
-	binary.BigEndian.PutUint32(frame[5:9], reqID)
-	copy(frame[9:], bodyWithoutID)
+func (c *Client) pipelineWindow(reqMaxLen, override int) int {
+	if override > 0 {
+		return min(override, pipelineMaxWindow)
+	}
+	step := max(reqMaxLen, minChunkBytes)
+	w := pipelineTargetBytes / step
+	return min(max(w, pipelineMinWindow), pipelineMaxWindow)
+}
 
+func (c *Client) writeRequestPacket(ctx context.Context, pktType byte, reqID uint32, bodyWithoutID []byte) error {
+	return c.writeFrameDirect(ctx, pktType, reqID, len(bodyWithoutID), func(dst []byte) []byte {
+		return append(dst, bodyWithoutID...)
+	})
+}
+
+// writeFrameDirect 在单块池化缓冲中拼装 [4B len][1B type][4B reqID][body] 并在 writeMu 下发送，避免二次拷贝。
+//
+//xops:syncclosure
+func (c *Client) writeFrameDirect(
+	ctx context.Context,
+	pktType byte,
+	reqID uint32,
+	bodyHint int,
+	buildBody func(dst []byte) []byte,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if bodyHint < 0 {
+		bodyHint = 0
+	}
+	bp := c.pool.get(9 + bodyHint)
+	buf := (*bp)[:9]
+	buf[4] = pktType
+	binary.BigEndian.PutUint32(buf[5:9], reqID)
+	if buildBody != nil {
+		buf = buildBody(buf)
+	}
+	*bp = buf
+	pktLen := len(buf) - 4
+	if pktLen < 5 || uint64(pktLen) > math.MaxUint32 {
+		c.pool.put(bp)
+		return domi18n.EF(ports.ErrInvalidArgument, domi18n.KeyCommonFieldInvalid, domi18n.Str("field", "sftp_packet_length"), domi18n.Int("value", pktLen))
+	}
+	binary.BigEndian.PutUint32(buf[0:4], uint32(pktLen))
+	err := c.writeRawFrame(ctx, buf)
+	if err == nil {
+		c.pool.put(bp)
+	}
+	return err
+}
+
+func (c *Client) writeRawFrame(ctx context.Context, frame []byte) error {
 	return chanconn.RunWithAbortWatchdog(ctx, func() {
 		c.failAllPending(ports.ErrClosed)
 		_ = c.rw.Close()
@@ -343,14 +422,15 @@ func (c *Client) writeRequestPacket(ctx context.Context, pktType byte, reqID uin
 }
 
 func (c *Client) expectStatusOK(ctx context.Context, pktType byte, body []byte) error {
-	respType, respBody, err := c.roundTrip(ctx, pktType, body)
+	rep, err := c.roundTripRaw(ctx, pktType, body)
 	if err != nil {
 		return err
 	}
-	if respType != fxpStatus {
-		return domi18n.EF(ports.ErrCorruptData, domi18n.KeySFTPUnexpectedPacket, domi18n.Uint64("actual", uint64(respType)), domi18n.Str("expected", "SSH_FXP_STATUS"))
+	defer c.pool.put(rep.buf)
+	if rep.pktType != fxpStatus {
+		return domi18n.EF(ports.ErrCorruptData, domi18n.KeySFTPUnexpectedPacket, domi18n.Uint64("actual", uint64(rep.pktType)), domi18n.Str("expected", "SSH_FXP_STATUS"))
 	}
-	return decodeStatus(respBody)
+	return decodeStatus(rep.payload)
 }
 
 const (
@@ -367,11 +447,14 @@ func cleanupContext(parentCtx context.Context) (context.Context, context.CancelF
 }
 
 func (c *Client) closeHandle(parentCtx context.Context, handle []byte) {
-	if len(handle) == 0 || c.closed.Load() {
+	if len(handle) == 0 || !c.IsAlive() {
 		return
 	}
 	cCtx, cancel := cleanupContext(parentCtx)
 	defer cancel()
 	body := appendWireBytes(nil, handle)
-	_, _, _ = c.roundTrip(cCtx, fxpClose, body)
+	rep, err := c.roundTripRaw(cCtx, fxpClose, body)
+	if err == nil {
+		c.pool.put(rep.buf)
+	}
 }
