@@ -323,6 +323,51 @@ type RemoteFSPort interface {
 	Close() error
 }
 
+// StreamTransferOptions 控制 PipelinedRemoteFS 单流滑动窗口传输选项。
+type StreamTransferOptions struct {
+	// MaxInFlight 指定单流最大在途 SFTP 请求数；<=0 时由实现按包大小自适应（16~64）。
+	MaxInFlight int
+	// ExclusiveCreate 为 true 时以 O_CREAT|O_EXCL 创建新暂存文件（用于非续传随机 stage，省去额外 LSTAT）；
+	// 仅对 StreamUploadRange 生效，目标已存在时须返回 ErrAlreadyExists；StreamDownloadRange 忽略该字段。
+	ExclusiveCreate bool
+	// OnProgress 在每次数据包确认写毕（上传）或按序交付（下载）后回调增量字节数（>0）。
+	// 实现保证单流内串行调用且方法返回后不再回调（上传路径可能由内部回收协程触发）。
+	OnProgress func(deltaBytes int64)
+}
+
+// PipelinedRemoteFS 是 RemoteFSPort 的可选单句柄流水线流式读写能力接口，仅用于非 WAL 批量传输快路径。
+type PipelinedRemoteFS interface {
+	// StreamUploadRange 从 startOffset 起将 r 中精确 length 字节流水线写入远端常规文件 p，
+	// 写毕后执行一次文件级 fsync（服务端支持时）与 fail-closed Close。
+	// 新建暂存文件统一采用 0600 私有权限（与 WriteChunk 一致），最终权限由上层 Chmod 施加；
+	// ExclusiveCreate 为 true 时使用 O_CREAT|O_EXCL 并仍做 FSTAT 常规文件校验，
+	// 为 false 时先校验既有目标非目录/软链/非常规文件再非截断打开。
+	// ctx==nil 返回 ErrNilContext；非法路径、负偏移/负长度、startOffset+length 溢出或 r==nil 返回 ErrInvalidArgument；
+	// r 在读满 length 字节前提前结束须返回 io.ErrUnexpectedEOF。
+	StreamUploadRange(
+		ctx context.Context,
+		p pathalg.RemotePath,
+		startOffset int64,
+		//xops:borrowed
+		r io.Reader,
+		length int64,
+		opts StreamTransferOptions,
+	) error
+	// StreamDownloadRange 从远端常规文件 p 的 startOffset 起按序流水线读取最多 length 字节写入 dst。
+	// 读满返回 (length, nil)；遇早 EOF 返回 (实际已按序写入字节数, io.EOF)；
+	// 非 EOF 短读须由实现透明补齐缺失区间以保证字节流连续无空洞，超长响应须返回 ErrCorruptData。
+	// ctx==nil 返回 ErrNilContext；非法路径、负偏移/负长度、startOffset+length 溢出或 dst==nil 返回 ErrInvalidArgument。
+	StreamDownloadRange(
+		ctx context.Context,
+		p pathalg.RemotePath,
+		startOffset int64,
+		//xops:borrowed
+		dst io.Writer,
+		length int64,
+		opts StreamTransferOptions,
+	) (int64, error)
+}
+
 type PrivilegedRemoteFSPort interface {
 	//xops:syncclosure
 	WithPrivilegedRemoteFS(

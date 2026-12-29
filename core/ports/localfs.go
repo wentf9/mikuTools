@@ -163,6 +163,17 @@ type RootHandle interface {
 	Remove(dest pathalg.LocalRootedDest) error
 }
 
+// StreamingStagedWriter 是 RootHandle 的可选单句柄流式写入能力接口，仅用于非 WAL 批量下载快路径。
+type StreamingStagedWriter interface {
+	// WithStagedFileWriter 单次安全打开 dest（禁跟随软链、非截断、验常规文件），Seek 到 offset，
+	// 提供有界借用写入器供 fn 顺序写入，退出前先失效借用守卫再执行一次 Flush + Sync + Close。
+	// 无效 dest、offset < 0 或非法权限（perm == 0 或含特殊位）须返回 ErrInvalidArgument，
+	// fn == nil 须返回 ErrNilCallback，句柄已过期须返回 ErrHandleExpired。
+	//xops:syncclosure
+	//xops:borrowed
+	WithStagedFileWriter(dest pathalg.LocalRootedDest, offset int64, perm fs.FileMode, fn func(w io.Writer) error) error
+}
+
 type PrivateFileReader interface {
 	//xops:syncclosure
 	//xops:borrowed
