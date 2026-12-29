@@ -10,7 +10,7 @@ Accepted before or inside subcommand arguments:
 | --- | --- |
 | `--lang <en\|zh>` | Override display language for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`); scanning stops at `--` and the first remote command token of `ssh`/`exec` so remote arguments pass through untouched; invalid/missing values exit `2` |
 | `--color <auto\|always\|never>` | Control ANSI color output for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`; integrates with `XOPS_COLOR` and standard color env vars); scanning stops at `--` and the first remote command token of `ssh`/`exec` so remote `--color` arguments pass through untouched; invalid/missing values exit `2` |
-| `--json[=true\|1\|yes\|false\|0\|no]` | Emit deterministic JSON on `stdout`; blocks `/dev/tty` prompts (failing closed with `approval_required` when approval is needed); `exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` include audit-aligned `operation_id`/`trace_id`; rejected by interactive `tui`, interactive `ssh`, `exec -t`, interactive `sftp <target>`, and binary wire-stream `rz`/`sz` |
+| `--json[=true\|1\|yes\|false\|0\|no]` | Emit deterministic JSON on `stdout`; blocks `/dev/tty` prompts (failing closed with `approval_required` when approval is needed); `exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` include audit-aligned `operation_id`/`trace_id`; rejected by interactive `tui`, interactive `ssh`, `exec -t`/`--repl`, interactive `sftp <target>`, and binary wire-stream `rz`/`sz` |
 | `--policy <profile>` | Policy profile: `direct_operator` (CLI default) \| `strict_operator` (alias `strict`) \| `strict_agent` (MCP default; under CLI never opens `/dev/tty` when `--json` or non-TTY `stdin`); not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`; see `xops help policy` |
 | `--dns-server <spec,...>` | Override custom DNS servers (UDP/TCP/`tls://`/`https://`; overrides `XOPS_DNS_SERVERS` and `config.yaml` `dns:`); not accepted on `help`, `version`, `upgrade`, `rz`, or `sz` |
 | `-h` / `--help` | Show root or subcommand help (no engine init or disk touch); standalone `-h` cannot be combined in short clusters (e.g. `-vh`/`-hl` exit `2`), and `--help` rejects `=value` |
@@ -28,7 +28,7 @@ Accepted before or inside subcommand arguments:
 | Command | Aliases | Purpose |
 | --- | --- | --- |
 | [`ssh`](#ssh-tunnel-mux) | — | Interactive SSH (explicit privilege, `--remember`/`--no-remember`), single command, port/TUN forwards, or `-M/-S/-O/-f` mux control |
-| [`exec`](#exec) | — | Single-target or batch concurrent commands, explicit opt-in privilege, and `--shell <file\|->` / piped stdin scripts |
+| [`exec`](#exec) | — | Single-target or batch concurrent commands, `--argv` safe quoting, explicit privilege, `--shell`/`--edit`/`--prompt` scripts, `--repl`, and `--stdin` batch broadcast |
 | [`scp`](#scp-and-sftp) | — | Parallel resumable file/directory transfers (single upload/download, batch multi-target upload, remote-to-remote relay) |
 | [`sftp`](#scp-and-sftp) | — | Persistent interactive SFTP shell (Zsh-style history search, Tab completion, multi-level globs) or 15 single-shot atomic remote file subcommands |
 | [`zmodem`](#zmodem-rz-sz) | — | Pure-Go ZMODEM remote transfers (`send`/`upload`, `recv`/`download`) and local stdio shortcuts (`rz`/`sz`) for hosts without `sftp-server` |
@@ -81,17 +81,24 @@ xops mux start|check|status|info|conninfo|channels|forward|cancel|exit|stop|prox
 
 ```text
 xops exec [flags] <target> [local-flags] [--] <command [args...]>
-xops exec [flags] --shell <file|-> <target> [local-flags] [-- <args...>]
-xops exec [flags] (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [--] <command [args...]>
-xops exec [flags] --shell <file|-> (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [-- <args...>]
+xops exec [flags] --argv <target> [local-flags] [--] <command [args...]>
+xops exec [flags] (--shell <file|-> | --edit | --prompt) <target> [local-flags] [-- <args...>]
+xops exec [flags] --repl <target> [local-flags]
+xops exec [flags] [--argv] (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [--] <command [args...]>
+xops exec [flags] (--shell <file|-> | --edit | --prompt) (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [-- <args...>]
+xops exec [flags] --repl (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...)
   SSH:       -S|--control-path|--socket <ctl_path>  -p|--port <port>  -l|--user <user>
              -i|--identity|--identity-file <key>  -J|--jump|--proxy-jump <jumps>
              -c|--cipher  -4|--ipv4 / -6|--ipv6  -o|--option <K=V>  -v|--verbose / -q|--quiet  -t/-tt/-T
   Batch:     --all  --nodes <id,...>  --tags <tag,...>  --target|--targets <t>  --exclude-nodes  --exclude-tags
-             --concurrency <n>  --fail-fast  --stream  --out-dir <dir>
-  Script:    --shell <file|-> (before or after <target>, <= 1 MiB; pass script args after '-- <args...>';
+             --concurrency <n>  --fail-fast  --stream  --out-dir <dir>  --stdin (<= 1 MiB broadcast stdin; default batch never consumes host stdin)
+  Input:     --argv (dialect-safe per-argument quoting; mutually exclusive with script/REPL modes)
+             --shell <file|-> (before or after <target>, <= 1 MiB; pass script args after '-- <args...>';
              --shell <file> does not forward host stdin; --symlink-policy reject|follow_operator_source applies to local --shell <file> only;
              omitting positional command and '--' with piped stdin auto-enters zero-arg stdin script mode)
+             --edit (open $VISUAL/$EDITOR on a private temp file; scissors cut line, empty cancels; supports '-- <args...>')
+             --prompt (TTY single-shot multiline entry until Ctrl-D on empty line, Ctrl-C cancels; supports '-- <args...>')
+             --repl [--no-history] (warm-pool interactive Exec REPL with heredocs, multiline paste, and :help/:edit/:argv/:script/:mode/:targets/:stream/:clear/:exec/:quit; rejects --json/--out-dir/PTY)
   Plan:      --timeout <dur>  --max-output-bytes <n>  --workdir <remote_path>  --env <K=V>
              --encoding auto|utf8|raw (default auto)
              --dialect posix|fish|csh|powershell|cmd|raw
@@ -337,7 +344,7 @@ To upgrade from the previous configuration format (`v0.12.0` – `v0.16.0` `xops
 | `1` | General runtime failure, missing config (`not_configured`), unhealthy doctor report, inventory/vault error, cleanup failure, externally managed non-`--check` `upgrade`, or batch `exec` when any node failed/`not_started`/`unknown` |
 | `2` | Invalid subcommand, flag, or argument syntax (including invalid `upgrade --version` / `--repo` syntax) |
 | `1..254` | Propagated remote non-zero exit code on single-target `ssh` / `exec` |
-| `128 + N` | Remote process terminated by POSIX signal (e.g. `137` = `SIGKILL`, `143` = `SIGTERM`) or user `Ctrl-C` cancel in human text mode (`130` = `SIGINT`; graceful `0` for `tunnel` / `mux start`) |
+| `128 + N` | Remote process terminated by POSIX signal (e.g. `137` = `SIGKILL`, `143` = `SIGTERM`), or user cancel/interrupt (`130` = `SIGINT`, including `Ctrl-C` in human text mode and pre-execution `--edit`/`--prompt` cancellation even with `--json` (`error_code: "interaction_canceled"`); graceful `0` for `tunnel` / `mux start`) |
 | `255` | SSH dial/auth failure, host-key rejection, policy/approval denial, `not_started`, `unknown`, or post-audit failure |
 
 ## Canonical `--json` Error Envelope
@@ -362,7 +369,7 @@ When `--json` is enabled and a command fails, `stdout` always receives a determi
 
 > `operation_id` and `trace_id` are unprefixed 32-character lowercase hex strings emitted whenever a call enters the gated audit chain (usable directly with `xops audit inspect <operation_id>`); pre-gate usage errors omit them. Policy approval blocks (`error_code: "approval_required"`) include `approval_context`. Never blindly retry results containing `"outcome_kind": "unknown"` and `"do_not_retry": true` (see `xops help policy`).
 
-Standard `error_code` values: `usage_error`, `invalid_config`, `not_configured`, `engine_halted`, `approval_required`, `approval_canceled`, `approval_expired`, `approval_rejected`, `authorization_denied`, `scope_escalated`, `not_found`, `already_exists`, `revision_conflict`, `still_referenced` (with optional `reference_conflict`), `import_conflict`, `uncertain_durability`, `outcome_unknown`, `vault_unavailable`, `vault_locked`, `secret_not_found`, `auth_failed`, `host_key_unknown`, `host_key_mismatch`, `host_key_revoked`, `dial_failed`, `remote_anchor_mismatch`, `patch_conflict`, `digest_mismatch`, `symlink_rejected`, `limit_exceeded`, `zmodem_disabled`, `zmodem_aborted`, `zmodem_protocol`, `zmodem_checksum`, `zmodem_timeout`, `zmodem_rejected`, `zmodem_no_files_selected`, `zmodem_unsupported_direct_tty`, `zmodem_resume_offset_overflow`, `zmodem_invalid_filename`, `unsupported`, `canceled`, `timeout`.
+Standard `error_code` values: `usage_error`, `invalid_config`, `not_configured`, `engine_halted`, `approval_required`, `approval_canceled`, `approval_expired`, `approval_rejected`, `authorization_denied`, `scope_escalated`, `not_found`, `already_exists`, `revision_conflict`, `still_referenced` (with optional `reference_conflict`), `import_conflict`, `uncertain_durability`, `outcome_unknown`, `vault_unavailable`, `vault_locked`, `secret_not_found`, `auth_failed`, `host_key_unknown`, `host_key_mismatch`, `host_key_revoked`, `dial_failed`, `interaction_unavailable`, `interaction_canceled`, `remote_anchor_mismatch`, `patch_conflict`, `digest_mismatch`, `symlink_rejected`, `limit_exceeded`, `zmodem_disabled`, `zmodem_aborted`, `zmodem_protocol`, `zmodem_checksum`, `zmodem_timeout`, `zmodem_rejected`, `zmodem_no_files_selected`, `zmodem_unsupported_direct_tty`, `zmodem_resume_offset_overflow`, `zmodem_invalid_filename`, `unsupported`, `canceled`, `timeout`.
 
 > **Localization & Machine Contract Boundary**: Regardless of `--lang` or `XOPS_LANG`, all `--json` field names, `error_code` constants, enum values, `xops doctor --json` (`inventory.findings[].message`, `vault.findings[].message`, `vault_note`), `xops creds doctor --json` (`findings[].message`), and `xops config import --json` (`report.warnings[].message`) stay canonical English. Only human-facing `error` and `diagnostic` messages localize.
 
@@ -384,6 +391,7 @@ Standard `error_code` values: `usage_error`, `invalid_config`, `not_configured`,
 | `SSH_AUTH_SOCK` | Unix `ssh-agent` socket path (Windows automatically uses ACL-verified `\\.\pipe\openssh-ssh-agent`) |
 | `DISPLAY` / `WAYLAND_DISPLAY` / `XAUTHORITY` | Local X11 display address (Unix / Linux abstract / macOS XQuartz launchd / TCP) and optional `.Xauthority` path used by `xops ssh -X/-Y` X11 forwarding; on Linux/FreeBSD `WAYLAND_DISPLAY`/`DISPLAY` also enable ZMODEM Tier 1 native desktop file dialogs (automatically suppressed whenever `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` is set) |
 | `DBUS_SESSION_BUS_ADDRESS` | D-Bus session bus address for Linux `os_keychain` (Secret Service) |
+| `VISUAL` / `EDITOR` | External editor command launched by `xops exec --edit` and REPL `:edit` (tokenized safely without a local shell; prefers `VISUAL`, then `EDITOR`, falling back to `vi`/`nano`/`ed` on Unix or `notepad.exe` on Windows when unset) |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Optional GitHub API token for `xops upgrade` and installer scripts (higher rate limits or private release repos; stripped on cross-host redirects) |
 
 > **Locale Detection Precedence**: `--lang > XOPS_LANG > LC_ALL > LC_MESSAGES > LANG > OS Locale (Windows) > en` (unrecognized non-empty env/OS tags safely fall back to `en` and stop fallthrough; all `zh*` variants normalize to Simplified Chinese `zh`).
