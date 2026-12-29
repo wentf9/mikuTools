@@ -69,6 +69,29 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// ProgressCommitter releases held-back final progress byte(s) and emits the terminal
+// 100% progress event after durable commit (Flush+Sync+Close+Rename/RenameAtomic) succeeds.
+// Calling Commit on a zero value or more than once is a no-op.
+type ProgressCommitter struct {
+	reporter *streamProgressReporter
+}
+
+// Commit emits the final committed progress update (including any held-back bytes for DirProgress).
+// Callers must invoke Commit ONLY after durable commit succeeds.
+func (c ProgressCommitter) Commit(ctx context.Context) {
+	if c.reporter != nil {
+		c.reporter.flushFinal(ctx)
+	}
+}
+
+func finishOrDeferProgress(ctx context.Context, prog *streamProgressReporter, committer *ProgressCommitter) {
+	if committer != nil {
+		*committer = ProgressCommitter{reporter: prog}
+		return
+	}
+	prog.flushFinal(ctx)
+}
+
 type streamProgressReporter struct {
 	mu             sync.Mutex
 	emitter        *Emitter
@@ -80,13 +103,16 @@ type streamProgressReporter struct {
 	chunkSize      int64
 	startedAt      time.Time
 	stage          string
+	throttle       bool
 	reportedBytes  int64
 	pendingBytes   int64
 	pendingWire    int64
 	wireBytes      int64
+	explicitChunks int64
 	reportedChunks int64
 	lastEmitAt     time.Time
 	emittedInit    bool
+	finalized      bool
 }
 
 func newStreamProgressReporter(
@@ -98,6 +124,7 @@ func newStreamProgressReporter(
 	totalBytes, chunkSize int64,
 	startedAt time.Time,
 	stage string,
+	throttle bool,
 ) *streamProgressReporter {
 	return &streamProgressReporter{
 		emitter:    emitter,
@@ -109,6 +136,7 @@ func newStreamProgressReporter(
 		chunkSize:  chunkSize,
 		startedAt:  startedAt,
 		stage:      stage,
+		throttle:   throttle,
 	}
 }
 
@@ -122,7 +150,7 @@ func (p *streamProgressReporter) nowLocked() time.Time {
 func (p *streamProgressReporter) emitInitial(ctx context.Context, initialDone int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.emittedInit {
+	if p.emittedInit || p.finalized {
 		return
 	}
 	if initialDone < 0 {
@@ -130,15 +158,25 @@ func (p *streamProgressReporter) emitInitial(ctx context.Context, initialDone in
 	}
 	if p.totalBytes > 0 {
 		initialDone = min(initialDone, p.totalBytes)
+	} else {
+		initialDone = 0
+	}
+	emitDone := initialDone
+	var heldBack int64
+	if p.totalBytes > 0 && emitDone >= p.totalBytes {
+		emitDone = p.totalBytes - 1
+		heldBack = p.totalBytes - emitDone
 	}
 	p.emittedInit = true
-	p.reportedBytes = initialDone
+	p.reportedBytes = emitDone
+	p.pendingBytes = heldBack
+	p.pendingWire = 0
 	p.lastEmitAt = p.nowLocked()
 	if p.dirProg != nil {
-		p.dirProg.AddBytes(ctx, p.emitter, p.transferID, p.direction, p.filePath, initialDone, uint64(initialDone), uint64(max(p.totalBytes, 0)), 0, p.startedAt, p.stage)
+		p.dirProg.AddBytes(ctx, p.emitter, p.transferID, p.direction, p.filePath, emitDone, uint64(emitDone), uint64(max(p.totalBytes, 0)), 0, p.startedAt, p.stage)
 		return
 	}
-	p.emitter.EmitProgressWithDelta(ctx, p.transferID, p.direction, uint64(initialDone), uint64(max(p.totalBytes, 0)), 0, 0, p.startedAt, p.stage)
+	p.emitter.EmitProgressWithDelta(ctx, p.transferID, p.direction, uint64(emitDone), uint64(max(p.totalBytes, 0)), 0, 0, p.startedAt, p.stage)
 }
 
 func (p *streamProgressReporter) reportVerifiedResume(ctx context.Context, verifiedDelta int64) {
@@ -147,6 +185,9 @@ func (p *streamProgressReporter) reportVerifiedResume(ctx context.Context, verif
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.finalized || p.totalBytes <= 0 {
+		return
+	}
 	rem := max(p.totalBytes-(p.reportedBytes+p.pendingBytes), 0)
 	verifiedDelta = min(verifiedDelta, rem)
 	if verifiedDelta <= 0 {
@@ -162,7 +203,7 @@ func (p *streamProgressReporter) addWireBytes(ctx context.Context, delta int64) 
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.totalBytes <= 0 {
+	if p.finalized || p.totalBytes <= 0 {
 		return
 	}
 	rem := max(p.totalBytes-(p.reportedBytes+p.pendingBytes), 0)
@@ -176,9 +217,35 @@ func (p *streamProgressReporter) addWireBytes(ctx context.Context, delta int64) 
 	p.maybeFlushLocked(ctx, false)
 }
 
+func (p *streamProgressReporter) addChunkBytes(ctx context.Context, delta, chunks int64) {
+	if delta <= 0 && chunks <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.finalized || p.totalBytes <= 0 {
+		return
+	}
+	if chunks > 0 {
+		p.explicitChunks += chunks
+	}
+	rem := max(p.totalBytes-(p.reportedBytes+p.pendingBytes), 0)
+	delta = min(max(delta, 0), rem)
+	if delta > 0 {
+		p.pendingBytes += delta
+		p.pendingWire += delta
+		p.wireBytes += delta
+	}
+	p.maybeFlushLocked(ctx, false)
+}
+
 func (p *streamProgressReporter) flushFinal(ctx context.Context) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.finalized {
+		return
+	}
+	p.finalized = true
 	curDone := p.reportedBytes + p.pendingBytes
 	if p.totalBytes > curDone {
 		missing := p.totalBytes - curDone
@@ -186,7 +253,13 @@ func (p *streamProgressReporter) flushFinal(ctx context.Context) {
 		p.pendingWire += missing
 		p.wireBytes += missing
 	}
-	if p.pendingBytes > 0 || !p.emittedInit || (p.totalBytes > 0 && p.reportedBytes < p.totalBytes) {
+	if p.totalBytes == 0 {
+		if p.dirProg == nil || !p.emittedInit {
+			p.maybeFlushLocked(ctx, true)
+		}
+		return
+	}
+	if p.pendingBytes > 0 || !p.emittedInit || p.reportedBytes < p.totalBytes {
 		p.maybeFlushLocked(ctx, true)
 	}
 }
@@ -198,23 +271,38 @@ func (p *streamProgressReporter) logicalChunks() int64 {
 }
 
 func (p *streamProgressReporter) maybeFlushLocked(ctx context.Context, force bool) {
-	curDone := p.reportedBytes + p.pendingBytes
-	if p.totalBytes > 0 {
-		curDone = min(curDone, p.totalBytes)
+	maxFlush := p.pendingBytes
+	if !force && p.totalBytes > 0 {
+		capDone := p.totalBytes - 1
+		if p.reportedBytes >= capDone {
+			return
+		}
+		maxFlush = min(p.pendingBytes, capDone-p.reportedBytes)
+		if maxFlush <= 0 {
+			return
+		}
 	}
 	now := p.nowLocked()
-	isFinal := p.totalBytes > 0 && curDone >= p.totalBytes
-	timeReady := p.lastEmitAt.IsZero() || (!now.IsZero() && now.Sub(p.lastEmitAt) >= streamProgressMinInterval)
-	bytesReady := p.pendingBytes >= streamProgressMinBytes
-	if !force && !isFinal && !timeReady && !bytesReady {
-		return
+	if !force && p.throttle {
+		reachedCap := p.totalBytes > 0 && p.reportedBytes+p.pendingBytes >= p.totalBytes
+		timeReady := p.lastEmitAt.IsZero() || (!now.IsZero() && now.Sub(p.lastEmitAt) >= streamProgressMinInterval)
+		bytesReady := p.pendingBytes >= streamProgressMinBytes
+		if !reachedCap && !timeReady && !bytesReady {
+			return
+		}
 	}
-	flushBytes := p.pendingBytes
-	flushWire := p.pendingWire
+	flushBytes := maxFlush
+	nonWire := p.pendingBytes - p.pendingWire
+	flushWire := max(flushBytes-nonWire, 0)
 	p.reportedBytes += flushBytes
-	p.pendingBytes = 0
-	p.pendingWire = 0
-	targetChunks := logicalChunkCount(p.wireBytes, p.chunkSize)
+	p.pendingBytes -= flushBytes
+	p.pendingWire -= flushWire
+	p.emittedInit = true
+
+	targetChunks := p.explicitChunks
+	if p.throttle {
+		targetChunks = logicalChunkCount(p.wireBytes, p.chunkSize)
+	}
 	deltaChunks := max(targetChunks-p.reportedChunks, 0)
 	p.reportedChunks += deltaChunks
 	p.lastEmitAt = now
@@ -248,9 +336,9 @@ func TryStreamUploadPipelined(
 	}
 	maxInFlight := resolveStreamMaxInFlight(p.MaxInFlight, p.Concurrency, p.DirProgress != nil)
 	exclusiveCreate := p.ExclusiveCreate && !p.Resume && resumeOffset == 0
-	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, size, p.ChunkSize, p.StartedAt, "uploading")
+	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, size, p.ChunkSize, p.StartedAt, "uploading", true)
 	if size == 0 {
-		return uploadZeroBytePipelined(ctx, rfs, prfs, prog, p.StagePath, maxInFlight, exclusiveCreate)
+		return uploadZeroBytePipelined(ctx, rfs, prfs, prog, p.StagePath, maxInFlight, exclusiveCreate, p.Committer)
 	}
 	prog.emitInitial(ctx, 0)
 	hasher := sha256.New()
@@ -265,7 +353,7 @@ func TryStreamUploadPipelined(
 			return algebraic.Zero[security.Digest](), verifiedOffset, 0, true, vErr
 		}
 		if verifiedOffset == size {
-			prog.flushFinal(ctx)
+			finishOrDeferProgress(ctx, prog, p.Committer)
 			return DigestFromHash(hasher), verifiedOffset, 0, true, nil
 		}
 	}
@@ -295,7 +383,7 @@ func TryStreamUploadPipelined(
 			domi18n.Int64("actual", cntHash.n),
 		)
 	}
-	prog.flushFinal(ctx)
+	finishOrDeferProgress(ctx, prog, p.Committer)
 	return DigestFromHash(hasher), verifiedOffset, logicalChunkCount(rem, p.ChunkSize), true, nil
 }
 
@@ -329,6 +417,7 @@ func uploadZeroBytePipelined(
 	stagePath pathalg.RemotePath,
 	maxInFlight int,
 	exclusiveCreate bool,
+	committer *ProgressCommitter,
 ) (security.Digest, int64, int64, bool, error) {
 	prog.emitInitial(ctx, 0)
 	if !exclusiveCreate {
@@ -341,6 +430,7 @@ func uploadZeroBytePipelined(
 	if err != nil {
 		return algebraic.Zero[security.Digest](), 0, 0, true, err
 	}
+	finishOrDeferProgress(ctx, prog, committer)
 	return security.DigestBytes(nil), 0, 0, true, nil
 }
 
@@ -553,9 +643,9 @@ func TryStreamDownloadPipelined(
 		return 0, algebraic.Zero[security.Digest](), false, true, err
 	}
 	stagePerm := SanitizeLocalDownloadPerm(p.RemotePerm)
-	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionDownload, p.FilePath, fileSize, p.ChunkSize, p.StartedAt, "downloading")
+	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionDownload, p.FilePath, fileSize, p.ChunkSize, p.StartedAt, "downloading", true)
 	if fileSize <= resumeOffset {
-		return finishZeroRemainingDownload(ctx, root, sw, prog, stageDest, fileSize, stagePerm)
+		return finishZeroRemainingDownload(ctx, root, sw, prog, stageDest, fileSize, stagePerm, p.Committer)
 	}
 	prog.emitInitial(ctx, resumeOffset)
 	want := fileSize - resumeOffset
@@ -580,7 +670,7 @@ func TryStreamDownloadPipelined(
 	if wErr != nil {
 		return 0, algebraic.Zero[security.Digest](), false, true, wErr
 	}
-	prog.flushFinal(ctx)
+	finishOrDeferProgress(ctx, prog, p.Committer)
 	chunksN = logicalChunkCount(want, p.ChunkSize)
 	if hasher != nil {
 		return chunksN, DigestFromHash(hasher), true, true, nil
@@ -611,6 +701,7 @@ func finishZeroRemainingDownload(
 	stageDest pathalg.LocalRootedDest,
 	fileSize int64,
 	stagePerm fs.FileMode,
+	committer *ProgressCommitter,
 ) (int64, security.Digest, bool, bool, error) {
 	if fileSize == 0 {
 		prog.emitInitial(ctx, 0)
@@ -618,9 +709,11 @@ func finishZeroRemainingDownload(
 		if err := sw.WithStagedFileWriter(stageDest, 0, stagePerm, func(io.Writer) error { return nil }); err != nil {
 			return 0, algebraic.Zero[security.Digest](), false, true, err
 		}
+		finishOrDeferProgress(ctx, prog, committer)
 		return 0, security.DigestBytes(nil), true, true, nil
 	}
 	prog.emitInitial(ctx, fileSize)
+	finishOrDeferProgress(ctx, prog, committer)
 	return 0, algebraic.Zero[security.Digest](), false, true, nil
 }
 

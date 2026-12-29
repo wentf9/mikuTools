@@ -113,6 +113,8 @@ type pipeSFTPServer struct {
 	failRenameOnce atomic.Bool
 	failReadAfter  atomic.Int64 // >0: fail read when offset >= value
 	gateFirstData  atomic.Pointer[chan struct{}]
+	onFsyncWait    atomic.Pointer[func()]
+	onRenameWait   atomic.Pointer[func()]
 }
 
 func newPipeSFTPServer() *pipeSFTPServer {
@@ -208,15 +210,39 @@ func (s *pipeSFTPServer) serve(rw io.ReadWriteCloser) {
 		if err != nil || len(body) < 4 {
 			return
 		}
-		if pt == tpFxpWrite || pt == tpFxpRead {
-			if chPtr := s.gateFirstData.Load(); chPtr != nil {
-				<-*chPtr
-			}
-		}
+		s.waitPacketHook(pt, body[4:])
 		reqID := binary.BigEndian.Uint32(body[:4])
 		rt, rb := s.dispatch(pt, reqID, body[4:])
 		if err := writePipePkt(rw, rt, rb); err != nil {
 			return
+		}
+	}
+}
+
+func (s *pipeSFTPServer) waitPacketHook(pt byte, payload []byte) {
+	switch pt {
+	case tpFxpWrite, tpFxpRead:
+		if chPtr := s.gateFirstData.Load(); chPtr != nil {
+			<-*chPtr
+		}
+	case tpFxpRename:
+		if fnPtr := s.onRenameWait.Load(); fnPtr != nil {
+			(*fnPtr)()
+		}
+	case tpFxpExtended:
+		extName, _, ok := readPipeStr(payload)
+		if !ok {
+			return
+		}
+		switch extName {
+		case "fsync@openssh.com":
+			if fnPtr := s.onFsyncWait.Load(); fnPtr != nil {
+				(*fnPtr)()
+			}
+		case "posix-rename@openssh.com":
+			if fnPtr := s.onRenameWait.Load(); fnPtr != nil {
+				(*fnPtr)()
+			}
 		}
 	}
 }
@@ -913,6 +939,185 @@ func TestTransferPipeline_RealSFTPAndOSFS_EndToEnd(t *testing.T) {
 	t.Run("resume_upload_and_download_match_and_tampered_prefix_rollback", func(t *testing.T) {
 		assertRealResumeUploadAndDownload(t, ctx, rig)
 	})
+	t.Run("post_commit_100_percent_deferred_across_real_sftp_fsync_and_rename", func(t *testing.T) {
+		assertRealSFTPPostCommitProgress(t, ctx, rig)
+	})
+}
+
+func assertRealSFTPPostCommitProgress(t *testing.T, ctx context.Context, rig *realTransferE2ERig) {
+	t.Helper()
+	payload := makeDeterministicE2EPayload(600*1024+99, 17)
+	wantTotal := uint64(len(payload))
+	wantDig := security.DigestBytes(payload)
+	rig.writeLocalFile(t, "post_commit_src.bin", payload)
+	src, err := transfer.NewScopedUploadSource(rig.localRoot, mustE2ELocalDest(t, "post_commit_src.bin"))
+	if err != nil {
+		t.Fatalf("NewScopedUploadSource: %v", err)
+	}
+
+	assertRealSFTPPutDeferredUntilRename(t, ctx, rig, src, wantTotal, wantDig)
+	assertRealSFTPFailureNeverEmits100(t, ctx, rig, src, wantTotal)
+}
+
+type e2eProgressTracker struct {
+	mu                  sync.Mutex
+	maxSeen             uint64
+	seen100BeforeRename bool
+	renameReleased      atomic.Bool
+}
+
+func (tr *e2eProgressTracker) observe(tp *events.TransferProgressEvent, wantTotal uint64) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tp.BytesTransferred() > tr.maxSeen {
+		tr.maxSeen = tp.BytesTransferred()
+	}
+	if tp.BytesTransferred() >= wantTotal && !tr.renameReleased.Load() {
+		tr.seen100BeforeRename = true
+	}
+}
+
+func (tr *e2eProgressTracker) snapshotMax() uint64 {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.maxSeen
+}
+
+func assertRealSFTPPutDeferredUntilRename(t *testing.T, ctx context.Context, rig *realTransferE2ERig, src transfer.LocalUploadSource, wantTotal uint64, wantDig security.Digest) {
+	t.Helper()
+	fsyncEntered, releaseFsync := make(chan struct{}), make(chan struct{})
+	renameEntered, releaseRename := make(chan struct{}), make(chan struct{})
+	var fsyncOnce, renameOnce, relFsyncOnce, relRenameOnce sync.Once
+	fsyncHook := func() { fsyncOnce.Do(func() { close(fsyncEntered) }); <-releaseFsync }
+	renameHook := func() { renameOnce.Do(func() { close(renameEntered) }); <-releaseRename }
+	rig.srv.onFsyncWait.Store(&fsyncHook)
+	rig.srv.onRenameWait.Store(&renameHook)
+	defer func() {
+		relFsyncOnce.Do(func() { close(releaseFsync) })
+		relRenameOnce.Do(func() { close(releaseRename) })
+		rig.srv.onFsyncWait.Store(nil)
+		rig.srv.onRenameWait.Store(nil)
+	}()
+
+	tid, _ := security.ParseTraceID("trace-post-commit-e2e")
+	opID, _ := security.ParseOperationID("1122334455667788")
+	stream, err := events.NewOperationStream(events.OperationStreamConfig{TraceID: tid, OperationID: opID, OperationBuffer: 512})
+	if err != nil {
+		t.Fatalf("NewOperationStream: %v", err)
+	}
+	var tracker e2eProgressTracker
+	tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	runErr := conc.RunWait(tCtx, func(wCtx context.Context, n *conc.Nursery) error {
+		if gErr := n.Go(func(c context.Context) error {
+			return consumeE2EProgress(c, stream, &tracker, wantTotal)
+		}); gErr != nil {
+			return gErr
+		}
+		if gErr := n.Go(func(c context.Context) error {
+			defer func() {
+				relFsyncOnce.Do(func() { close(releaseFsync) })
+				relRenameOnce.Do(func() { close(releaseRename) })
+			}()
+			return gateFsyncAndRenameProgress(t, c, &tracker, wantTotal, fsyncEntered, renameEntered,
+				func() { relFsyncOnce.Do(func() { close(releaseFsync) }) },
+				func() { relRenameOnce.Do(func() { close(releaseRename) }) })
+		}); gErr != nil {
+			return gErr
+		}
+		_, uErr := rig.svc.SCPUpload(wCtx, transfer.SCPUploadRequest{
+			CallBase: rig.callBase(stream), Source: src, RemoteDest: mustE2ERemote(t, "/post_commit.bin"),
+			ChunkSize: 256 << 10, Concurrency: 4, ExpectedDigest: algebraic.Some(wantDig),
+		})
+		return uErr
+	})
+	if runErr != nil {
+		t.Fatalf("real SFTP PUT post-commit test failed: %v", runErr)
+	}
+	if tracker.seen100BeforeRename || tracker.snapshotMax() != wantTotal {
+		t.Fatalf("real SFTP PUT progress mismatch: seen100BeforeRename=%v maxSeen=%d want=%d",
+			tracker.seen100BeforeRename, tracker.snapshotMax(), wantTotal)
+	}
+}
+
+func consumeE2EProgress(ctx context.Context, stream *events.OperationStream, tracker *e2eProgressTracker, wantTotal uint64) error {
+	for {
+		ev, ok, nErr := stream.Next(ctx)
+		if nErr != nil || !ok {
+			return nErr
+		}
+		if tp, isTP := ev.(*events.TransferProgressEvent); isTP {
+			tracker.observe(tp, wantTotal)
+		}
+	}
+}
+
+func gateFsyncAndRenameProgress(
+	t *testing.T, ctx context.Context, tracker *e2eProgressTracker, wantTotal uint64,
+	fsyncEntered, renameEntered <-chan struct{}, releaseFsync, releaseRename func(),
+) error {
+	t.Helper()
+	select {
+	case <-fsyncEntered:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if got := tracker.snapshotMax(); got >= wantTotal {
+		t.Errorf("real SFTP PUT emitted 100%% (%d/%d) before fsync@openssh.com completed", got, wantTotal)
+	}
+	releaseFsync()
+
+	select {
+	case <-renameEntered:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if got := tracker.snapshotMax(); got >= wantTotal {
+		t.Errorf("real SFTP PUT emitted 100%% (%d/%d) before RenameAtomic completed", got, wantTotal)
+	}
+	tracker.renameReleased.Store(true)
+	releaseRename()
+	return nil
+}
+
+func assertRealSFTPFailureNeverEmits100(t *testing.T, ctx context.Context, rig *realTransferE2ERig, src transfer.LocalUploadSource, wantTotal uint64) {
+	t.Helper()
+	rig.srv.failRenameOnce.Store(true)
+	failProg, failErr := runWithCollectedProgress(t, ctx, rig.srv, func(c context.Context, st *events.OperationStream) error {
+		_, uErr := rig.svc.SCPUpload(c, transfer.SCPUploadRequest{
+			CallBase: rig.callBase(st), Source: src, RemoteDest: mustE2ERemote(t, "/post_commit_fail.bin"),
+			ChunkSize: 256 << 10, Concurrency: 4,
+		})
+		return uErr
+	})
+	if failErr == nil {
+		t.Fatalf("expected RenameAtomic failure")
+	}
+	assertNoE2E100(t, "real SFTP PUT rename failure", failProg, wantTotal)
+
+	badDig := security.DigestBytes([]byte("bad-digest"))
+	dlFailProg, dlFailErr := runWithCollectedProgress(t, ctx, rig.srv, func(c context.Context, st *events.OperationStream) error {
+		_, dErr := rig.svc.SCPDownload(c, transfer.SCPDownloadRequest{
+			CallBase: rig.callBase(st), RemoteSource: mustE2ERemote(t, "/post_commit.bin"),
+			LocalRoot: rig.localRoot, LocalDest: mustE2ELocalDest(t, "post_commit_bad_dl.bin"),
+			ChunkSize: 256 << 10, Concurrency: 4, ExpectedDigest: algebraic.Some(badDig),
+		})
+		return dErr
+	})
+	if !errors.Is(dlFailErr, transfer.ErrDigestMismatch) {
+		t.Fatalf("expected ErrDigestMismatch on real GET, got %v", dlFailErr)
+	}
+	assertNoE2E100(t, "real GET digest failure", dlFailProg, wantTotal)
+}
+
+func assertNoE2E100(t *testing.T, label string, evs []*events.TransferProgressEvent, wantTotal uint64) {
+	t.Helper()
+	for i, ev := range evs {
+		if ev.BytesTransferred() >= wantTotal {
+			t.Fatalf("%s emitted premature 100%% at event[%d]: %d/%d", label, i, ev.BytesTransferred(), wantTotal)
+		}
+	}
 }
 
 func assertRealSingleFileUploadDownload(t *testing.T, ctx context.Context, rig *realTransferE2ERig) {

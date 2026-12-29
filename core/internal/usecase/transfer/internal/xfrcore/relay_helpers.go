@@ -355,7 +355,8 @@ func StreamRemoteToRemoteFile(
 			_ = dstRFS.Remove(context.WithoutCancel(ctx), p.StagePath)
 		}
 	}()
-	digest, err := pumpRemoteChunks(ctx, srcRFS, dstRFS, emitter, p)
+	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, p.Size, p.ChunkSize, p.StartedAt, "relay", false)
+	digest, err := pumpRemoteChunks(ctx, srcRFS, dstRFS, prog, p)
 	if err != nil {
 		return algebraic.Zero[security.Digest](), false, err
 	}
@@ -385,24 +386,22 @@ func StreamRemoteToRemoteFile(
 	}
 	preserved, err := commitRelayStage(ctx, dstRFS, p)
 	committed = err == nil
+	if err == nil {
+		prog.flushFinal(ctx)
+	}
 	return digest, preserved, wrapRelayErr(p.WrapDstErr, err)
 }
 
-func pumpRemoteChunks(ctx context.Context, srcRFS, dstRFS ports.RemoteFSPort, emitter *Emitter, p RelayFileStreamParams) (security.Digest, error) {
+func pumpRemoteChunks(ctx context.Context, srcRFS, dstRFS ports.RemoteFSPort, prog *streamProgressReporter, p RelayFileStreamParams) (security.Digest, error) {
 	h := sha256.New()
+	prog.emitInitial(ctx, 0)
 	if p.Size == 0 {
 		if err := dstRFS.WriteChunk(ctx, p.StagePath, 0, bytes.NewReader(nil), 0); err != nil {
 			return algebraic.Zero[security.Digest](), wrapRelayErr(p.WrapDstErr, err)
 		}
-		if p.DirProgress == nil {
-			emitter.EmitProgress(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, 0, 0, p.StartedAt, "relay")
-		}
 		return DigestFromHash(h), nil
 	}
-	if p.DirProgress == nil {
-		emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, uint64(p.Size), 0, 0, p.StartedAt, "relay")
-	}
-	var offset, chunks int64
+	var offset int64
 	for offset < p.Size {
 		if err := ctx.Err(); err != nil {
 			return algebraic.Zero[security.Digest](), err
@@ -418,12 +417,7 @@ func pumpRemoteChunks(ctx context.Context, srcRFS, dstRFS ports.RemoteFSPort, em
 		}
 		_, _ = h.Write(data)
 		offset += n
-		chunks++
-		if p.DirProgress != nil {
-			p.DirProgress.AddBytes(ctx, emitter, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, n, uint64(offset), uint64(p.Size), 1, p.StartedAt, "relay")
-		} else {
-			emitter.EmitProgress(ctx, p.TransferID, fsm.TransferDirectionUpload, uint64(offset), uint64(p.Size), uint64(chunks), p.StartedAt, "relay")
-		}
+		prog.addChunkBytes(ctx, n, 1)
 	}
 	return DigestFromHash(h), nil
 }

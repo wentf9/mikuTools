@@ -104,10 +104,12 @@ func UploadFromBoundedReader(
 			_ = rfs.Remove(context.WithoutCancel(ctx), p.StagePath)
 		}
 	}()
+	var commitProg xfrcore.ProgressCommitter
 	digest, verifiedResumed, chunksUploaded, err := xfrcore.StreamUploadChunks(ctx, rfs, emitter, r, size, resumeOffset, xfrcore.UploadChunkParams{
 		StagePath: p.StagePath, ChunkSize: p.ChunkSize, Concurrency: p.Concurrency, MaxInFlight: p.MaxInFlight,
 		Resume: p.Resume, ExclusiveCreate: !p.Resume,
 		TransferID: p.TransferID, StartedAt: p.StartedAt, DirProgress: p.DirProgress, FilePath: p.FilePath,
+		Committer: &commitProg,
 	})
 	if err != nil {
 		return UploadSummary{}, err
@@ -127,6 +129,7 @@ func UploadFromBoundedReader(
 	if err != nil {
 		return UploadSummary{}, err
 	}
+	commitProg.Commit(ctx)
 	return UploadSummary{
 		RemotePath: p.FinalDest, FilesUploaded: 1, BytesTransferred: size,
 		ResumedBytes: verifiedResumed, ChunksTransferred: chunksUploaded, Digest: digest, ModTimePreserved: preserved,

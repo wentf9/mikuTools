@@ -36,6 +36,7 @@ type UploadChunkParams struct {
 	StartedAt       time.Time
 	DirProgress     *DirProgress
 	FilePath        string
+	Committer       *ProgressCommitter
 }
 
 type DownloadChunkParams struct {
@@ -48,6 +49,7 @@ type DownloadChunkParams struct {
 	StartedAt    time.Time
 	DirProgress  *DirProgress
 	FilePath     string
+	Committer    *ProgressCommitter
 }
 
 func StreamUploadChunks(
@@ -65,47 +67,49 @@ func StreamUploadChunks(
 	if dig, resumed, chunks, handled, err := TryStreamUploadPipelined(ctx, rfs, emitter, r, size, resumeOffset, p); handled {
 		return dig, resumed, chunks, err
 	}
+	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, size, p.ChunkSize, p.StartedAt, "uploading", false)
 	if size == 0 {
-		if p.DirProgress == nil {
-			emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, 0, 0, 0, p.StartedAt, "uploading")
-		}
+		prog.emitInitial(ctx, 0)
 		_ = rfs.Remove(ctx, p.StagePath)
-		return security.DigestBytes(nil), 0, 0, rfs.WriteChunk(ctx, p.StagePath, 0, bytes.NewReader(nil), 0)
+		if err := rfs.WriteChunk(ctx, p.StagePath, 0, bytes.NewReader(nil), 0); err != nil {
+			return algebraic.Zero[security.Digest](), 0, 0, err
+		}
+		finishOrDeferProgress(ctx, prog, p.Committer)
+		return security.DigestBytes(nil), 0, 0, nil
 	}
-	if p.DirProgress == nil {
-		emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionUpload, 0, uint64(size), 0, 0, p.StartedAt, "uploading")
-	}
+	prog.emitInitial(ctx, 0)
 	hasher, jobsCh := sha256.New(), make(chan chunkBuf, p.Concurrency)
-	var writtenBytes, chunksDone, verifiedResumed atomic.Int64
+	var chunksDone, verifiedResumed atomic.Int64
 	runErr := conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
 		for range p.Concurrency {
 			if err := n.Go(func(c context.Context) error {
-				return runUploadWorker(c, rfs, emitter, jobsCh, size, p, &writtenBytes, &chunksDone)
+				return runUploadWorker(c, rfs, prog, jobsCh, p, &chunksDone)
 			}); err != nil {
 				close(jobsCh)
 				return err
 			}
 		}
-		err := produceUploadJobs(wCtx, rfs, emitter, r, hasher, size, resumeOffset, p, jobsCh, &writtenBytes, &verifiedResumed)
+		err := produceUploadJobs(wCtx, rfs, prog, r, hasher, size, resumeOffset, p, jobsCh, &verifiedResumed)
 		close(jobsCh)
 		return err
 	})
 	if runErr != nil {
 		return algebraic.Zero[security.Digest](), verifiedResumed.Load(), chunksDone.Load(), runErr
 	}
+	finishOrDeferProgress(ctx, prog, p.Committer)
 	return DigestFromHash(hasher), verifiedResumed.Load(), chunksDone.Load(), nil
 }
 
 func produceUploadJobs(
 	ctx context.Context,
 	rfs ports.RemoteFSPort,
-	emitter *Emitter,
+	prog *streamProgressReporter,
 	r ports.BoundedReadHandle,
 	hasher io.Writer,
 	size, resumeOffset int64,
 	p UploadChunkParams,
 	jobsCh chan<- chunkBuf,
-	writtenBytes, verifiedResumed *atomic.Int64,
+	verifiedResumed *atomic.Int64,
 ) error {
 	for offset := int64(0); offset < size; offset += p.ChunkSize {
 		if err := ctx.Err(); err != nil {
@@ -118,9 +122,8 @@ func produceUploadJobs(
 		_, _ = hasher.Write(buf)
 		if n := int64(len(buf)); offset < resumeOffset {
 			if existing, err := remotecanon.ReadChunkExact(ctx, rfs, p.StagePath, offset, n); err == nil && bytes.Equal(existing, buf) {
-				done := writtenBytes.Add(n)
 				verifiedResumed.Add(n)
-				p.DirProgress.AddBytes(ctx, emitter, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, n, uint64(done), uint64(size), 0, p.StartedAt, "uploading")
+				prog.reportVerifiedResume(ctx, n)
 				continue
 			}
 		}
@@ -130,7 +133,8 @@ func produceUploadJobs(
 	}
 	return nil
 }
-func runUploadWorker(ctx context.Context, rfs ports.RemoteFSPort, emitter *Emitter, jobsCh <-chan chunkBuf, totalSize int64, p UploadChunkParams, writtenBytes, chunksDone *atomic.Int64) error {
+
+func runUploadWorker(ctx context.Context, rfs ports.RemoteFSPort, prog *streamProgressReporter, jobsCh <-chan chunkBuf, p UploadChunkParams, chunksDone *atomic.Int64) error {
 	for job := range jobsCh {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -139,12 +143,8 @@ func runUploadWorker(ctx context.Context, rfs ports.RemoteFSPort, emitter *Emitt
 		if err := rfs.WriteChunk(ctx, p.StagePath, job.offset, bytes.NewReader(job.data), n); err != nil {
 			return err
 		}
-		done, chunks := writtenBytes.Add(n), chunksDone.Add(1)
-		if p.DirProgress != nil {
-			p.DirProgress.AddBytes(ctx, emitter, p.TransferID, fsm.TransferDirectionUpload, p.FilePath, n, uint64(done), uint64(totalSize), 1, p.StartedAt, "uploading")
-		} else {
-			emitter.EmitProgress(ctx, p.TransferID, fsm.TransferDirectionUpload, uint64(done), uint64(totalSize), uint64(chunks), p.StartedAt, "uploading")
-		}
+		chunksDone.Add(1)
+		prog.addChunkBytes(ctx, n, 1)
 	}
 	return nil
 }
@@ -163,28 +163,27 @@ func StreamDownloadChunks(
 		return 0, domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonFieldPositive, domi18n.Str("field", "ChunkSize/Concurrency"))
 	}
 	stagePerm := SanitizeLocalDownloadPerm(p.RemotePerm)
+	prog := newStreamProgressReporter(emitter, p.DirProgress, p.TransferID, fsm.TransferDirectionDownload, p.FilePath, fileSize, p.ChunkSize, p.StartedAt, "downloading", false)
 	if fileSize <= resumeOffset {
 		if fileSize == 0 {
-			if p.DirProgress == nil {
-				emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionDownload, 0, 0, 0, 0, p.StartedAt, "downloading")
-			}
+			prog.emitInitial(ctx, 0)
 			_ = root.Remove(stageDest)
-			_, err := root.WriteChunk(stageDest, 0, bytes.NewReader(nil), 0, stagePerm)
-			return 0, err
+			if _, err := root.WriteChunk(stageDest, 0, bytes.NewReader(nil), 0, stagePerm); err != nil {
+				return 0, err
+			}
+			finishOrDeferProgress(ctx, prog, p.Committer)
+			return 0, nil
 		}
-		if p.DirProgress == nil {
-			emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionDownload, uint64(fileSize), uint64(fileSize), 0, 0, p.StartedAt, "downloading")
-		}
+		prog.emitInitial(ctx, fileSize)
+		finishOrDeferProgress(ctx, prog, p.Committer)
 		return 0, nil
 	}
-	if p.DirProgress == nil {
-		emitter.EmitProgressWithDelta(ctx, p.TransferID, fsm.TransferDirectionDownload, uint64(resumeOffset), uint64(fileSize), 0, 0, p.StartedAt, "downloading")
-	}
+	prog.emitInitial(ctx, resumeOffset)
 	rem := fileSize - resumeOffset
 	totalChunks := rem/p.ChunkSize + min(rem%p.ChunkSize, 1)
 	workers := int(min(int64(p.Concurrency), totalChunks))
 	slots, jobsCh, resultsCh := make(chan struct{}, workers), make(chan int64), make(chan chunkBuf, workers)
-	return totalChunks, conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
+	runErr := conc.RunWait(ctx, func(wCtx context.Context, n *conc.Nursery) error {
 		if err := n.Go(func(c context.Context) error { return dispatchDownloadJobs(c, totalChunks, slots, jobsCh) }); err != nil {
 			return err
 		}
@@ -195,8 +194,13 @@ func StreamDownloadChunks(
 				return err
 			}
 		}
-		return consumeOrderedChunks(wCtx, root, emitter, stageDest, stagePerm, resumeOffset, fileSize, totalChunks, p, slots, resultsCh)
+		return consumeOrderedChunks(wCtx, root, prog, stageDest, stagePerm, resumeOffset, totalChunks, slots, resultsCh)
 	})
+	if runErr != nil {
+		return totalChunks, runErr
+	}
+	finishOrDeferProgress(ctx, prog, p.Committer)
+	return totalChunks, nil
 }
 func dispatchDownloadJobs(ctx context.Context, totalChunks int64, slots chan<- struct{}, jobsCh chan<- int64) error {
 	defer close(jobsCh)
@@ -229,11 +233,10 @@ func runDownloadWorker(ctx context.Context, rfs ports.RemoteFSPort, p DownloadCh
 func consumeOrderedChunks(
 	ctx context.Context,
 	root ports.RootHandle,
-	emitter *Emitter,
+	prog *streamProgressReporter,
 	stageDest pathalg.LocalRootedDest,
 	stagePerm fs.FileMode,
-	resumeOffset, fileSize, totalChunks int64,
-	p DownloadChunkParams,
+	resumeOffset, totalChunks int64,
 	slots <-chan struct{},
 	resultsCh <-chan chunkBuf,
 ) error {
@@ -250,19 +253,11 @@ func consumeOrderedChunks(
 				}
 				nextOffset, writtenChunks = nextOffset+n, writtenChunks+1
 				<-slots
-				emitDownloadChunkProgress(ctx, emitter, p, n, nextOffset, fileSize, writtenChunks)
+				prog.addChunkBytes(ctx, n, 1)
 			}
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
 	return nil
-}
-
-func emitDownloadChunkProgress(ctx context.Context, emitter *Emitter, p DownloadChunkParams, delta, nextOffset, fileSize, writtenChunks int64) {
-	if p.DirProgress != nil {
-		p.DirProgress.AddBytes(ctx, emitter, p.TransferID, fsm.TransferDirectionDownload, p.FilePath, delta, uint64(nextOffset), uint64(fileSize), 1, p.StartedAt, "downloading")
-		return
-	}
-	emitter.EmitProgress(ctx, p.TransferID, fsm.TransferDirectionDownload, uint64(nextOffset), uint64(fileSize), uint64(writtenChunks), p.StartedAt, "downloading")
 }

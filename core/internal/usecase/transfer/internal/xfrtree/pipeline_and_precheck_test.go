@@ -197,6 +197,9 @@ type spyStreamingScopedFS struct {
 	stagedWriterCalls atomic.Int64
 	stagedReadCounts  sync.Map // map[string]*atomic.Int64
 	lastStageOffset   atomic.Int64
+	mu                sync.Mutex
+	onBeforeSync      func(dest pathalg.LocalRootedDest) error
+	onBeforeRename    func(oldDest, newDest pathalg.LocalRootedDest) error
 }
 
 func newSpyStreamingScopedFS(clk *sim.SimClock) *spyStreamingScopedFS {
@@ -279,6 +282,14 @@ func (h *spyStreamingRootHandle) WriteChunk(dest pathalg.LocalRootedDest, offset
 }
 
 func (h *spyStreamingRootHandle) Rename(oldDest, newDest pathalg.LocalRootedDest) error {
+	h.parent.mu.Lock()
+	hook := h.parent.onBeforeRename
+	h.parent.mu.Unlock()
+	if hook != nil {
+		if err := hook(oldDest, newDest); err != nil {
+			return err
+		}
+	}
 	return h.parent.inner.WithRoot(h.dir, func(root ports.RootHandle) error { return root.Rename(oldDest, newDest) })
 }
 
@@ -360,7 +371,16 @@ func (h *spyStreamingRootHandle) WithStagedFileWriter(dest pathalg.LocalRootedDe
 	}
 	curOff := offset
 	w := &rootChunkAdapterWriter{h: h, dest: dest, perm: perm, offset: &curOff}
-	return fn(w)
+	if err := fn(w); err != nil {
+		return err
+	}
+	h.parent.mu.Lock()
+	syncHook := h.parent.onBeforeSync
+	h.parent.mu.Unlock()
+	if syncHook != nil {
+		return syncHook(dest)
+	}
+	return nil
 }
 
 type rootChunkAdapterWriter struct {
@@ -1080,4 +1100,361 @@ func testStrictPathsFreshRootAuthorizesAll(t *testing.T) {
 	if _, lErr := rfs.SimRemoteFS.Lstat(ctx, mustTreeRemote(t, "/strict_fresh")); !errors.Is(lErr, ports.ErrNotFound) {
 		t.Fatalf("unauthorized StrictPaths upload must not create root dir, lstat=%v", lErr)
 	}
+}
+
+func popTreeProgress(t *testing.T, stream *events.OperationStream) []*events.TransferProgressEvent {
+	t.Helper()
+	var out []*events.TransferProgressEvent
+	for {
+		st := stream.Stats()
+		if st.BufferedOperations == 0 && st.PendingCoalescedKeys == 0 {
+			return out
+		}
+		ev, ok, err := stream.Next(context.Background())
+		if err != nil {
+			t.Fatalf("stream.Next: %v", err)
+		}
+		if !ok {
+			return out
+		}
+		if tp, isTP := ev.(*events.TransferProgressEvent); isTP {
+			out = append(out, tp)
+		}
+	}
+}
+
+func drainTreeProgress(t *testing.T, stream *events.OperationStream) []*events.TransferProgressEvent {
+	t.Helper()
+	stream.Close()
+	var out []*events.TransferProgressEvent
+	for {
+		ev, ok, err := stream.Next(context.Background())
+		if err != nil {
+			t.Fatalf("stream.Next: %v", err)
+		}
+		if !ok {
+			return out
+		}
+		if tp, isTP := ev.(*events.TransferProgressEvent); isTP {
+			out = append(out, tp)
+		}
+	}
+}
+
+func assertTreeNo100(t *testing.T, label string, evs []*events.TransferProgressEvent, total uint64) {
+	t.Helper()
+	for i, ev := range evs {
+		if total > 0 && ev.BytesTransferred() >= total {
+			t.Fatalf("%s: event[%d] prematurely emitted 100%% (%d/%d)", label, i, ev.BytesTransferred(), ev.TotalBytes())
+		}
+	}
+}
+
+func TestPostCommitProgress_SingleAndRecursive_GetPutAndFailures(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	t.Run("single_get_and_put_never_emit_100_before_rename_and_emit_after_commit", testSingleGetPutPostCommitProgress)
+	t.Run("single_get_and_put_failures_never_emit_100", testSingleGetPutFailureNeverEmits100)
+	t.Run("recursive_get_and_put_defer_100_until_last_file_commits_and_handle_zero_byte_files", testRecursiveGetPutPostCommitProgress)
+}
+
+func testSingleGetPutPostCommitProgress(t *testing.T) {
+	ctx := context.Background()
+	clk := sim.NewSimClock(sim.DefaultBaseTime())
+	rfs := newSpyPipelinedRemoteFS(clk)
+	sfs := newSpyStreamingScopedFS(clk)
+	localRoot := mustTreeLocalDir(t, "/work")
+	_ = sfs.EnsureRoot(localRoot, 0o700)
+	_ = rfs.MkdirAll(ctx, mustTreeRemote(t, "/dst"), 0o755)
+
+	payload := makeTreeBytes(20*1024+111, 9)
+	wantTotal := uint64(len(payload))
+	wantDig := security.DigestBytes(payload)
+
+	// PUT: verify NO 100% before RenameAtomic, and exact 100% after commit.
+	emPut, streamPut, opPut := newTreeEmitterAndStream(t, clk)
+	var prePut []*events.TransferProgressEvent
+	renameSeenPut := false
+	rfs.mu.Lock()
+	rfs.onBeforeRename = func(context.Context, pathalg.RemotePath, pathalg.RemotePath) error {
+		renameSeenPut = true
+		prePut = append(prePut, popTreeProgress(t, streamPut)...)
+		assertTreeNo100(t, "single PUT before RenameAtomic", prePut, wantTotal)
+		return nil
+	}
+	rfs.mu.Unlock()
+	rs, _ := ports.NewRemoteRenameSpec(ports.RemoteRenameSpecInput{})
+	if _, err := UploadFromBoundedReader(ctx, rfs, emPut, bytes.NewReader(payload), int64(len(payload)), SingleUploadParams{
+		FinalDest: mustTreeRemote(t, "/dst/put.bin"), StagePath: mustTreeRemote(t, "/dst/.stage-put.part"),
+		RenameSpec: rs, Perm: 0o644, ExpectedDigest: algebraic.Some(wantDig),
+		ChunkSize: 4096, Concurrency: 4, TransferID: opPut, StartedAt: clk.Now(),
+	}); err != nil {
+		t.Fatalf("UploadFromBoundedReader: %v", err)
+	}
+	if !renameSeenPut {
+		t.Fatalf("expected RenameAtomic hook to run on PUT")
+	}
+	postPut := drainTreeProgress(t, streamPut)
+	if len(postPut) != 1 || postPut[0].BytesTransferred() != wantTotal || postPut[0].TotalBytes() != wantTotal {
+		t.Fatalf("single PUT post-commit must emit 100%%, got %+v", postPut)
+	}
+
+	// GET: verify NO 100% at WithStagedFileWriter sync boundary NOR before root.Rename, and exact 100% after commit.
+	st, err := rfs.Lstat(ctx, mustTreeRemote(t, "/dst/put.bin"))
+	if err != nil {
+		t.Fatalf("Lstat: %v", err)
+	}
+	emGet, streamGet, opGet := newTreeEmitterAndStream(t, clk)
+	var preGet []*events.TransferProgressEvent
+	syncSeenGet, renameSeenGet := false, false
+	sfs.mu.Lock()
+	sfs.onBeforeSync = func(pathalg.LocalRootedDest) error {
+		syncSeenGet = true
+		preGet = append(preGet, popTreeProgress(t, streamGet)...)
+		assertTreeNo100(t, "single GET at sync boundary", preGet, wantTotal)
+		return nil
+	}
+	sfs.onBeforeRename = func(pathalg.LocalRootedDest, pathalg.LocalRootedDest) error {
+		renameSeenGet = true
+		preGet = append(preGet, popTreeProgress(t, streamGet)...)
+		assertTreeNo100(t, "single GET before root.Rename", preGet, wantTotal)
+		return nil
+	}
+	sfs.mu.Unlock()
+	if err := sfs.WithRoot(localRoot, func(root ports.RootHandle) error {
+		_, _, _, _, _, dErr := DownloadFileIntoRoot(ctx, rfs, root, emGet, SingleDownloadParams{
+			RemoteSource: mustTreeRemote(t, "/dst/put.bin"), RemoteStat: st, LocalDest: mustTreeLocalDest(t, "get.bin"),
+			ExpectedDigest: algebraic.Some(wantDig), ChunkSize: 4096, Concurrency: 4,
+			TransferID: opGet, StartedAt: clk.Now(), Entropy: sim.NewSeededRand(10),
+		})
+		return dErr
+	}); err != nil {
+		t.Fatalf("DownloadFileIntoRoot: %v", err)
+	}
+	if !syncSeenGet || !renameSeenGet {
+		t.Fatalf("expected sync (%v) and rename (%v) hooks to run on GET", syncSeenGet, renameSeenGet)
+	}
+	postGet := drainTreeProgress(t, streamGet)
+	if len(postGet) != 1 || postGet[0].BytesTransferred() != wantTotal || postGet[0].TotalBytes() != wantTotal {
+		t.Fatalf("single GET post-commit must emit 100%%, got %+v", postGet)
+	}
+}
+
+func testSingleGetPutFailureNeverEmits100(t *testing.T) {
+	ctx := context.Background()
+	clk := sim.NewSimClock(sim.DefaultBaseTime())
+	rfs := newSpyPipelinedRemoteFS(clk)
+	sfs := newSpyStreamingScopedFS(clk)
+	localRoot := mustTreeLocalDir(t, "/work")
+	_ = sfs.EnsureRoot(localRoot, 0o700)
+	_ = rfs.MkdirAll(ctx, mustTreeRemote(t, "/dst"), 0o755)
+
+	payload := makeTreeBytes(16*1024+33, 5)
+	wantTotal := uint64(len(payload))
+	badDig := security.DigestBytes([]byte("wrong-digest"))
+	rs, _ := ports.NewRemoteRenameSpec(ports.RemoteRenameSpecInput{})
+
+	// PUT ExpectedDigest failure -> NO 100%.
+	em1, st1, op1 := newTreeEmitterAndStream(t, clk)
+	if _, err := UploadFromBoundedReader(ctx, rfs, em1, bytes.NewReader(payload), int64(len(payload)), SingleUploadParams{
+		FinalDest: mustTreeRemote(t, "/dst/bad_dig.bin"), StagePath: mustTreeRemote(t, "/dst/.stage-bad-dig.part"),
+		RenameSpec: rs, Perm: 0o644, ExpectedDigest: algebraic.Some(badDig),
+		ChunkSize: 4096, Concurrency: 4, TransferID: op1, StartedAt: clk.Now(),
+	}); !errors.Is(err, xfrcore.ErrDigestMismatch) {
+		t.Fatalf("PUT ExpectedDigest = %v, want ErrDigestMismatch", err)
+	}
+	assertTreeNo100(t, "PUT digest mismatch", drainTreeProgress(t, st1), wantTotal)
+
+	// PUT RenameAtomic failure -> NO 100%.
+	em2, st2, op2 := newTreeEmitterAndStream(t, clk)
+	rfs.mu.Lock()
+	rfs.onBeforeRename = func(context.Context, pathalg.RemotePath, pathalg.RemotePath) error { return ports.ErrPermissionDenied }
+	rfs.mu.Unlock()
+	if _, err := UploadFromBoundedReader(ctx, rfs, em2, bytes.NewReader(payload), int64(len(payload)), SingleUploadParams{
+		FinalDest: mustTreeRemote(t, "/dst/bad_ren.bin"), StagePath: mustTreeRemote(t, "/dst/.stage-bad-ren.part"),
+		RenameSpec: rs, Perm: 0o644, ChunkSize: 4096, Concurrency: 4, TransferID: op2, StartedAt: clk.Now(),
+	}); !errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("PUT RenameAtomic = %v, want ErrPermissionDenied", err)
+	}
+	assertTreeNo100(t, "PUT rename failure", drainTreeProgress(t, st2), wantTotal)
+
+	// Seed remote file for GET failures.
+	rfs.mu.Lock()
+	rfs.onBeforeRename = nil
+	rfs.mu.Unlock()
+	remoteSrc := mustTreeRemote(t, "/dst/get_src.bin")
+	_ = rfs.WriteChunk(ctx, remoteSrc, 0, bytes.NewReader(payload), int64(len(payload)))
+	rStat, _ := rfs.Lstat(ctx, remoteSrc)
+
+	// GET ExpectedDigest failure -> NO 100%.
+	em3, st3, op3 := newTreeEmitterAndStream(t, clk)
+	if err := sfs.WithRoot(localRoot, func(root ports.RootHandle) error {
+		_, _, _, _, _, dErr := DownloadFileIntoRoot(ctx, rfs, root, em3, SingleDownloadParams{
+			RemoteSource: remoteSrc, RemoteStat: rStat, LocalDest: mustTreeLocalDest(t, "bad_dig.bin"),
+			ExpectedDigest: algebraic.Some(badDig), ChunkSize: 4096, Concurrency: 4,
+			TransferID: op3, StartedAt: clk.Now(), Entropy: sim.NewSeededRand(11),
+		})
+		return dErr
+	}); !errors.Is(err, xfrcore.ErrDigestMismatch) {
+		t.Fatalf("GET ExpectedDigest = %v, want ErrDigestMismatch", err)
+	}
+	assertTreeNo100(t, "GET digest mismatch", drainTreeProgress(t, st3), wantTotal)
+
+	// GET root.Rename failure -> NO 100%.
+	em4, st4, op4 := newTreeEmitterAndStream(t, clk)
+	sfs.mu.Lock()
+	sfs.onBeforeRename = func(pathalg.LocalRootedDest, pathalg.LocalRootedDest) error { return ports.ErrPermissionDenied }
+	sfs.mu.Unlock()
+	if err := sfs.WithRoot(localRoot, func(root ports.RootHandle) error {
+		_, _, _, _, _, dErr := DownloadFileIntoRoot(ctx, rfs, root, em4, SingleDownloadParams{
+			RemoteSource: remoteSrc, RemoteStat: rStat, LocalDest: mustTreeLocalDest(t, "bad_ren.bin"),
+			ChunkSize: 4096, Concurrency: 4, TransferID: op4, StartedAt: clk.Now(), Entropy: sim.NewSeededRand(12),
+		})
+		return dErr
+	}); !errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("GET Rename = %v, want ErrPermissionDenied", err)
+	}
+	assertTreeNo100(t, "GET rename failure", drainTreeProgress(t, st4), wantTotal)
+}
+
+func testRecursiveGetPutPostCommitProgress(t *testing.T) {
+	ctx := context.Background()
+	clk := sim.NewSimClock(sim.DefaultBaseTime())
+	rfs := newSpyPipelinedRemoteFS(clk)
+	sfs := newSpyStreamingScopedFS(clk)
+	localRoot := mustTreeLocalDir(t, "/work")
+	_ = sfs.EnsureRoot(localRoot, 0o700)
+
+	totalBytes, fileCount := seedMixedDirFixture(t, sfs, localRoot)
+	remoteRoot := assertRecursivePutPostCommit(t, ctx, clk, rfs, sfs, localRoot, totalBytes, fileCount)
+	assertRecursiveGetPostCommitAndFail(t, ctx, clk, rfs, sfs, localRoot, remoteRoot, totalBytes, fileCount)
+}
+
+func seedMixedDirFixture(t *testing.T, sfs *spyStreamingScopedFS, localRoot pathalg.LocalDir) (uint64, uint32) {
+	t.Helper()
+	files := []struct {
+		rel  string
+		data []byte
+	}{
+		{"mix/zero.bin", nil},
+		{"mix/one.bin", []byte{'z'}},
+		{"mix/a.bin", makeTreeBytes(9000, 1)},
+		{"mix/sub/b.bin", makeTreeBytes(13500, 2)},
+	}
+	var totalBytes uint64
+	if err := sfs.WithRoot(localRoot, func(root ports.RootHandle) error {
+		if err := root.MkdirAll(mustTreeLocalDest(t, "mix/sub"), 0o755); err != nil {
+			return err
+		}
+		for _, f := range files {
+			totalBytes += uint64(len(f.data))
+			if _, err := root.WriteChunk(mustTreeLocalDest(t, f.rel), 0, bytes.NewReader(f.data), int64(len(f.data)), 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed mixed dir: %v", err)
+	}
+	return totalBytes, uint32(len(files))
+}
+
+func assertDirNotCompleteBeforeRename(t *testing.T, label string, evs []*events.TransferProgressEvent, totalBytes uint64, fileCount uint32, nonEmpty bool) {
+	t.Helper()
+	for _, e := range evs {
+		if e.FilesCompleted() >= fileCount {
+			t.Errorf("%s reached FilesTotal before Rename", label)
+		}
+		if nonEmpty && e.BytesTransferred() >= totalBytes {
+			t.Errorf("%s reached TotalBytes (%d/%d) before non-empty Rename", label, e.BytesTransferred(), totalBytes)
+		}
+	}
+}
+
+func assertRecursivePutPostCommit(
+	t *testing.T, ctx context.Context, clk *sim.SimClock,
+	rfs *spyPipelinedRemoteFS, sfs *spyStreamingScopedFS, localRoot pathalg.LocalDir,
+	totalBytes uint64, fileCount uint32,
+) pathalg.RemotePath {
+	t.Helper()
+	dirP := makeDirUploadParams(t, localRoot, "mix", "/mix_remote", false, xfrcore.OverwriteForce)
+	dirP.StartedAt = clk.Now()
+	planned, err := PlanScopedRecursiveUpload(ctx, sfs, rfs, dirP)
+	if err != nil {
+		t.Fatalf("PlanScopedRecursiveUpload: %v", err)
+	}
+	emUp, stUp, opUp := newTreeEmitterAndStream(t, clk)
+	dirP.TransferID = opUp
+	var drainMu sync.Mutex
+	rfs.mu.Lock()
+	rfs.onBeforeRename = func(_ context.Context, _, newPath pathalg.RemotePath) error {
+		drainMu.Lock()
+		defer drainMu.Unlock()
+		assertDirNotCompleteBeforeRename(t, "recursive PUT "+newPath.String(), popTreeProgress(t, stUp), totalBytes, fileCount, newPath.String() != "/mix_remote/zero.bin")
+		return nil
+	}
+	rfs.mu.Unlock()
+	if _, err := ExecuteUploadDirectoryTree(ctx, sfs, rfs, emUp, planned.RootRemote, planned.Plan, dirP); err != nil {
+		t.Fatalf("ExecuteUploadDirectoryTree: %v", err)
+	}
+	finalUp := drainTreeProgress(t, stUp)
+	if len(finalUp) == 0 || finalUp[len(finalUp)-1].BytesTransferred() != totalBytes || finalUp[len(finalUp)-1].FilesCompleted() != fileCount {
+		t.Fatalf("recursive PUT must converge to exact %d bytes / %d files, got %+v", totalBytes, fileCount, finalUp)
+	}
+	return planned.RootRemote
+}
+
+func assertRecursiveGetPostCommitAndFail(
+	t *testing.T, ctx context.Context, clk *sim.SimClock,
+	rfs *spyPipelinedRemoteFS, sfs *spyStreamingScopedFS, localRoot pathalg.LocalDir,
+	remoteRoot pathalg.RemotePath, totalBytes uint64, fileCount uint32,
+) {
+	t.Helper()
+	rfs.mu.Lock()
+	rfs.onBeforeRename = nil
+	rfs.mu.Unlock()
+	rootStat, err := rfs.Lstat(ctx, remoteRoot)
+	if err != nil {
+		t.Fatalf("Lstat: %v", err)
+	}
+	emDl, stDl, opDl := newTreeEmitterAndStream(t, clk)
+	var drainMu sync.Mutex
+	sfs.mu.Lock()
+	sfs.onBeforeRename = func(_, newDest pathalg.LocalRootedDest) error {
+		drainMu.Lock()
+		defer drainMu.Unlock()
+		assertDirNotCompleteBeforeRename(t, "recursive GET "+newDest.String(), popTreeProgress(t, stDl), totalBytes, fileCount, newDest.Base() != "zero.bin")
+		return nil
+	}
+	sfs.mu.Unlock()
+	if _, err := DownloadDirectoryTree(ctx, sfs, rfs, emDl, rootStat, DirDownloadParams{
+		RemoteSource: remoteRoot, LocalRoot: localRoot, LocalDest: mustTreeLocalDest(t, "mix_dl"),
+		OverwritePolicy: xfrcore.OverwriteForce, SymlinkPolicy: pathalg.SymlinkReject,
+		ChunkSize: 4096, Concurrency: 4, MaxFiles: 64, MaxBytes: 1 << 20,
+		TransferID: opDl, StartedAt: clk.Now(), LocalFlavor: pathalg.LocalPathFlavorPOSIX, Entropy: sim.NewSeededRand(13),
+	}); err != nil {
+		t.Fatalf("DownloadDirectoryTree: %v", err)
+	}
+	finalDl := drainTreeProgress(t, stDl)
+	if len(finalDl) == 0 || finalDl[len(finalDl)-1].BytesTransferred() != totalBytes || finalDl[len(finalDl)-1].FilesCompleted() != fileCount {
+		t.Fatalf("recursive GET must converge to exact %d bytes / %d files, got %+v", totalBytes, fileCount, finalDl)
+	}
+
+	emDlFail, stDlFail, opDlFail := newTreeEmitterAndStream(t, clk)
+	sfs.mu.Lock()
+	sfs.onBeforeRename = func(_, newDest pathalg.LocalRootedDest) error {
+		if newDest.Base() == "b.bin" {
+			return ports.ErrPermissionDenied
+		}
+		return nil
+	}
+	sfs.mu.Unlock()
+	if _, err := DownloadDirectoryTree(ctx, sfs, rfs, emDlFail, rootStat, DirDownloadParams{
+		RemoteSource: remoteRoot, LocalRoot: localRoot, LocalDest: mustTreeLocalDest(t, "mix_dl_fail"),
+		OverwritePolicy: xfrcore.OverwriteForce, SymlinkPolicy: pathalg.SymlinkReject,
+		ChunkSize: 4096, Concurrency: 4, MaxFiles: 64, MaxBytes: 1 << 20,
+		TransferID: opDlFail, StartedAt: clk.Now(), LocalFlavor: pathalg.LocalPathFlavorPOSIX, Entropy: sim.NewSeededRand(14),
+	}); !errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("recursive GET rename fail = %v, want ErrPermissionDenied", err)
+	}
+	assertDirNotCompleteBeforeRename(t, "recursive GET rename failure", drainTreeProgress(t, stDlFail), totalBytes, fileCount, true)
 }

@@ -95,9 +95,11 @@ func DownloadFileIntoRoot(
 	}
 	committed, dropStage := false, false
 	defer func() { xfrcore.RemoveLocalIf(root, stageDest, (!committed && !p.Resume) || dropStage) }()
+	var commitProg xfrcore.ProgressCommitter
 	dlParams := xfrcore.DownloadChunkParams{
 		RemoteSource: p.RemoteSource, RemotePerm: st.Perm(), ChunkSize: p.ChunkSize, Concurrency: p.Concurrency,
 		MaxInFlight: p.MaxInFlight, TransferID: p.TransferID, StartedAt: p.StartedAt, DirProgress: p.DirProgress, FilePath: p.FilePath,
+		Committer: &commitProg,
 	}
 	var hasInlineDigest, handled bool
 	chunksN, dig, hasInlineDigest, handled, err = xfrcore.TryStreamDownloadPipelined(ctx, rfs, root, emitter, stageDest, fileSize, resumeOffset, dlParams)
@@ -131,6 +133,9 @@ func DownloadFileIntoRoot(
 	if mt := st.ModTime(); p.PreserveTimes && xfrcore.ValidRFC3339(mt) {
 		err = root.Chtimes(p.LocalDest, mt, mt)
 		modPres = err == nil
+	}
+	if err == nil {
+		commitProg.Commit(ctx)
 	}
 	return fileSize, resumeOffset, chunksN, dig, modPres, err
 }

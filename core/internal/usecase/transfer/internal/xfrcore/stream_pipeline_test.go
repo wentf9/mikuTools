@@ -70,6 +70,7 @@ type fakePipelinedRemoteFS struct {
 	skipUploadProgress    bool
 	skipDownloadProgress  bool
 	uploadErr             error
+	onBeforeUploadReturn  func() error
 	downloadErr           error
 	downloadTruncateBytes int64
 	downloadOverReport    int64
@@ -165,7 +166,16 @@ func (f *fakePipelinedRemoteFS) StreamUploadRange(
 	if length == 0 {
 		return f.WriteChunk(ctx, p, startOffset, bytes.NewReader(nil), 0)
 	}
-	return f.pumpUploadPackets(ctx, p, startOffset, r, length, opts.OnProgress, cfg)
+	if err := f.pumpUploadPackets(ctx, p, startOffset, r, length, opts.OnProgress, cfg); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	afterHook := f.onBeforeUploadReturn
+	f.mu.Unlock()
+	if afterHook != nil {
+		return afterHook()
+	}
+	return nil
 }
 
 func (f *fakePipelinedRemoteFS) pumpUploadPackets(
@@ -291,11 +301,12 @@ type stagedWriteCall struct {
 
 type fakeStreamingRootHandle struct {
 	ports.RootHandle
-	sfs       *sim.SimScopedRootFS
-	localRoot pathalg.LocalDir
-	mu        sync.Mutex
-	calls     []stagedWriteCall
-	syncErr   error
+	sfs        *sim.SimScopedRootFS
+	localRoot  pathalg.LocalDir
+	mu         sync.Mutex
+	calls      []stagedWriteCall
+	syncErr    error
+	onSyncHook func() error
 }
 
 type guardedRootWriter struct {
@@ -334,6 +345,7 @@ func (h *fakeStreamingRootHandle) WithStagedFileWriter(dest pathalg.LocalRootedD
 	h.mu.Lock()
 	h.calls = append(h.calls, stagedWriteCall{dest: dest, offset: offset, perm: perm})
 	syncErr := h.syncErr
+	syncHook := h.onSyncHook
 	h.mu.Unlock()
 
 	if offset < 0 || perm == 0 || perm != perm.Perm() {
@@ -357,6 +369,11 @@ func (h *fakeStreamingRootHandle) WithStagedFileWriter(dest pathalg.LocalRootedD
 	active.Store(false)
 	if err != nil {
 		return err
+	}
+	if syncHook != nil {
+		if hErr := syncHook(); hErr != nil {
+			return hErr
+		}
 	}
 	return syncErr
 }
@@ -1035,4 +1052,368 @@ func TestMaxInFlightBudgetResolution(t *testing.T) {
 	if got := logicalChunkCount(math.MaxInt64, 4096); got != (math.MaxInt64-1)/4096+1 {
 		t.Fatalf("logicalChunkCount(MaxInt64, 4096) = %d", got)
 	}
+}
+
+func assertNoFullProgress(t *testing.T, label string, evs []*events.TransferProgressEvent, total uint64) {
+	t.Helper()
+	for i, ev := range evs {
+		if total > 0 && ev.BytesTransferred() >= total {
+			t.Fatalf("%s: event[%d] prematurely reached 100%% (%d/%d)", label, i, ev.BytesTransferred(), ev.TotalBytes())
+		}
+	}
+}
+
+func TestStreamProgress_InStreamCappedBeforeSyncAndDeferredUntilCommit(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	t.Run("download_pipelined_caps_before_sync_and_defers_to_committer", testDownloadCappedBeforeSyncAndCommit)
+	t.Run("upload_pipelined_caps_before_fsync_and_defers_to_committer", testUploadCappedBeforeFsyncAndCommit)
+	t.Run("already_complete_resume_zero_and_one_byte_defer_100_until_commit", testResumeZeroAndOneByteDeferredCommit)
+	t.Run("relay_defers_100_until_after_hash_and_rename_and_suppresses_on_failure", testRelayDeferredCommitAndFailure)
+}
+
+func testDownloadCappedBeforeSyncAndCommit(t *testing.T) {
+	ctx, t0 := context.Background(), sim.DefaultBaseTime()
+	clk, prfs, sfs, localRoot := prepareDownloadTestEnv(t, t0)
+	prfs.downloadPacketSize = 32 << 10
+	prfs.advancePerPacket = 10 * time.Millisecond
+
+	payload := makeDeterministicBytes(600*1024 + 77)
+	remoteSrc := mustParseRemote(t, "/pub/sync_cap.bin")
+	if err := prfs.WriteChunk(ctx, remoteSrc, 0, bytes.NewReader(payload), int64(len(payload))); err != nil {
+		t.Fatalf("seed remote: %v", err)
+	}
+	wantTotal := uint64(len(payload))
+
+	// Case 1: Sync error after all bytes received must NEVER emit 100%.
+	emErr, streamErr, opErr := mustTestEmitter(t, clk)
+	var preSyncEvs []*events.TransferProgressEvent
+	prfs.onStep = func() { preSyncEvs = append(preSyncEvs, popAvailableProgress(t, streamErr)...) }
+	swErr := &fakeStreamingRootHandle{
+		sfs: sfs, localRoot: localRoot,
+		onSyncHook: func() error {
+			preSyncEvs = append(preSyncEvs, popAvailableProgress(t, streamErr)...)
+			assertNoFullProgress(t, "download before sync error", preSyncEvs, wantTotal)
+			return ports.ErrPermissionDenied
+		},
+	}
+	var commitErr ProgressCommitter
+	_, _, _, handled, err := TryStreamDownloadPipelined(ctx, prfs, swErr, emErr, mustParseLocalDest(t, ".sync-err.part"), int64(len(payload)), 0, DownloadChunkParams{
+		RemoteSource: remoteSrc, RemotePerm: 0o600, ChunkSize: 256 << 10, Concurrency: 4,
+		TransferID: opErr, StartedAt: t0, Committer: &commitErr,
+	})
+	if !handled || !errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied on sync, got handled=%v err=%v", handled, err)
+	}
+	commitErr.Commit(ctx) // must be a no-op since transfer failed
+	allErrEvs := append(preSyncEvs, drainProgressEvents(t, streamErr)...)
+	assertNoFullProgress(t, "download sync failure total stream", allErrEvs, wantTotal)
+
+	// Case 2: Sync succeeds with Committer -> still capped at total-1 until Commit(ctx), and Commit is idempotent.
+	emOK, streamOK, opOK := mustTestEmitter(t, clk)
+	var okEvs []*events.TransferProgressEvent
+	prfs.onStep = func() { okEvs = append(okEvs, popAvailableProgress(t, streamOK)...) }
+	var maxAtSync uint64
+	swOK := &fakeStreamingRootHandle{
+		sfs: sfs, localRoot: localRoot,
+		onSyncHook: func() error {
+			okEvs = append(okEvs, popAvailableProgress(t, streamOK)...)
+			assertNoFullProgress(t, "download at sync boundary", okEvs, wantTotal)
+			for _, e := range okEvs {
+				maxAtSync = max(maxAtSync, e.BytesTransferred())
+			}
+			return nil
+		},
+	}
+	var commitOK ProgressCommitter
+	_, _, _, handled, err = TryStreamDownloadPipelined(ctx, prfs, swOK, emOK, mustParseLocalDest(t, ".sync-ok.part"), int64(len(payload)), 0, DownloadChunkParams{
+		RemoteSource: remoteSrc, RemotePerm: 0o600, ChunkSize: 256 << 10, Concurrency: 4,
+		TransferID: opOK, StartedAt: t0, Committer: &commitOK,
+	})
+	if err != nil || !handled {
+		t.Fatalf("download with committer failed: handled=%v err=%v", handled, err)
+	}
+	if maxAtSync != wantTotal-1 {
+		t.Fatalf("max progress at sync boundary = %d, want %d (total-1)", maxAtSync, wantTotal-1)
+	}
+	okEvs = append(okEvs, popAvailableProgress(t, streamOK)...)
+	assertNoFullProgress(t, "download before Commit(ctx)", okEvs, wantTotal)
+
+	commitOK.Commit(ctx)
+	afterCommit := popAvailableProgress(t, streamOK)
+	if len(afterCommit) != 1 || afterCommit[0].BytesTransferred() != wantTotal || afterCommit[0].TotalBytes() != wantTotal {
+		t.Fatalf("Commit(ctx) must emit exact single 100%% frame, got %d events", len(afterCommit))
+	}
+	commitOK.Commit(ctx) // idempotent no-op
+	if extra := drainProgressEvents(t, streamOK); len(extra) != 0 {
+		t.Fatalf("second Commit(ctx) must be a no-op, got %d extra events", len(extra))
+	}
+}
+
+func testUploadCappedBeforeFsyncAndCommit(t *testing.T) {
+	ctx, t0 := context.Background(), sim.DefaultBaseTime()
+	clk := sim.NewSimClock(t0)
+	prfs := newFakePipelinedRemoteFS(clk)
+	prfs.uploadPacketSize = 32 << 10
+	prfs.advancePerPacket = 10 * time.Millisecond
+	_ = prfs.MkdirAll(ctx, mustParseRemote(t, "/srv"), 0o755)
+
+	payload := makeDeterministicBytes(600*1024 + 55)
+	wantTotal := uint64(len(payload))
+
+	// Case 1: fsync error after last write packet must NEVER emit 100%.
+	emErr, streamErr, opErr := mustTestEmitter(t, clk)
+	var preFsyncEvs []*events.TransferProgressEvent
+	prfs.onStep = func() { preFsyncEvs = append(preFsyncEvs, popAvailableProgress(t, streamErr)...) }
+	prfs.onBeforeUploadReturn = func() error {
+		preFsyncEvs = append(preFsyncEvs, popAvailableProgress(t, streamErr)...)
+		assertNoFullProgress(t, "upload before fsync error", preFsyncEvs, wantTotal)
+		return ports.ErrPermissionDenied
+	}
+	var commitErr ProgressCommitter
+	_, _, _, handled, err := TryStreamUploadPipelined(ctx, prfs, emErr, bytes.NewReader(payload), int64(len(payload)), 0, UploadChunkParams{
+		StagePath: mustParseRemote(t, "/srv/.up-fsync-err.part"), ChunkSize: 256 << 10, Concurrency: 4,
+		TransferID: opErr, StartedAt: t0, Committer: &commitErr,
+	})
+	if !handled || !errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("expected ErrPermissionDenied on fsync, got handled=%v err=%v", handled, err)
+	}
+	commitErr.Commit(ctx)
+	allErrEvs := append(preFsyncEvs, drainProgressEvents(t, streamErr)...)
+	assertNoFullProgress(t, "upload fsync failure total stream", allErrEvs, wantTotal)
+
+	// Case 2: fsync succeeds with Committer -> stays capped at total-1 until Commit(ctx).
+	emOK, streamOK, opOK := mustTestEmitter(t, clk)
+	var okEvs []*events.TransferProgressEvent
+	prfs.onStep = func() { okEvs = append(okEvs, popAvailableProgress(t, streamOK)...) }
+	var maxAtFsync uint64
+	prfs.onBeforeUploadReturn = func() error {
+		okEvs = append(okEvs, popAvailableProgress(t, streamOK)...)
+		assertNoFullProgress(t, "upload at fsync boundary", okEvs, wantTotal)
+		for _, e := range okEvs {
+			maxAtFsync = max(maxAtFsync, e.BytesTransferred())
+		}
+		return nil
+	}
+	var commitOK ProgressCommitter
+	_, _, _, handled, err = TryStreamUploadPipelined(ctx, prfs, emOK, bytes.NewReader(payload), int64(len(payload)), 0, UploadChunkParams{
+		StagePath: mustParseRemote(t, "/srv/.up-fsync-ok.part"), ChunkSize: 256 << 10, Concurrency: 4,
+		TransferID: opOK, StartedAt: t0, Committer: &commitOK,
+	})
+	if err != nil || !handled {
+		t.Fatalf("upload with committer failed: handled=%v err=%v", handled, err)
+	}
+	if maxAtFsync != wantTotal-1 {
+		t.Fatalf("max progress at fsync boundary = %d, want %d (total-1)", maxAtFsync, wantTotal-1)
+	}
+	okEvs = append(okEvs, popAvailableProgress(t, streamOK)...)
+	assertNoFullProgress(t, "upload before Commit(ctx)", okEvs, wantTotal)
+
+	commitOK.Commit(ctx)
+	afterCommit := drainProgressEvents(t, streamOK)
+	if len(afterCommit) != 1 || afterCommit[0].BytesTransferred() != wantTotal || afterCommit[0].TotalBytes() != wantTotal {
+		t.Fatalf("Commit(ctx) must emit exact single 100%% frame, got %d events", len(afterCommit))
+	}
+}
+
+func testResumeZeroAndOneByteDeferredCommit(t *testing.T) {
+	ctx, t0 := context.Background(), sim.DefaultBaseTime()
+	clk, prfs, sfs, localRoot := prepareDownloadTestEnv(t, t0)
+	_ = prfs.MkdirAll(ctx, mustParseRemote(t, "/srv"), 0o755)
+	sw := &fakeStreamingRootHandle{sfs: sfs, localRoot: localRoot}
+
+	payload := makeDeterministicBytes(12 * 1024)
+	assertDownloadFullResumeDeferredCommit(t, ctx, t0, clk, prfs, sfs, localRoot, sw, payload)
+	assertUploadFullResumeDeferredCommit(t, ctx, t0, clk, prfs, payload)
+	assertSmallFileDeferredCommit(t, ctx, t0, clk, prfs)
+}
+
+func assertDownloadFullResumeDeferredCommit(
+	t *testing.T, ctx context.Context, t0 time.Time, clk *sim.SimClock,
+	prfs *fakePipelinedRemoteFS, sfs *sim.SimScopedRootFS, localRoot pathalg.LocalDir,
+	sw *fakeStreamingRootHandle, payload []byte,
+) {
+	t.Helper()
+	rSrc := mustParseRemote(t, "/pub/res_done.bin")
+	_ = prfs.WriteChunk(ctx, rSrc, 0, bytes.NewReader(payload), int64(len(payload)))
+	for _, usePipeline := range []bool{true, false} {
+		em, stream, opID := mustTestEmitter(t, clk)
+		clk.Advance(100 * time.Millisecond)
+		var commitProg ProgressCommitter
+		dlP := DownloadChunkParams{
+			RemoteSource: rSrc, RemotePerm: 0o600, ChunkSize: 4096, Concurrency: 2,
+			TransferID: opID, StartedAt: t0, Committer: &commitProg,
+		}
+		runDownloadFullResumeCase(t, ctx, prfs, sfs, localRoot, sw, em, int64(len(payload)), dlP, usePipeline)
+		pre := popAvailableProgress(t, stream)
+		if len(pre) != 1 || pre[0].BytesTransferred() != uint64(len(payload)-1) || pre[0].RateBytesPerSec() != 0 {
+			t.Fatalf("usePipeline=%v pre-commit full resume = %+v, want single (total-1, rate=0)", usePipeline, pre)
+		}
+		commitProg.Commit(ctx)
+		post := drainProgressEvents(t, stream)
+		if len(post) != 1 || post[0].BytesTransferred() != uint64(len(payload)) || post[0].RateBytesPerSec() != 0 {
+			t.Fatalf("usePipeline=%v post-commit full resume = %+v, want single (total, rate=0)", usePipeline, post)
+		}
+	}
+}
+
+func runDownloadFullResumeCase(
+	t *testing.T, ctx context.Context, prfs *fakePipelinedRemoteFS, sfs *sim.SimScopedRootFS,
+	localRoot pathalg.LocalDir, sw *fakeStreamingRootHandle, em *Emitter, size int64,
+	dlP DownloadChunkParams, usePipeline bool,
+) {
+	t.Helper()
+	if usePipeline {
+		_, _, _, handled, err := TryStreamDownloadPipelined(ctx, prfs, sw, em, mustParseLocalDest(t, ".res-done-p.part"), size, size, dlP)
+		if err != nil || !handled {
+			t.Fatalf("pipelined full resume download: handled=%v err=%v", handled, err)
+		}
+		return
+	}
+	if err := sfs.WithRoot(localRoot, func(root ports.RootHandle) error {
+		_, dErr := StreamDownloadChunks(ctx, prfs, root, em, mustParseLocalDest(t, ".res-done-c.part"), size, size, dlP)
+		return dErr
+	}); err != nil {
+		t.Fatalf("chunked full resume download: %v", err)
+	}
+}
+
+func assertUploadFullResumeDeferredCommit(t *testing.T, ctx context.Context, t0 time.Time, clk *sim.SimClock, prfs *fakePipelinedRemoteFS, payload []byte) {
+	t.Helper()
+	plainRFS := sim.NewSimRemoteFS(clk)
+	_ = plainRFS.MkdirAll(ctx, mustParseRemote(t, "/srv"), 0o755)
+	stageP := mustParseRemote(t, "/srv/.res-up-p.part")
+	stageC := mustParseRemote(t, "/srv/.res-up-c.part")
+	_ = prfs.WriteChunk(ctx, stageP, 0, bytes.NewReader(payload), int64(len(payload)))
+	_ = plainRFS.WriteChunk(ctx, stageC, 0, bytes.NewReader(payload), int64(len(payload)))
+	for _, usePipeline := range []bool{true, false} {
+		em, stream, opID := mustTestEmitter(t, clk)
+		clk.Advance(100 * time.Millisecond)
+		var commitProg ProgressCommitter
+		var targetRFS ports.RemoteFSPort = plainRFS
+		targetStage := stageC
+		if usePipeline {
+			targetRFS, targetStage = prfs, stageP
+		}
+		if _, _, _, err := StreamUploadChunks(ctx, targetRFS, em, bytes.NewReader(payload), int64(len(payload)), int64(len(payload)), UploadChunkParams{
+			StagePath: targetStage, ChunkSize: 4096, Concurrency: 2, Resume: true,
+			TransferID: opID, StartedAt: t0, Committer: &commitProg,
+		}); err != nil {
+			t.Fatalf("usePipeline=%v full resume upload: %v", usePipeline, err)
+		}
+		pre := popAvailableProgress(t, stream)
+		assertNoFullProgress(t, "upload full resume pre-commit", pre, uint64(len(payload)))
+		if len(pre) == 0 || pre[len(pre)-1].BytesTransferred() != uint64(len(payload)-1) || pre[len(pre)-1].RateBytesPerSec() != 0 {
+			t.Fatalf("usePipeline=%v upload full resume pre-commit = %+v", usePipeline, pre)
+		}
+		commitProg.Commit(ctx)
+		post := drainProgressEvents(t, stream)
+		if len(post) != 1 || post[0].BytesTransferred() != uint64(len(payload)) || post[0].RateBytesPerSec() != 0 {
+			t.Fatalf("usePipeline=%v upload full resume post-commit = %+v", usePipeline, post)
+		}
+	}
+}
+
+func assertSmallFileDeferredCommit(t *testing.T, ctx context.Context, t0 time.Time, clk *sim.SimClock, prfs *fakePipelinedRemoteFS) {
+	t.Helper()
+	// 1-byte upload with Committer.
+	em1, stream1, op1 := mustTestEmitter(t, clk)
+	var commit1 ProgressCommitter
+	if _, _, _, err := StreamUploadChunks(ctx, prfs, em1, bytes.NewReader([]byte{'x'}), 1, 0, UploadChunkParams{
+		StagePath: mustParseRemote(t, "/srv/.one.part"), ChunkSize: 4096, Concurrency: 2,
+		TransferID: op1, StartedAt: t0, Committer: &commit1,
+	}); err != nil {
+		t.Fatalf("1-byte upload: %v", err)
+	}
+	pre1 := popAvailableProgress(t, stream1)
+	if len(pre1) != 1 || pre1[0].BytesTransferred() != 0 || pre1[0].TotalBytes() != 1 {
+		t.Fatalf("1-byte pre-commit = %+v, want single 0/1", pre1)
+	}
+	commit1.Commit(ctx)
+	post1 := drainProgressEvents(t, stream1)
+	if len(post1) != 1 || post1[0].BytesTransferred() != 1 || post1[0].TotalBytes() != 1 {
+		t.Fatalf("1-byte post-commit = %+v, want single 1/1", post1)
+	}
+
+	// 0-byte upload with Committer: 0/0 at start and final 0/0 after commit.
+	em0, stream0, op0 := mustTestEmitter(t, clk)
+	var commit0 ProgressCommitter
+	if _, _, _, err := StreamUploadChunks(ctx, prfs, em0, bytes.NewReader(nil), 0, 0, UploadChunkParams{
+		StagePath: mustParseRemote(t, "/srv/.zero.part"), ChunkSize: 4096, Concurrency: 2,
+		TransferID: op0, StartedAt: t0, Committer: &commit0,
+	}); err != nil {
+		t.Fatalf("0-byte upload: %v", err)
+	}
+	pre0 := popAvailableProgress(t, stream0)
+	if len(pre0) != 1 || pre0[0].BytesTransferred() != 0 || pre0[0].TotalBytes() != 0 {
+		t.Fatalf("0-byte pre-commit = %+v, want start 0/0", pre0)
+	}
+	commit0.Commit(ctx)
+	post0 := drainProgressEvents(t, stream0)
+	if len(post0) != 1 || post0[0].BytesTransferred() != 0 || post0[0].TotalBytes() != 0 {
+		t.Fatalf("0-byte post-commit = %+v, want final 0/0", post0)
+	}
+}
+
+type spyRelayRemoteFS struct {
+	*sim.SimRemoteFS
+	onBeforeRename func() error
+}
+
+func (s *spyRelayRemoteFS) RenameAtomic(ctx context.Context, oldPath, newPath pathalg.RemotePath, spec ports.RemoteRenameSpec) error {
+	if s.onBeforeRename != nil {
+		if err := s.onBeforeRename(); err != nil {
+			return err
+		}
+	}
+	return s.SimRemoteFS.RenameAtomic(ctx, oldPath, newPath, spec)
+}
+
+func testRelayDeferredCommitAndFailure(t *testing.T) {
+	ctx, t0 := context.Background(), sim.DefaultBaseTime()
+	clk := sim.NewSimClock(t0)
+	baseRFS := sim.NewSimRemoteFS(clk)
+	_ = baseRFS.MkdirAll(ctx, mustParseRemote(t, "/r"), 0o755)
+	payload := makeDeterministicBytes(10_000)
+	srcPath := mustParseRemote(t, "/r/src.bin")
+	_ = baseRFS.WriteChunk(ctx, srcPath, 0, bytes.NewReader(payload), int64(len(payload)))
+	renameSpec, _ := ports.NewRemoteRenameSpec(ports.RemoteRenameSpecInput{})
+
+	// Success: NO 100% before RenameAtomic; 100% emitted immediately after RenameAtomic succeeds.
+	em, stream, opID := mustTestEmitter(t, clk)
+	var preRename []*events.TransferProgressEvent
+	dstSpy := &spyRelayRemoteFS{
+		SimRemoteFS: baseRFS,
+		onBeforeRename: func() error {
+			preRename = append(preRename, popAvailableProgress(t, stream)...)
+			assertNoFullProgress(t, "relay before RenameAtomic", preRename, uint64(len(payload)))
+			if len(preRename) == 0 || preRename[len(preRename)-1].BytesTransferred() != uint64(len(payload)-1) {
+				t.Errorf("relay before RenameAtomic last bytes = %+v, want %d", preRename, len(payload)-1)
+			}
+			return nil
+		},
+	}
+	if _, _, err := StreamRemoteToRemoteFile(ctx, baseRFS, dstSpy, em, RelayFileStreamParams{
+		SrcPath: srcPath, DstPath: mustParseRemote(t, "/r/dst_ok.bin"), StagePath: mustParseRemote(t, "/r/.stage-ok.part"),
+		Size: int64(len(payload)), ChunkSize: 4096, RenameSpec: renameSpec, TransferID: opID, StartedAt: t0,
+	}); err != nil {
+		t.Fatalf("StreamRemoteToRemoteFile(ok): %v", err)
+	}
+	postRename := drainProgressEvents(t, stream)
+	if len(postRename) != 1 || postRename[0].BytesTransferred() != uint64(len(payload)) {
+		t.Fatalf("relay post-commit must emit 100%%, got %+v", postRename)
+	}
+
+	// Failure on RenameAtomic: NO 100% ever emitted.
+	emFail, streamFail, opFail := mustTestEmitter(t, clk)
+	dstFail := &spyRelayRemoteFS{
+		SimRemoteFS:    baseRFS,
+		onBeforeRename: func() error { return ports.ErrPermissionDenied },
+	}
+	if _, _, err := StreamRemoteToRemoteFile(ctx, baseRFS, dstFail, emFail, RelayFileStreamParams{
+		SrcPath: srcPath, DstPath: mustParseRemote(t, "/r/dst_fail.bin"), StagePath: mustParseRemote(t, "/r/.stage-fail.part"),
+		Size: int64(len(payload)), ChunkSize: 4096, RenameSpec: renameSpec, TransferID: opFail, StartedAt: t0,
+	}); !errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("StreamRemoteToRemoteFile(fail) = %v, want ErrPermissionDenied", err)
+	}
+	assertNoFullProgress(t, "relay rename failure", drainProgressEvents(t, streamFail), uint64(len(payload)))
 }
