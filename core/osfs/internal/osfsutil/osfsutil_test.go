@@ -302,3 +302,209 @@ func TestPostRenameSyncErrorNeverMatchesNotAppliedSentinels(t *testing.T) {
 		t.Fatalf("pre-rename failure should still map to ErrPermissionDenied, got %v", preErr)
 	}
 }
+
+type fakeStagedFile struct {
+	data         []byte
+	pos          int64
+	seekCalls    int
+	seekErr      error
+	seekOverride *int64
+	writeCalls   int
+	writeErr     error
+	syncCalls    int
+	syncErr      error
+	closeCalls   int
+	closeErr     error
+	ops          []string
+}
+
+func (f *fakeStagedFile) Seek(offset int64, whence int) (int64, error) {
+	f.seekCalls++
+	f.ops = append(f.ops, "seek")
+	if f.seekErr != nil {
+		return 0, f.seekErr
+	}
+	if whence != io.SeekStart {
+		return 0, errors.New("unexpected whence")
+	}
+	if f.seekOverride != nil {
+		f.pos = *f.seekOverride
+		return f.pos, nil
+	}
+	f.pos = offset
+	return f.pos, nil
+}
+
+func (f *fakeStagedFile) Write(p []byte) (int, error) {
+	f.writeCalls++
+	f.ops = append(f.ops, "write")
+	if f.writeErr != nil {
+		return 0, f.writeErr
+	}
+	end := int(f.pos) + len(p)
+	if end > len(f.data) {
+		grown := make([]byte, end)
+		copy(grown, f.data)
+		f.data = grown
+	}
+	copy(f.data[f.pos:end], p)
+	f.pos = int64(end)
+	return len(p), nil
+}
+
+func (f *fakeStagedFile) Sync() error {
+	f.syncCalls++
+	f.ops = append(f.ops, "sync")
+	return f.syncErr
+}
+
+func (f *fakeStagedFile) Close() error {
+	f.closeCalls++
+	f.ops = append(f.ops, "close")
+	return f.closeErr
+}
+
+func TestValidateStagedWriterArgs(t *testing.T) {
+	if err := osfsutil.ValidateStagedWriterArgs(0, 0o600); err != nil {
+		t.Fatalf("valid (0, 0600) failed: %v", err)
+	}
+	if err := osfsutil.ValidateStagedWriterArgs(4096, 0o644); err != nil {
+		t.Fatalf("valid (4096, 0644) failed: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int64
+		perm   fs.FileMode
+	}{
+		{"negative_offset", -1, 0o600},
+		{"zero_perm", 0, 0},
+		{"setuid_perm", 0, fs.ModeSetuid | 0o600},
+		{"setgid_perm", 0, fs.ModeSetgid | 0o600},
+		{"sticky_perm", 0, fs.ModeSticky | 0o600},
+		{"dir_perm", 0, fs.ModeDir | 0o700},
+	} {
+		if err := osfsutil.ValidateStagedWriterArgs(tc.offset, tc.perm); !errors.Is(err, ports.ErrInvalidArgument) {
+			t.Fatalf("ValidateStagedWriterArgs(%s) = %v, want ErrInvalidArgument", tc.name, err)
+		}
+	}
+}
+
+func TestWithStagedWriterSyncClose_BufferingAndOrder(t *testing.T) {
+	f := &fakeStagedFile{}
+	err := osfsutil.WithStagedWriterSyncClose(f, 0, func(w io.Writer) error {
+		for range 16 {
+			if _, wErr := w.Write(bytes.Repeat([]byte("a"), 1024)); wErr != nil {
+				return wErr
+			}
+		}
+		// 16 KiB < 256 KiB buffer, so underlying f.Write must not have been called yet.
+		if f.writeCalls != 0 {
+			t.Fatalf("expected buffered writes before flush, got %d underlying writes", f.writeCalls)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithStagedWriterSyncClose failed: %v", err)
+	}
+	if f.seekCalls != 0 || f.writeCalls != 1 || f.syncCalls != 1 || f.closeCalls != 1 {
+		t.Fatalf("call counts mismatch: seek=%d write=%d sync=%d close=%d", f.seekCalls, f.writeCalls, f.syncCalls, f.closeCalls)
+	}
+	if len(f.data) != 16*1024 || !bytes.Equal(f.data, bytes.Repeat([]byte("a"), 16*1024)) {
+		t.Fatalf("flushed payload mismatch: len=%d", len(f.data))
+	}
+	wantOps := []string{"write", "sync", "close"}
+	if len(f.ops) != len(wantOps) || f.ops[0] != wantOps[0] || f.ops[1] != wantOps[1] || f.ops[2] != wantOps[2] {
+		t.Fatalf("op order = %v, want %v", f.ops, wantOps)
+	}
+}
+
+func TestWithStagedWriterSyncClose_SeekAndErrors(t *testing.T) {
+	f := &fakeStagedFile{data: []byte("0123456789")}
+	err := osfsutil.WithStagedWriterSyncClose(f, 4, func(w io.Writer) error {
+		_, wErr := w.Write([]byte("ABCD"))
+		return wErr
+	})
+	if err != nil || string(f.data) != "0123ABCD89" || f.seekCalls != 1 || f.syncCalls != 1 || f.closeCalls != 1 {
+		t.Fatalf("seek resume mismatch: err=%v data=%q seek=%d sync=%d close=%d", err, f.data, f.seekCalls, f.syncCalls, f.closeCalls)
+	}
+
+	fSeekErr := &fakeStagedFile{seekErr: fs.ErrPermission}
+	called := false
+	err = osfsutil.WithStagedWriterSyncClose(fSeekErr, 8, func(io.Writer) error { called = true; return nil })
+	if !errors.Is(err, ports.ErrPermissionDenied) || called || fSeekErr.syncCalls != 0 || fSeekErr.closeCalls != 1 {
+		t.Fatalf("seek error mismatch: err=%v called=%v sync=%d close=%d", err, called, fSeekErr.syncCalls, fSeekErr.closeCalls)
+	}
+
+	wrongPos := int64(3)
+	fMismatch := &fakeStagedFile{seekOverride: &wrongPos}
+	err = osfsutil.WithStagedWriterSyncClose(fMismatch, 8, func(io.Writer) error { called = true; return nil })
+	if err == nil || called || fMismatch.syncCalls != 0 || fMismatch.closeCalls != 1 {
+		t.Fatalf("seek mismatch handling failed: err=%v called=%v sync=%d close=%d", err, called, fMismatch.syncCalls, fMismatch.closeCalls)
+	}
+}
+
+func TestWithStagedWriterSyncClose_FnErrorPreservedAndCleanupErrorsMapped(t *testing.T) {
+	f := &fakeStagedFile{syncErr: errors.New("sync-err"), closeErr: errors.New("close-err")}
+	// Use fs.ErrPermission deliberately to prove fnErr is NOT remapped through MapOSError.
+	fnErr := fs.ErrPermission
+	err := osfsutil.WithStagedWriterSyncClose(f, 0, func(w io.Writer) error {
+		if _, wErr := w.Write([]byte("resumable-prefix")); wErr != nil {
+			return wErr
+		}
+		return fnErr
+	})
+	if !errors.Is(err, fnErr) || errors.Unwrap(err) != nil || err.Error() != fnErr.Error() || errors.Is(err, ports.ErrPermissionDenied) {
+		t.Fatalf("fn error was modified: got %v (%T), want exact %v", err, err, fnErr)
+	}
+	if string(f.data) != "resumable-prefix" || f.syncCalls != 1 || f.closeCalls != 1 {
+		t.Fatalf("cleanup on fn error mismatch: data=%q sync=%d close=%d", f.data, f.syncCalls, f.closeCalls)
+	}
+
+	fFlush := &fakeStagedFile{writeErr: fs.ErrPermission}
+	err = osfsutil.WithStagedWriterSyncClose(fFlush, 0, func(w io.Writer) error {
+		_, wErr := w.Write([]byte("buffered"))
+		return wErr
+	})
+	if !errors.Is(err, ports.ErrPermissionDenied) || fFlush.syncCalls != 1 || fFlush.closeCalls != 1 {
+		t.Fatalf("flush error mapping mismatch: err=%v sync=%d close=%d", err, fFlush.syncCalls, fFlush.closeCalls)
+	}
+
+	fSyncClose := &fakeStagedFile{syncErr: errors.New("sync-eio"), closeErr: fs.ErrClosed}
+	err = osfsutil.WithStagedWriterSyncClose(fSyncClose, 0, func(w io.Writer) error {
+		_, wErr := w.Write([]byte("ok"))
+		return wErr
+	})
+	if !errors.Is(err, fSyncClose.syncErr) || !errors.Is(err, ports.ErrClosed) {
+		t.Fatalf("sync+close error mapping mismatch: err=%v", err)
+	}
+}
+
+func TestWithStagedWriterSyncClose_PanicAndDefensiveGuards(t *testing.T) {
+	f := &fakeStagedFile{}
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_ = osfsutil.WithStagedWriterSyncClose(f, 0, func(w io.Writer) error {
+			_, _ = w.Write([]byte("before-panic"))
+			panic("staged-writer-boom")
+		})
+	}()
+	if recovered != "staged-writer-boom" {
+		t.Fatalf("recovered = %v, want staged-writer-boom", recovered)
+	}
+	if string(f.data) != "before-panic" || f.syncCalls != 1 || f.closeCalls != 1 {
+		t.Fatalf("panic cleanup mismatch: data=%q sync=%d close=%d", f.data, f.syncCalls, f.closeCalls)
+	}
+
+	if err := osfsutil.WithStagedWriterSyncClose(nil, 0, func(io.Writer) error { return nil }); !errors.Is(err, ports.ErrInvalidArgument) {
+		t.Fatalf("nil file = %v, want ErrInvalidArgument", err)
+	}
+	fNilCB := &fakeStagedFile{}
+	if err := osfsutil.WithStagedWriterSyncClose(fNilCB, 0, nil); !errors.Is(err, ports.ErrNilCallback) || fNilCB.closeCalls != 1 {
+		t.Fatalf("nil fn = (%v, close=%d), want (ErrNilCallback, 1)", err, fNilCB.closeCalls)
+	}
+	fNeg := &fakeStagedFile{}
+	if err := osfsutil.WithStagedWriterSyncClose(fNeg, -5, func(io.Writer) error { return nil }); !errors.Is(err, ports.ErrInvalidArgument) || fNeg.closeCalls != 1 {
+		t.Fatalf("negative offset = (%v, close=%d), want (ErrInvalidArgument, 1)", err, fNeg.closeCalls)
+	}
+}

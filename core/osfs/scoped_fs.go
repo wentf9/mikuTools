@@ -18,6 +18,7 @@ import (
 var (
 	_ ports.PermissionTightener     = (*ScopedFS)(nil)
 	_ ports.LocalPathFlavorProvider = (*ScopedFS)(nil)
+	_ ports.StreamingStagedWriter   = (*rootHandle)(nil)
 )
 
 //xops:opaque
@@ -189,6 +190,22 @@ func (h *rootHandle) WriteChunk(dest pathalg.LocalRootedDest, offset int64, r io
 		return 0, err
 	}
 	return osfsutil.WriteChunkSyncClose(f, offset, r, length)
+}
+
+//xops:syncclosure
+//xops:borrowed
+func (h *rootHandle) WithStagedFileWriter(dest pathalg.LocalRootedDest, offset int64, perm fs.FileMode, fn func(w io.Writer) error) error {
+	if err := h.checkDestCB(dest, fn == nil); err != nil {
+		return err
+	}
+	if err := osfsutil.ValidateStagedWriterArgs(offset, perm); err != nil {
+		return err
+	}
+	f, err := openLeafInRootOS(h.root, dest, leafOpWriteChunk, perm)
+	if err != nil {
+		return err
+	}
+	return osfsutil.WithStagedWriterSyncClose(f, offset, func(w io.Writer) error { return fn(w) })
 }
 
 func (h *rootHandle) Rename(oldDest, newDest pathalg.LocalRootedDest) error {

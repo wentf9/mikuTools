@@ -43,6 +43,7 @@ func TestBorrowedHandleExpirySentinels(t *testing.T) {
 	assertHandleExpired(t, "rootHandle.AtomicReplace", r.AtomicReplace(dest, 0o600, func(io.Writer) error { return nil }))
 	_, err = r.WriteChunk(dest, 0, bytes.NewReader([]byte("x")), 1, 0o600)
 	assertHandleExpired(t, "rootHandle.WriteChunk", err)
+	assertHandleExpired(t, "rootHandle.WithStagedFileWriter", r.WithStagedFileWriter(dest, 0, 0o600, func(io.Writer) error { return nil }))
 	assertHandleExpired(t, "rootHandle.Rename", r.Rename(dest, dest))
 	assertHandleExpired(t, "rootHandle.AppendLine", r.AppendLine(dest, 0o600, []byte("x")))
 	assertHandleExpired(t, "rootHandle.AppendLineExisting", r.AppendLineExisting(dest, 0o600, []byte("x")))
@@ -286,4 +287,37 @@ func TestAppendLineExistingAndFallbackRollbackTruncate(t *testing.T) {
 	if string(after) != want {
 		t.Fatalf("fallback RW rollback failed: got=%q, want %q", string(after), want)
 	}
+}
+
+func TestRootHandleWithStagedFileWriter_UsesBorrowedWriterAndRejectsClosedHandle(t *testing.T) {
+	dir := t.TempDir()
+	dest, err := pathalg.ParseLocalRootedDest("staged.part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	osRoot, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rh := &rootHandle{root: osRoot}
+	rh.active.Store(true)
+
+	called := false
+	if err := rh.WithStagedFileWriter(dest, 0, 0o600, func(w io.Writer) error {
+		called = true
+		if _, ok := w.(*osfsutil.BorrowedWriter); !ok {
+			t.Fatalf("WithStagedFileWriter must supply *osfsutil.BorrowedWriter, got %T", w)
+		}
+		_, wErr := w.Write([]byte("checked"))
+		return wErr
+	}); err != nil {
+		t.Fatalf("WithStagedFileWriter(active): %v", err)
+	}
+	if !called {
+		t.Fatal("WithStagedFileWriter callback was not invoked")
+	}
+
+	rh.active.Store(false)
+	_ = osRoot.Close()
+	assertHandleExpired(t, "closed rootHandle.WithStagedFileWriter", rh.WithStagedFileWriter(dest, 0, 0o600, func(io.Writer) error { return nil }))
 }

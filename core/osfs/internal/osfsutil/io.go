@@ -1,6 +1,7 @@
 package osfsutil
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -16,8 +17,9 @@ import (
 )
 
 const (
-	initialLockBackoff = time.Millisecond
-	maxLockBackoff     = 25 * time.Millisecond
+	initialLockBackoff  = time.Millisecond
+	maxLockBackoff      = 25 * time.Millisecond
+	stagedWriterBufSize = 256 * 1024
 )
 
 type SyncTruncateStatFile interface {
@@ -420,6 +422,78 @@ func WriteChunkSyncClose(f SyncCloseWriteSeeker, offset int64, r io.Reader, leng
 		return written, MapOSError(err)
 	}
 	return written, MapOSError(errors.Join(syncErr, closeErr))
+}
+
+func ValidateStagedWriterArgs(offset int64, perm fs.FileMode) error {
+	if offset < 0 || perm == 0 || perm != perm.Perm() {
+		return ErrField(ports.ErrInvalidArgument, "staged_writer")
+	}
+	return nil
+}
+
+//xops:syncclosure
+//xops:borrowed
+func WithStagedWriterSyncClose(f SyncCloseWriteSeeker, offset int64, fn func(w io.Writer) error) error {
+	if f == nil {
+		return ErrFieldNil(ports.ErrInvalidArgument, "file")
+	}
+	if fn == nil {
+		if closeErr := f.Close(); closeErr != nil {
+			return errors.Join(ports.ErrNilCallback, MapOSError(closeErr))
+		}
+		return ports.ErrNilCallback
+	}
+	var active atomic.Bool
+	return withStagedWriterSyncCloseGuard(f, offset, &active, func(w io.Writer) error { return fn(w) })
+}
+
+//xops:syncclosure
+//xops:borrowed
+func withStagedWriterSyncCloseGuard(f SyncCloseWriteSeeker, offset int64, active *atomic.Bool, fn func(w io.Writer) error) (retErr error) {
+	if f == nil {
+		return ErrFieldNil(ports.ErrInvalidArgument, "file")
+	}
+	if fn == nil {
+		if closeErr := f.Close(); closeErr != nil {
+			return errors.Join(ports.ErrNilCallback, MapOSError(closeErr))
+		}
+		return ports.ErrNilCallback
+	}
+	if offset < 0 {
+		err := ErrField(ports.ErrInvalidArgument, "offset")
+		if closeErr := f.Close(); closeErr != nil {
+			return errors.Join(err, MapOSError(closeErr))
+		}
+		return err
+	}
+	if offset > 0 {
+		pos, seekErr := f.Seek(offset, io.SeekStart)
+		if seekErr != nil {
+			return MapOSError(errors.Join(seekErr, f.Close()))
+		}
+		if pos != offset {
+			err := fmt.Errorf("osfs: seek offset mismatch: expected %d, got %d", offset, pos)
+			if closeErr := f.Close(); closeErr != nil {
+				return errors.Join(err, MapOSError(closeErr))
+			}
+			return err
+		}
+	}
+	if active == nil {
+		active = new(atomic.Bool)
+	}
+	bw := bufio.NewWriterSize(f, stagedWriterBufSize)
+	active.Store(true)
+	defer func() {
+		active.Store(false)
+		flushErr := bw.Flush()
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if retErr == nil {
+			retErr = MapOSError(errors.Join(flushErr, syncErr, closeErr))
+		}
+	}()
+	return fn(NewBorrowedWriter(bw, active))
 }
 
 //xops:syncclosure
