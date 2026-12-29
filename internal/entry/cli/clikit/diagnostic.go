@@ -335,6 +335,12 @@ func (l *lockedWriter) Unwrap() io.Writer {
 	return l.w
 }
 
+func (r *Runtime) FlushDiagnostics() {
+	if r != nil && r.diagFlush != nil {
+		r.diagFlush()
+	}
+}
+
 //xops:syncclosure
 func (r *Runtime) WithDiagnosticSink(
 	ctx context.Context,

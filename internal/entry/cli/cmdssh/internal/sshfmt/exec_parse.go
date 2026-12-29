@@ -1,10 +1,12 @@
 package sshfmt
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
+	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
@@ -41,6 +43,12 @@ type ExecArgs struct {
 	EnvVars          map[string]string
 	ShellPath        string
 	HasShell         bool
+	ArgvMode         bool
+	EditMode         bool
+	PromptMode       bool
+	REPLMode         bool
+	NoHistory        bool
+	BroadcastStdin   bool
 	ScriptArgs       []string
 	SymlinkPolicy    pathalg.SymlinkPolicy
 	HasSymlinkPolicy bool
@@ -76,7 +84,7 @@ func ParseExecArgs(args []string) (ExecArgs, error) {
 	spec := clispec.Exec()
 	parsed, err := cliflag.Parse(spec, args)
 	if err != nil {
-		return ExecArgs{}, err
+		return ExecArgs{}, refineExecParseErr(spec, args, err)
 	}
 	if parsed.ShowHelp {
 		helpCommon, hErr := clikit.ResolveHelpCommon(spec, args, clikit.CommonFlags{})
@@ -190,7 +198,68 @@ func applyExecSelectorOccurrence(occ cliflag.Occurrence, st *execParseState) (bo
 	}
 }
 
+func applyExecInputModeOccurrence(occ cliflag.Occurrence, out *ExecArgs) bool {
+	switch occ.ID {
+	case "shell":
+		out.ShellPath = occ.Value
+		out.HasShell = true
+		return true
+	case "argv":
+		out.ArgvMode = occ.BoolVal
+		return true
+	case "edit":
+		out.EditMode = occ.BoolVal
+		return true
+	case "prompt":
+		out.PromptMode = occ.BoolVal
+		return true
+	case "repl":
+		out.REPLMode = occ.BoolVal
+		return true
+	case "no-history":
+		out.NoHistory = occ.BoolVal
+		return true
+	case "stdin":
+		out.BroadcastStdin = occ.BoolVal
+		return true
+	default:
+		return false
+	}
+}
+
+func refineExecParseErr(spec cliflag.CommandSpec, args []string, parseErr error) error {
+	if !domi18n.HasErrorID(parseErr, i18n.KeyCLIExecScriptArgsRequireDash) {
+		return parseErr
+	}
+	parsed, err := cliflag.Parse(stripScriptModeRole(spec), args)
+	if err != nil || parsed.ShowHelp {
+		return parseErr
+	}
+	var out ExecArgs
+	for _, occ := range parsed.Occurrences {
+		applyExecInputModeOccurrence(occ, &out)
+	}
+	if modeErr := validateExecInputModes(out); modeErr != nil {
+		return modeErr
+	}
+	return parseErr
+}
+
+func stripScriptModeRole(spec cliflag.CommandSpec) cliflag.CommandSpec {
+	flags := slices.Clone(spec.Flags)
+	for i := range flags {
+		if flags[i].Role == cliflag.FlagRoleScriptMode {
+			flags[i].Role = cliflag.FlagRoleNone
+		}
+	}
+	spec.Flags = flags
+	return spec
+}
+
 func applyExecRuntimeOccurrence(occ cliflag.Occurrence, st *execParseState) (bool, error) {
+	if applyExecInputModeOccurrence(occ, &st.out) {
+		return true, nil
+	}
 	switch occ.ID {
 	case "fail-fast":
 		st.out.FailFast = occ.BoolVal
@@ -198,7 +267,7 @@ func applyExecRuntimeOccurrence(occ cliflag.Occurrence, st *execParseState) (boo
 	case "stream":
 		st.out.Stream = occ.BoolVal
 		return true, nil
-	case "concurrency", "max-output-bytes", "out-dir", "timeout", "encoding", "shell":
+	case "concurrency", "max-output-bytes", "out-dir", "timeout", "encoding":
 		return true, applyExecRuntimeValue(occ.ID, occ.Value, &st.out)
 	default:
 		return false, nil
@@ -243,10 +312,6 @@ func applyExecRuntimeValue(id, raw string, out *ExecArgs) error {
 			)
 		}
 		out.Encoding = enc
-		return nil
-	case "shell":
-		out.ShellPath = raw
-		out.HasShell = true
 		return nil
 	default:
 		return nil

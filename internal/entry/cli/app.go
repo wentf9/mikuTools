@@ -36,6 +36,9 @@ type AppConfig struct {
 	RunTUI            TUIRunner
 	RunSFTPShell      SFTPShellRunner
 	RunLocalZModem    LocalZModemRunner
+	EditExecScript    ExecScriptEditor
+	ReadExecPrompt    ExecPromptReader
+	RunExecREPL       ExecREPLRunner
 	RunMCP            MCPRunner
 	RunMuxDaemon      MuxDaemonRunner
 	SpawnDetachedMux  DetachedMuxSpawner
@@ -107,6 +110,9 @@ func NewApp(cfg AppConfig) (*App, error) {
 			RunTUI:            cfg.RunTUI,
 			RunSFTPShell:      cfg.RunSFTPShell,
 			RunLocalZModem:    cfg.RunLocalZModem,
+			EditExecScript:    cfg.EditExecScript,
+			ReadExecPrompt:    cfg.ReadExecPrompt,
+			RunExecREPL:       cfg.RunExecREPL,
 			RunMCP:            cfg.RunMCP,
 			RunMuxDaemon:      cfg.RunMuxDaemon,
 			SpawnDetachedMux:  cfg.SpawnDetachedMux,

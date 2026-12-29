@@ -277,3 +277,40 @@ func TestWithDiagnosticSink_StderrUnwrapsToUnderlyingWriter(t *testing.T) {
 		t.Fatalf("写入未落盘至底层 Stderr: got=%q", origStderr.String())
 	}
 }
+
+func TestRuntime_FlushDiagnostics_NilSafeAndDrainsQueuedEvents(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	var nilRT *clikit.Runtime
+	nilRT.FlushDiagnostics()
+	(&clikit.Runtime{}).FlushDiagnostics()
+
+	var origStderr bytes.Buffer
+	rt := &clikit.Runtime{Stderr: &origStderr}
+	var diag clikit.DiagnosticFlags
+	diag.AddVerbose()
+
+	var flushedBeforeReturn string
+	code := rt.WithDiagnosticSink(context.Background(), diag, 1, false, func(scopedRT *clikit.Runtime, sink engine.DiagnosticSink) int {
+		for range 8 {
+			ev, err := engine.NewDiagnosticEvent(engine.DiagnosticEventSpec{
+				Level:   1,
+				Scope:   "repl",
+				Message: "queued-diag-event",
+			})
+			if err != nil {
+				t.Fatalf("NewDiagnosticEvent: %v", err)
+			}
+			sink.Emit(context.Background(), ev)
+		}
+		scopedRT.FlushDiagnostics()
+		flushedBeforeReturn = origStderr.String()
+		return 0
+	})
+	if code != 0 {
+		t.Fatalf("WithDiagnosticSink code=%d want 0", code)
+	}
+	if got := strings.Count(flushedBeforeReturn, "queued-diag-event"); got != 8 {
+		t.Fatalf("FlushDiagnostics 应在关闭前落盘全部 8 条事件，实际=%d raw=%q", got, flushedBeforeReturn)
+	}
+}

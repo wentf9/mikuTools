@@ -12,8 +12,10 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/security"
 	domzmodem "github.com/wentf9/xops-cli/core/domain/zmodem"
 	"github.com/wentf9/xops-cli/core/engine"
+	"github.com/wentf9/xops-cli/internal/entry/execrepl"
 	"github.com/wentf9/xops-cli/internal/entry/internal/xferpolicy"
 	"github.com/wentf9/xops-cli/internal/entry/mcpcmd"
+	"github.com/wentf9/xops-cli/internal/i18n"
 	"github.com/wentf9/xops-cli/internal/termstyle"
 )
 
@@ -272,10 +274,57 @@ type LocalZModemRequest struct {
 
 type LocalZModemRunner func(ctx context.Context, req LocalZModemRequest) (engine.ZModemTransferSummary, error)
 
+type ExecEditRequest struct {
+	Template string
+	MaxBytes int64
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+}
+
+type ExecScriptEditor func(ctx context.Context, req ExecEditRequest) ([]byte, error)
+
+type ExecPromptRequest struct {
+	Banner     string
+	LinePrompt string
+	MaxBytes   int64
+	Stdin      io.Reader
+	PromptOut  io.Writer
+	Style      termstyle.Styler
+	Localizer  *i18n.Localizer
+}
+
+type ExecPromptReader func(ctx context.Context, req ExecPromptRequest) (script string, canceled bool, err error)
+
+type ExecREPLRequest struct {
+	TargetLabel      string
+	TargetsSummary   string
+	IsBatch          bool
+	Privileged       bool
+	StreamEnabled    bool
+	NoHistory        bool
+	BatchStopOnError bool
+	MaxBytes         int64
+	Localizer        *i18n.Localizer
+	StdoutStyle      termstyle.Styler
+	StderrStyle      termstyle.Styler
+	Messages         execrepl.Messages
+	EditScript       execrepl.EditFunc
+	Execute          execrepl.ExecuteFunc
+	Stdin            io.Reader
+	Stdout           io.Writer
+	Stderr           io.Writer
+}
+
+type ExecREPLRunner func(ctx context.Context, req ExecREPLRequest) error
+
 type SubEntryHooks struct {
 	RunTUI            TUIRunner
 	RunSFTPShell      SFTPShellRunner
 	RunLocalZModem    LocalZModemRunner
+	EditExecScript    ExecScriptEditor
+	ReadExecPrompt    ExecPromptReader
+	RunExecREPL       ExecREPLRunner
 	RunMCP            MCPRunner
 	RunMuxDaemon      MuxDaemonRunner
 	SpawnDetachedMux  DetachedMuxSpawner

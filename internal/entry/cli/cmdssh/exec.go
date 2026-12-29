@@ -3,7 +3,9 @@ package cmdssh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
@@ -28,26 +30,77 @@ func RunExec(ctx context.Context, rt *clikit.Runtime, args []string) int {
 		return clikit.ExitOK
 	}
 	jsonOut := rt.EffectiveJSONFromCommon(parsed.Common)
+	if jsonOut && parsed.REPLMode {
+		return rt.Fail(clikit.ExitUsage, true, i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecREPLNoJSON))
+	}
 	if jsonOut && sshfmt.IsRequestTTYEnabled(parsed.RequestTTY) {
 		return rt.Fail(clikit.ExitUsage, true, i18n.EF(clikit.ErrUsage, i18n.KeyCLIInteractiveNoJSON, i18n.Str("mode", "exec")))
 	}
-	builtCmd, failCode, err := buildExecCommandPlan(ctx, rt, parsed)
+	if parsed.REPLMode {
+		return runExecREPLMode(ctx, rt, parsed)
+	}
+	builtCmd, failCode, err := buildExecCommandPlan(ctx, rt, parsed, jsonOut)
 	if err != nil {
-		if !jsonOut && len(parsed.Targets) > 0 {
-			if hint, hCode, matched := sshfmt.FormatExecHumanHint(rt.Loc(), parsed.Targets[0], parsed.ShellPath, parsed.Privilege.NonInteractive, nil, err); matched {
+		if !jsonOut && !parsed.IsBatch() && len(parsed.Targets) == 1 && !isExecModeSpecificErr(err) {
+			if hint, hCode, matched := sshfmt.FormatExecHumanHint(rt.Loc(), parsed.Targets[0], execScriptModeFlag(parsed), parsed.Privilege.NonInteractive, nil, err); matched {
 				rt.WriteErr(hint)
 				return hCode
 			}
 		}
 		return rt.Fail(failCode, jsonOut, err)
 	}
+	batchStdinData, stdinCode, stdinErr := readBatchBroadcastStdin(ctx, rt, parsed)
+	if stdinErr != nil {
+		return rt.Fail(stdinCode, jsonOut, stdinErr)
+	}
 	initOpts := rt.EffectiveInitOptionsFromCommon(parsed.Common)
 	return rt.WithEngineDiagnostic(ctx, initOpts, parsed.Diag, clikit.ExitSSHError, jsonOut, func(scopedRT *clikit.Runtime, clients clikit.EngineClients) int {
 		if parsed.IsBatch() {
-			return runBatchExec(ctx, scopedRT, clients, parsed, builtCmd, jsonOut)
+			code, _ := runBatchExecWithStdin(ctx, scopedRT, clients, parsed, builtCmd, batchStdinData, jsonOut)
+			return code
 		}
 		return runSingleExec(ctx, scopedRT, clients, parsed, builtCmd, jsonOut)
 	})
+}
+
+func readBatchBroadcastStdin(ctx context.Context, rt *clikit.Runtime, parsed execArgs) ([]byte, int, error) {
+	if !parsed.IsBatch() || !parsed.BroadcastStdin {
+		return nil, clikit.ExitOK, nil
+	}
+	if code, err := checkBatchStdinContext(ctx); err != nil {
+		return nil, code, err
+	}
+	data, readErr := clikit.ReadBounded(rt.Stdin, defaultMaxScriptBytes)
+	if readErr != nil {
+		if sshfmt.IsUserCanceledError(readErr) {
+			return nil, sshfmt.ExitInterrupted, readErr
+		}
+		if ctx != nil && sshfmt.IsUserCanceledError(ctx.Err()) {
+			return nil, sshfmt.ExitInterrupted, ctx.Err()
+		}
+		if errors.Is(readErr, clikit.ErrUsage) {
+			return nil, clikit.ExitUsage, readErr
+		}
+		return nil, clikit.ExitGeneral, readErr
+	}
+	if code, err := checkBatchStdinContext(ctx); err != nil {
+		return nil, code, err
+	}
+	return data, clikit.ExitOK, nil
+}
+
+func checkBatchStdinContext(ctx context.Context) (int, error) {
+	if ctx == nil {
+		return clikit.ExitOK, nil
+	}
+	cErr := ctx.Err()
+	if cErr == nil {
+		return clikit.ExitOK, nil
+	}
+	if sshfmt.IsUserCanceledError(cErr) {
+		return sshfmt.ExitInterrupted, cErr
+	}
+	return clikit.ExitGeneral, cErr
 }
 
 type sshExecClient interface {
@@ -79,13 +132,25 @@ func runSingleExec(
 	builtCmd builtExecCommand,
 	jsonOut bool,
 ) int {
+	code, _, _ := runSingleExecWithStdin(ctx, rt, clients, parsed, builtCmd, rt.Stdin, jsonOut)
+	return code
+}
+
+func runSingleExecWithStdin(
+	ctx context.Context,
+	rt *clikit.Runtime,
+	clients clikit.EngineClients,
+	parsed execArgs,
+	builtCmd builtExecCommand,
+	stdin io.Reader,
+	jsonOut bool,
+) (int, execution.ExecutionOutcome, error) {
 	client, err := clikit.RequireCap[sshExecClient](clients.Session, "SSHExecClient")
 	if err != nil {
-		return rt.Fail(clikit.ExitSSHError, jsonOut, err)
+		return rt.Fail(clikit.ExitSSHError, jsonOut, err), nil, err
 	}
 	var outBuf, errBuf bytes.Buffer
 	stdout, stderr, flushOut, flushErr := prepareExecOutputWriters(rt, parsed, jsonOut, &outBuf, &errBuf)
-	stdin := rt.Stdin
 	if builtCmd.kind == execution.PlanKindScript {
 		stdin = nil
 	}
@@ -123,7 +188,23 @@ func prepareExecOutputWriters(
 	}
 	stdout, flushOut = parsed.Encoding.WrapWriter(rt.Stdout)
 	stderr, flushErr = parsed.Encoding.WrapWriter(rt.Stderr)
-	return stdout, stderr, flushOut, flushErr
+	return stdout, stderr, wrapWithNewlineFlush(rt.Stdout, flushOut), wrapWithNewlineFlush(rt.Stderr, flushErr)
+}
+
+type newlineFlusher interface {
+	flushNewline()
+}
+
+func wrapWithNewlineFlush(dst io.Writer, flush func() error) func() error {
+	nf, ok := dst.(newlineFlusher)
+	if !ok {
+		return flush
+	}
+	return func() error {
+		err := flush()
+		nf.flushNewline()
+		return err
+	}
 }
 
 func runPlainSingleExec(
@@ -131,7 +212,7 @@ func runPlainSingleExec(
 	rt *clikit.Runtime,
 	client sshExecClient,
 	ec singleExecContext,
-) int {
+) (int, execution.ExecutionOutcome, error) {
 	remCall := clikit.RememberCallOptionsForRuntime(rt, ec.parsed.Remember)
 	execReq := engine.ExecRequest{
 		TargetSpec:                  ec.parsed.Targets[0],
@@ -163,7 +244,8 @@ func runPlainSingleExec(
 	_ = ec.flushOut()
 	_ = ec.flushErr()
 	outText, errText := decodeExecJSONOutputs(ec.parsed.Encoding, ec.outBuf.Bytes(), ec.errBuf.Bytes(), ec.jsonOut)
-	return sshfmt.FinishExecOutcomeWithHintsAndTrace(rt, outcome, runErr, outText, errText, ec.jsonOut, ec.parsed.Targets[0], ec.parsed.ShellPath, ec.parsed.Privilege.NonInteractive, trace)
+	code := sshfmt.FinishExecOutcomeWithHintsAndTrace(rt, outcome, runErr, outText, errText, ec.jsonOut, ec.parsed.Targets[0], execScriptModeFlag(ec.parsed), ec.parsed.Privilege.NonInteractive, trace)
+	return code, outcome, runErr
 }
 
 func runPrivilegedExec(
@@ -171,7 +253,7 @@ func runPrivilegedExec(
 	rt *clikit.Runtime,
 	client sshExecClient,
 	ec singleExecContext,
-) int {
+) (int, execution.ExecutionOutcome, error) {
 	priv := clikit.ToSessionPrivilegeFields(ec.parsed.Privilege)
 	timeoutOpt := priv.Timeout
 	if timeoutOpt.IsNone() {
@@ -203,7 +285,8 @@ func runPrivilegedExec(
 	}
 	req.EscapeHelpText = sshfmt.RenderEscapeHelp(rt.Loc(), escSpec)
 	if err := attachPrivilegeExecCommand(&req, ec.parsed, priv, ec.builtCmd, timeoutOpt); err != nil {
-		return rt.Fail(clikit.ExitUsage, ec.jsonOut, i18n.WrapS(clikit.ErrUsage, err, i18n.KeyCLIExecPlanFailed))
+		planErr := i18n.WrapS(clikit.ErrUsage, err, i18n.KeyCLIExecPlanFailed)
+		return rt.Fail(clikit.ExitUsage, ec.jsonOut, planErr), nil, planErr
 	}
 	var outcome execution.ExecutionOutcome
 	trace, runErr := clikit.RunWithOperationStream(ctx, ec.streams, ec.jsonOut, func(runCtx context.Context, stream *events.OperationStream) error {
@@ -215,7 +298,27 @@ func runPrivilegedExec(
 	_ = ec.flushOut()
 	_ = ec.flushErr()
 	outText, errText := decodeExecJSONOutputs(ec.parsed.Encoding, ec.outBuf.Bytes(), ec.errBuf.Bytes(), ec.jsonOut)
-	return sshfmt.FinishExecOutcomeWithHintsAndTrace(rt, outcome, runErr, outText, errText, ec.jsonOut, ec.parsed.Targets[0], ec.parsed.ShellPath, ec.parsed.Privilege.NonInteractive, trace)
+	code := sshfmt.FinishExecOutcomeWithHintsAndTrace(rt, outcome, runErr, outText, errText, ec.jsonOut, ec.parsed.Targets[0], execScriptModeFlag(ec.parsed), ec.parsed.Privilege.NonInteractive, trace)
+	return code, outcome, runErr
+}
+
+func execScriptModeFlag(parsed execArgs) string {
+	switch {
+	case parsed.EditMode:
+		return "--edit"
+	case parsed.PromptMode:
+		return "--prompt"
+	case parsed.REPLMode:
+		return "--repl"
+	case parsed.HasShell:
+		sh := strings.TrimSpace(parsed.ShellPath)
+		if sh == "" {
+			sh = "-"
+		}
+		return "--shell " + sh
+	default:
+		return "--shell -"
+	}
 }
 
 func decodeExecJSONOutputs(enc engine.OutputEncoding, outRaw, errRaw []byte, jsonOut bool) (string, string) {

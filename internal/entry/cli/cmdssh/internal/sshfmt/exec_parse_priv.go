@@ -7,7 +7,6 @@ import (
 	"github.com/wentf9/xops-cli/core/domain/execution"
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
-	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/cliflag"
 	"github.com/wentf9/xops-cli/internal/entry/cli/clikit"
 	"github.com/wentf9/xops-cli/internal/i18n"
@@ -113,6 +112,9 @@ func applyExecWorkDir(raw string, out *ExecArgs) error {
 }
 
 func finalizeExecArgs(st execParseState) (ExecArgs, error) {
+	if err := validateExecInputModes(st.out); err != nil {
+		return ExecArgs{}, err
+	}
 	commandArgs, err := resolveExecTargets(&st)
 	if err != nil {
 		return ExecArgs{}, err
@@ -127,7 +129,13 @@ func finalizeExecArgs(st execParseState) (ExecArgs, error) {
 	if err != nil {
 		return ExecArgs{}, err
 	}
+	if st.out.IsBatch() && priv.Timeout.IsSome() {
+		return ExecArgs{}, i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecBatchPrivTimeoutUnsupported)
+	}
 	st.out.Privilege = priv
+	if err := validateExecCommandLimits(st.out); err != nil {
+		return ExecArgs{}, err
+	}
 	rem, err := clikit.FinalizeRememberFlags(st.out.Remember)
 	if err != nil {
 		return ExecArgs{}, err
@@ -140,6 +148,74 @@ func finalizeExecArgs(st execParseState) (ExecArgs, error) {
 		return ExecArgs{}, i18n.WrapS(clikit.ErrUsage, err, i18n.KeyCLIInvalidOptionLayer)
 	}
 	return st.out, nil
+}
+
+func validateExecCommandLimits(out ExecArgs) error {
+	if len(out.EnvVars) == 0 && out.MaxOutputBytes.IsNone() && len(out.ScriptArgs) == 0 {
+		return nil
+	}
+	kind := execution.PlanKindCommand
+	var argv []string
+	if len(out.ScriptArgs) > 0 {
+		kind = execution.PlanKindScript
+		argv = out.ScriptArgs
+	}
+	if _, err := execution.NewCommandIntent(execution.CommandIntentSpec{
+		Kind:           kind,
+		Command:        ":",
+		Argv:           argv,
+		Env:            out.EnvVars,
+		MaxOutputBytes: out.MaxOutputBytes,
+	}); err != nil {
+		return i18n.WrapS(clikit.ErrUsage, err, i18n.KeyCLIExecPlanFailed)
+	}
+	return nil
+}
+
+func validateExecInputModes(out ExecArgs) error {
+	var active []string
+	if out.HasShell {
+		active = append(active, "--shell")
+	}
+	if out.EditMode {
+		active = append(active, "--edit")
+	}
+	if out.PromptMode {
+		active = append(active, "--prompt")
+	}
+	if out.REPLMode {
+		active = append(active, "--repl")
+	}
+	if out.ArgvMode {
+		active = append(active, "--argv")
+	}
+	if len(active) > 1 {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecModesConflict, i18n.Str("first", active[0]), i18n.Str("second", active[1]))
+	}
+	if out.NoHistory && !out.REPLMode {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecNoHistoryRequiresREPL)
+	}
+	if out.BroadcastStdin {
+		if flag := stdinConflictModeFlag(out); flag != "" {
+			return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecStdinConflict, i18n.Str("flag", flag))
+		}
+	}
+	return nil
+}
+
+func stdinConflictModeFlag(out ExecArgs) string {
+	switch {
+	case out.HasShell:
+		return "--shell"
+	case out.EditMode:
+		return "--edit"
+	case out.PromptMode:
+		return "--prompt"
+	case out.REPLMode:
+		return "--repl"
+	default:
+		return ""
+	}
 }
 
 func resolveExecTargets(st *execParseState) ([]string, error) {
@@ -158,7 +234,7 @@ func resolveExecTargets(st *execParseState) ([]string, error) {
 		return st.passThrough, nil
 	}
 	hasExclude := len(st.out.ExcludeNodes) > 0 || len(st.out.ExcludeTags) > 0
-	if !st.out.HasShell && st.out.HasDash && !hasFinalInc && !hasExclude {
+	if !st.out.HasShell && !st.out.EditMode && !st.out.PromptMode && !st.out.REPLMode && st.out.HasDash && !hasFinalInc && !hasExclude {
 		return promoteExecDashTarget(st)
 	}
 	if !hasFinalInc {
@@ -181,17 +257,18 @@ func promoteExecDashTarget(st *execParseState) ([]string, error) {
 }
 
 func finalizeExecShellOrCommand(st *execParseState, commandArgs []string) error {
-	if st.out.HasShell {
+	switch {
+	case st.out.HasShell:
 		return finalizeExecScriptMode(st)
+	case st.out.EditMode, st.out.PromptMode:
+		return finalizeExecInteractiveScriptMode(st)
+	case st.out.REPLMode:
+		return finalizeExecREPLMode(st, commandArgs)
+	case st.out.ArgvMode:
+		return finalizeExecArgvMode(st, commandArgs)
+	default:
+		return finalizeExecDefaultCommandMode(st, commandArgs)
 	}
-	if st.out.HasSymlinkPolicy {
-		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecSymlinkPolicyRequiresFile)
-	}
-	st.out.CommandArgs = commandArgs
-	if st.out.HasDash && len(st.out.CommandArgs) == 0 {
-		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecMissingCommand)
-	}
-	return nil
 }
 
 func finalizeExecScriptMode(st *execParseState) error {
@@ -199,7 +276,7 @@ func finalizeExecScriptMode(st *execParseState) error {
 	if trimmedShell == "" {
 		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIInvalidFlagValue, i18n.Str("flag", "--shell"), i18n.BoundStr("value", st.out.ShellPath))
 	}
-	if st.out.RequestTTY == engine.RequestTTYYes || st.out.RequestTTY == engine.RequestTTYForce {
+	if IsRequestTTYEnabled(st.out.RequestTTY) {
 		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecScriptNoPTY)
 	}
 	if st.out.HasSymlinkPolicy && trimmedShell == "-" {
@@ -211,6 +288,75 @@ func finalizeExecScriptMode(st *execParseState) error {
 	}
 	if len(st.passThrough) > 0 {
 		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecScriptArgsRequireDash)
+	}
+	return nil
+}
+
+func finalizeExecInteractiveScriptMode(st *execParseState) error {
+	if IsRequestTTYEnabled(st.out.RequestTTY) {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecScriptNoPTY)
+	}
+	if st.out.HasSymlinkPolicy {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecSymlinkPolicyRequiresFile)
+	}
+	if st.out.HasDash {
+		st.out.ScriptArgs = st.afterDash
+		return nil
+	}
+	if len(st.passThrough) > 0 {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecScriptArgsRequireDash)
+	}
+	return nil
+}
+
+func finalizeExecREPLMode(st *execParseState, commandArgs []string) error {
+	if IsRequestTTYEnabled(st.out.RequestTTY) {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecREPLNoPTY)
+	}
+	if st.out.Common.JSON {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecREPLNoJSON)
+	}
+	if st.out.OutputDir.IsSome() {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecREPLNoOutDir)
+	}
+	if st.out.HasSymlinkPolicy {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecSymlinkPolicyRequiresFile)
+	}
+	if st.out.HasDash || len(commandArgs) > 0 || len(st.passThrough) > 0 {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecREPLNoCommand)
+	}
+	return nil
+}
+
+func finalizeExecArgvMode(st *execParseState, commandArgs []string) error {
+	if st.out.HasSymlinkPolicy {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecSymlinkPolicyRequiresFile)
+	}
+	st.out.CommandArgs = commandArgs
+	if len(st.out.CommandArgs) == 0 {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecArgvMissingCommand)
+	}
+	if st.out.BroadcastStdin && IsRequestTTYEnabled(st.out.RequestTTY) {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecStdinNoPTY)
+	}
+	return nil
+}
+
+func finalizeExecDefaultCommandMode(st *execParseState, commandArgs []string) error {
+	if st.out.HasSymlinkPolicy {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecSymlinkPolicyRequiresFile)
+	}
+	st.out.CommandArgs = commandArgs
+	if st.out.BroadcastStdin {
+		if len(st.out.CommandArgs) == 0 {
+			return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecStdinMissingCommand)
+		}
+		if IsRequestTTYEnabled(st.out.RequestTTY) {
+			return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecStdinNoPTY)
+		}
+	}
+	if st.out.HasDash && len(st.out.CommandArgs) == 0 {
+		return i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecMissingCommand)
 	}
 	return nil
 }

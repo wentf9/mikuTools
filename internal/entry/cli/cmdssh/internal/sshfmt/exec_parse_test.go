@@ -337,6 +337,274 @@ func assertExecScriptAndSymlinkPolicyErrors(t *testing.T) {
 	}
 }
 
+func TestParseExecArgs_NewInputModesAndValidationMatrix(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	t.Run("input_modes_mutually_exclusive", assertExecModesMutuallyExclusive)
+	t.Run("edit_and_prompt_mode", assertExecEditAndPromptMode)
+	t.Run("repl_and_no_history_mode", assertExecREPLAndNoHistoryMode)
+	t.Run("argv_mode", assertExecArgvMode)
+	t.Run("broadcast_stdin_mode", assertExecBroadcastStdinMode)
+}
+
+func assertExecModesMutuallyExclusive(t *testing.T) {
+	t.Helper()
+	pairs := [][]string{
+		{"--shell", "a.sh", "--edit", "node1"},
+		{"--shell", "a.sh", "--prompt", "node1"},
+		{"--shell", "a.sh", "--repl", "node1"},
+		{"--shell", "a.sh", "--argv", "node1", "--", "id"},
+		{"--shell", "a.sh", "--argv", "node1", "id"},
+		{"--shell", "a.sh", "--edit", "node1", "id"},
+		{"--shell", "a.sh", "--prompt", "node1", "id"},
+		{"--shell", "a.sh", "--repl", "node1", "id"},
+		{"--edit", "--prompt", "node1"},
+		{"--edit", "--prompt", "node1", "id"},
+		{"--edit", "--repl", "node1"},
+		{"--edit", "--repl", "node1", "id"},
+		{"--edit", "--argv", "node1", "--", "id"},
+		{"--edit", "--argv", "node1", "id"},
+		{"--nodes", "n1", "--edit", "--argv", "id"},
+		{"--prompt", "--repl", "node1"},
+		{"--prompt", "--repl", "node1", "id"},
+		{"--prompt", "--argv", "node1", "--", "id"},
+		{"--prompt", "--argv", "node1", "id"},
+		{"--repl", "--argv", "node1", "--", "id"},
+		{"--repl", "--argv", "node1", "id"},
+	}
+	for _, args := range pairs {
+		_, err := sshfmt.ParseExecArgs(args)
+		assertExecUsageErrorID(t, strings.Join(args, " "), err, rooti18n.KeyCLIExecModesConflict)
+	}
+	_, noHistErr := sshfmt.ParseExecArgs([]string{"--edit", "--no-history", "node1", "id"})
+	assertExecUsageErrorID(t, "--edit --no-history node1 id", noHistErr, rooti18n.KeyCLIExecNoHistoryRequiresREPL)
+	// Script modes combined with --stdin and an extra positional must surface --stdin conflict ahead of script_args_require_dash.
+	for _, args := range [][]string{
+		{"--edit", "--stdin", "node1", "echo", "hi"},
+		{"--prompt", "--stdin", "node1", "echo", "hi"},
+		{"--shell", "deploy.sh", "--stdin", "node1", "echo", "hi"},
+		{"--nodes", "n1", "--edit", "--stdin", "echo", "hi"},
+	} {
+		_, err := sshfmt.ParseExecArgs(args)
+		assertExecUsageErrorID(t, strings.Join(args, " "), err, rooti18n.KeyCLIExecStdinConflict)
+	}
+	_, modeOverStdinErr := sshfmt.ParseExecArgs([]string{"--edit", "--repl", "--stdin", "node1", "echo", "hi"})
+	assertExecUsageErrorID(t, "--edit --repl --stdin node1 echo hi", modeOverStdinErr, rooti18n.KeyCLIExecModesConflict)
+	// Single-mode script invocations without '--' must still report script_args_require_dash
+	// (including when a conflicting mode flag appears only after the extra positional or is reset via =false).
+	for _, args := range [][]string{
+		{"--edit", "node1", "id"},
+		{"--edit", "node1", "id", "--argv"},
+		{"--edit", "node1", "echo", "--stdin"},
+		{"--edit", "--argv", "--argv=false", "node1", "id"},
+		{"--edit", "--stdin", "--stdin=false", "node1", "echo", "hi"},
+	} {
+		_, err := sshfmt.ParseExecArgs(args)
+		assertExecUsageErrorID(t, strings.Join(args, " "), err, rooti18n.KeyCLIExecScriptArgsRequireDash)
+	}
+	// Resetting a bool mode flag with =false must not clobber --shell or trigger false conflict.
+	pShell, err := sshfmt.ParseExecArgs([]string{"--shell", "a.sh", "--edit=false", "node1"})
+	if err != nil || !pShell.HasShell || pShell.EditMode {
+		t.Fatalf("--shell a.sh --edit=false node1 失配: %+v err=%v", pShell, err)
+	}
+	_, extraErr := sshfmt.ParseExecArgs([]string{"--shell", "a.sh", "--edit=false", "node1", "extra"})
+	assertExecUsageErrorID(t, "--shell a.sh --edit=false node1 extra", extraErr, rooti18n.KeyCLIExecScriptArgsRequireDash)
+
+	pReset, err := sshfmt.ParseExecArgs([]string{"--edit", "--edit=false", "--argv", "node1", "echo", "hi"})
+	if err != nil || pReset.EditMode || !pReset.ArgvMode || !slices.Equal(pReset.CommandArgs, []string{"echo", "hi"}) {
+		t.Fatalf("--edit --edit=false --argv 失配: %+v err=%v", pReset, err)
+	}
+	// Remote passthrough flags must never activate local modes.
+	pRemote, err := sshfmt.ParseExecArgs([]string{"node1", "echo", "--argv", "--edit", "--prompt", "--repl", "--no-history", "--stdin"})
+	if err != nil || pRemote.ArgvMode || pRemote.EditMode || pRemote.PromptMode || pRemote.REPLMode || pRemote.NoHistory || pRemote.BroadcastStdin {
+		t.Fatalf("远端标志不应激活本地模式: %+v err=%v", pRemote, err)
+	}
+}
+
+func assertExecEditAndPromptMode(t *testing.T) {
+	t.Helper()
+	pEdit, err := sshfmt.ParseExecArgs([]string{"--edit", "--json", "node1", "--", "arg1", "-v"})
+	if err != nil || !pEdit.EditMode || !pEdit.Common.JSON || !pEdit.HasDash || !slices.Equal(pEdit.ScriptArgs, []string{"arg1", "-v"}) || len(pEdit.CommandArgs) != 0 {
+		t.Fatalf("--edit 带脚本参数解析失配: %+v err=%v", pEdit, err)
+	}
+	pPrompt, err := sshfmt.ParseExecArgs([]string{"--prompt", "--nodes", "n1,n2", "--", "x"})
+	if err != nil || !pPrompt.PromptMode || !slices.Equal(pPrompt.Nodes, []string{"n1", "n2"}) || !slices.Equal(pPrompt.ScriptArgs, []string{"x"}) {
+		t.Fatalf("--prompt 批量模式解析失配: %+v err=%v", pPrompt, err)
+	}
+	if _, err := sshfmt.ParseExecArgs([]string{"-t", "-T", "--edit", "node1", "--"}); err != nil {
+		t.Fatalf("-t -T --edit 应允许零参脚本模式: %v", err)
+	}
+	if _, err := sshfmt.ParseExecArgs([]string{"node1", "--prompt"}); err != nil {
+		t.Fatalf("target 后置 --prompt 应允许: %v", err)
+	}
+
+	for _, modeFlag := range []string{"--edit", "--prompt"} {
+		_, errPTY := sshfmt.ParseExecArgs([]string{"-t", modeFlag, "node1"})
+		assertExecUsageErrorID(t, "-t "+modeFlag, errPTY, rooti18n.KeyCLIExecScriptNoPTY)
+
+		_, errPos := sshfmt.ParseExecArgs([]string{modeFlag, "node1", "extra"})
+		assertExecUsageErrorID(t, modeFlag+" extra", errPos, rooti18n.KeyCLIExecScriptArgsRequireDash)
+
+		_, errSym := sshfmt.ParseExecArgs([]string{modeFlag, "--symlink-policy", "reject", "node1"})
+		assertExecUsageErrorID(t, modeFlag+" --symlink-policy", errSym, rooti18n.KeyCLIExecSymlinkPolicyRequiresFile)
+
+		_, errStdin := sshfmt.ParseExecArgs([]string{modeFlag, "--stdin", "node1"})
+		assertExecUsageErrorID(t, modeFlag+" --stdin", errStdin, rooti18n.KeyCLIExecStdinConflict)
+
+		_, errNoHist := sshfmt.ParseExecArgs([]string{modeFlag, "--no-history", "node1"})
+		assertExecUsageErrorID(t, modeFlag+" --no-history", errNoHist, rooti18n.KeyCLIExecNoHistoryRequiresREPL)
+
+		_, errDashNoTarget := sshfmt.ParseExecArgs([]string{modeFlag, "--", "node1"})
+		assertExecUsageErrorID(t, modeFlag+" -- node1", errDashNoTarget, rooti18n.KeyCLIExecMissingTarget)
+	}
+}
+
+func assertExecREPLAndNoHistoryMode(t *testing.T) {
+	t.Helper()
+	pSingle, err := sshfmt.ParseExecArgs([]string{"--repl", "--no-history", "--remember", "-t", "-T", "node1"})
+	if err != nil || !pSingle.REPLMode || !pSingle.NoHistory || !pSingle.Remember.Enabled || !slices.Equal(pSingle.Targets, []string{"node1"}) {
+		t.Fatalf("单目标 --repl --no-history --remember 解析失配: %+v err=%v", pSingle, err)
+	}
+	pBatch, err := sshfmt.ParseExecArgs([]string{"--repl", "--nodes", "n1,n2", "--stream", "--json", "--json=false"})
+	if err != nil || !pBatch.REPLMode || !pBatch.Stream || pBatch.Common.JSON || !slices.Equal(pBatch.Nodes, []string{"n1", "n2"}) {
+		t.Fatalf("批量 --repl 解析失配: %+v err=%v", pBatch, err)
+	}
+	for _, tc := range []struct {
+		args   []string
+		wantID domi18n.MessageID
+	}{
+		{[]string{"--repl", "-t", "node1"}, rooti18n.KeyCLIExecREPLNoPTY},
+		{[]string{"--repl", "-tt", "node1"}, rooti18n.KeyCLIExecREPLNoPTY},
+		{[]string{"--repl", "--json", "node1"}, rooti18n.KeyCLIExecREPLNoJSON},
+		{[]string{"--repl", "--out-dir", "/tmp/out", "--nodes", "n1"}, rooti18n.KeyCLIExecREPLNoOutDir},
+		{[]string{"--repl", "--symlink-policy", "reject", "node1"}, rooti18n.KeyCLIExecSymlinkPolicyRequiresFile},
+		{[]string{"--repl", "--stdin", "node1"}, rooti18n.KeyCLIExecStdinConflict},
+		{[]string{"--repl", "node1", "uname"}, rooti18n.KeyCLIExecREPLNoCommand},
+		{[]string{"--repl", "--nodes", "n1", "uname"}, rooti18n.KeyCLIExecREPLNoCommand},
+		{[]string{"--repl", "node1", "--"}, rooti18n.KeyCLIExecREPLNoCommand},
+		{[]string{"--repl", "node1", "--", "uname"}, rooti18n.KeyCLIExecREPLNoCommand},
+		{[]string{"--repl", "--nodes", "n1", "--"}, rooti18n.KeyCLIExecREPLNoCommand},
+		{[]string{"--repl", "--", "node1"}, rooti18n.KeyCLIExecMissingTarget},
+		{[]string{"--repl", "--nodes", "n1", "--remember"}, rooti18n.KeyCLIRememberConflictFlag},
+		{[]string{"--no-history", "node1", "id"}, rooti18n.KeyCLIExecNoHistoryRequiresREPL},
+		{[]string{"--no-history", "--shell", "a.sh", "node1"}, rooti18n.KeyCLIExecNoHistoryRequiresREPL},
+		{[]string{"--no-history", "--argv", "node1", "id"}, rooti18n.KeyCLIExecNoHistoryRequiresREPL},
+	} {
+		_, err := sshfmt.ParseExecArgs(tc.args)
+		assertExecUsageErrorID(t, strings.Join(tc.args, " "), err, tc.wantID)
+	}
+	if p, err := sshfmt.ParseExecArgs([]string{"--no-history", "--no-history=false", "node1", "id"}); err != nil || p.NoHistory {
+		t.Fatalf("--no-history=false 应放行: %+v err=%v", p, err)
+	}
+}
+
+func assertExecArgvMode(t *testing.T) {
+	t.Helper()
+	p1, err := sshfmt.ParseExecArgs([]string{
+		"--argv", "--stdin", "--priv", "--workdir", "/srv/app", "--env", "K=V",
+		"--dialect", "posix", "--interpreter", "bash", "node1", "--", "grep", "-F", "a b",
+	})
+	if err != nil || !p1.ArgvMode || !p1.BroadcastStdin || !p1.Privilege.IsActive() || !slices.Equal(p1.CommandArgs, []string{"grep", "-F", "a b"}) {
+		t.Fatalf("--argv 全量合法组合失配: %+v err=%v", p1, err)
+	}
+	pDashTarget, err := sshfmt.ParseExecArgs([]string{"--argv", "--", "-weird-host", "uname", "-a"})
+	if err != nil || !pDashTarget.ArgvMode || !slices.Equal(pDashTarget.Targets, []string{"-weird-host"}) || !slices.Equal(pDashTarget.CommandArgs, []string{"uname", "-a"}) {
+		t.Fatalf("--argv -- -weird-host 目标提升失配: %+v err=%v", pDashTarget, err)
+	}
+	pPTY, err := sshfmt.ParseExecArgs([]string{"--argv", "-t", "node1", "vim", "my file.txt"})
+	if err != nil || !pPTY.ArgvMode || pPTY.RequestTTY != engine.RequestTTYYes || !slices.Equal(pPTY.CommandArgs, []string{"vim", "my file.txt"}) {
+		t.Fatalf("--argv -t 应允许 PTY: %+v err=%v", pPTY, err)
+	}
+	for _, tc := range []struct {
+		args   []string
+		wantID domi18n.MessageID
+	}{
+		{[]string{"--argv", "node1"}, rooti18n.KeyCLIExecArgvMissingCommand},
+		{[]string{"--argv", "--nodes", "n1"}, rooti18n.KeyCLIExecArgvMissingCommand},
+		{[]string{"--argv", "node1", "--"}, rooti18n.KeyCLIExecArgvMissingCommand},
+		{[]string{"--argv", "--", "-weird-host"}, rooti18n.KeyCLIExecArgvMissingCommand},
+		{[]string{"--argv", "--symlink-policy", "reject", "node1", "id"}, rooti18n.KeyCLIExecSymlinkPolicyRequiresFile},
+		{[]string{"--argv", "--stdin", "-t", "node1", "cat"}, rooti18n.KeyCLIExecStdinNoPTY},
+		{[]string{"--argv", "-t", "--json", "node1", "id"}, rooti18n.KeyCLIInteractiveNoJSON},
+	} {
+		_, err := sshfmt.ParseExecArgs(tc.args)
+		assertExecUsageErrorID(t, strings.Join(tc.args, " "), err, tc.wantID)
+	}
+}
+
+func assertExecBroadcastStdinMode(t *testing.T) {
+	t.Helper()
+	pBatch, err := sshfmt.ParseExecArgs([]string{"--stdin", "--nodes", "n1,n2", "--", "cat"})
+	if err != nil || !pBatch.BroadcastStdin || !slices.Equal(pBatch.CommandArgs, []string{"cat"}) {
+		t.Fatalf("--stdin 批量命令解析失配: %+v err=%v", pBatch, err)
+	}
+	if _, err := sshfmt.ParseExecArgs([]string{"--stdin", "-t", "-T", "node1", "cat"}); err != nil {
+		t.Fatalf("--stdin -t -T 取消 PTY 应放行: %v", err)
+	}
+	if _, err := sshfmt.ParseExecArgs([]string{"--stdin", "--stdin=false", "--shell", "a.sh", "node1"}); err != nil {
+		t.Fatalf("--stdin=false --shell 应放行: %v", err)
+	}
+	for _, tc := range []struct {
+		args   []string
+		wantID domi18n.MessageID
+	}{
+		{[]string{"--stdin", "node1"}, rooti18n.KeyCLIExecStdinMissingCommand},
+		{[]string{"--stdin", "node1", "--"}, rooti18n.KeyCLIExecStdinMissingCommand},
+		{[]string{"--stdin", "--nodes", "n1"}, rooti18n.KeyCLIExecStdinMissingCommand},
+		{[]string{"--stdin", "-t", "node1", "cat"}, rooti18n.KeyCLIExecStdinNoPTY},
+		{[]string{"--stdin", "-tt", "node1", "cat"}, rooti18n.KeyCLIExecStdinNoPTY},
+		{[]string{"--stdin", "--shell", "a.sh", "node1"}, rooti18n.KeyCLIExecStdinConflict},
+	} {
+		_, err := sshfmt.ParseExecArgs(tc.args)
+		assertExecUsageErrorID(t, strings.Join(tc.args, " "), err, tc.wantID)
+	}
+}
+
+func TestParseExecArgs_UpfrontBatchPrivTimeoutEnvAndMaxOutputValidation(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	for _, args := range [][]string{
+		{"--edit", "--nodes", "n1,n2", "--sudo", "--privilege-timeout", "5s"},
+		{"--prompt", "--nodes", "n1,n2", "--sudo", "--privilege-timeout", "5s"},
+		{"--stdin", "--nodes", "n1,n2", "--sudo", "--privilege-timeout", "5s", "--", "cat"},
+		{"--repl", "--nodes", "n1,n2", "--sudo", "--privilege-timeout", "5s"},
+		{"--all", "--sudo", "--privilege-timeout", "5s", "--", "id"},
+	} {
+		_, err := sshfmt.ParseExecArgs(args)
+		assertExecUsageErrorID(t, strings.Join(args, " "), err, rooti18n.KeyCLIExecBatchPrivTimeoutUnsupported)
+	}
+
+	tooManyArgs := append([]string{"--edit", "node1", "--"}, slices.Repeat([]string{"x"}, 1025)...)
+	for _, args := range [][]string{
+		{"--edit", "--env", "123=bad", "node1"},
+		{"--prompt", "--env", "123=bad", "node1"},
+		{"--repl", "--env", "123=bad", "node1"},
+		{"--edit", "--max-output-bytes", "0", "node1"},
+		{"--prompt", "--max-output-bytes", "0", "node1"},
+		{"--repl", "--max-output-bytes", "0", "node1"},
+		{"--repl", "--max-output-bytes", "67108865", "node1"},
+		{"--edit", "node1", "--", "bad\x07arg"},
+		{"--prompt", "node1", "--", "bad\x07arg"},
+		{"--shell", "deploy.sh", "node1", "--", "bad\x07arg"},
+		{"--edit", "node1", "--", strings.Repeat("a", (64<<10)+1)},
+		tooManyArgs,
+	} {
+		_, err := sshfmt.ParseExecArgs(args)
+		assertExecUsageErrorID(t, strings.Join(args[:min(len(args), 6)], " "), err, rooti18n.KeyCLIExecPlanFailed)
+	}
+
+	for _, okArgs := range [][]string{
+		{"--edit", "--env", "APP_ENV=prod", "--max-output-bytes", "1", "node1"},
+		{"--edit", "node1", "--", "", "hello world", "line1\nline2"},
+		{"--repl", "--env", "APP_ENV=prod", "--max-output-bytes", "67108864", "node1"},
+		{"--sudo", "--privilege-timeout", "5s", "node1", "--", "id"},
+	} {
+		if _, err := sshfmt.ParseExecArgs(okArgs); err != nil {
+			t.Fatalf("合法参数 %v 不应失败: %v", okArgs, err)
+		}
+	}
+}
+
 func assertExecUsageErrorID(t *testing.T, label string, err error, wantID domi18n.MessageID) {
 	t.Helper()
 	if err == nil {

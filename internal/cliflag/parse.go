@@ -33,16 +33,20 @@ func Parse(spec CommandSpec, args []string) (Parsed, error) {
 }
 
 type parserState struct {
-	spec        CommandSpec
-	args        []string
-	idx         *flagIndex
-	stopPolicy  StopPolicy
-	disableHelp bool
-	enteredSub  bool
-	hasAll      bool
-	hasOtherInc bool
-	hasShell    bool
-	out         Parsed
+	spec            CommandSpec
+	args            []string
+	idx             *flagIndex
+	stopPolicy      StopPolicy
+	disableHelp     bool
+	enteredSub      bool
+	hasAll          bool
+	hasOtherInc     bool
+	scriptModeFlags map[string]bool
+	out             Parsed
+}
+
+func (s *parserState) hasActiveScriptMode() bool {
+	return len(s.scriptModeFlags) > 0
 }
 
 func (s *parserState) stepToken(i int) (advance int, done bool, err error) {
@@ -125,7 +129,7 @@ func (s *parserState) handleExecPositional(i int, tok string) (int, bool, error)
 		s.out.Positionals = append(s.out.Positionals, tok)
 		return 0, false, nil
 	}
-	if s.hasShell {
+	if s.hasActiveScriptMode() {
 		return 0, true, i18n.EF(ErrUsage, i18n.KeyCLIExecScriptArgsRequireDash)
 	}
 	s.out.PassThrough = cloneStrings(s.args[i:])
@@ -260,6 +264,13 @@ func (s *parserState) recordOccurrence(def FlagDef, occ Occurrence) {
 		}
 		s.hasOtherInc = true
 	case FlagRoleScriptMode:
-		s.hasShell = def.Kind != FlagBool || occ.BoolVal
+		if def.Kind == FlagValue || occ.BoolVal {
+			if s.scriptModeFlags == nil {
+				s.scriptModeFlags = make(map[string]bool)
+			}
+			s.scriptModeFlags[def.ID] = true
+			return
+		}
+		delete(s.scriptModeFlags, def.ID)
 	}
 }

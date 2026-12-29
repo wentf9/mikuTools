@@ -236,6 +236,7 @@ func TestBuildLaunchProfile_MatrixAndValidation(t *testing.T) {
 		{"server_interp", noneD, execution.InterpreterServer, execution.LoginModeUnset, execution.DialectUnknown, execution.InterpreterServer, execution.LoginModeInherit},
 		{"pwsh_interp", noneD, execution.InterpreterPwsh, execution.LoginModeUnset, execution.DialectPowerShell, execution.InterpreterPwsh, execution.LoginModeDisabled},
 		{"login_only", noneD, execution.InterpreterInvalid, execution.LoginModeLogin, execution.DialectPOSIX, execution.InterpreterBash, execution.LoginModeLogin},
+		{"posix_login", someD(execution.DialectPOSIX), execution.InterpreterInvalid, execution.LoginModeLogin, execution.DialectPOSIX, execution.InterpreterBash, execution.LoginModeLogin},
 		{"bash_login", someD(execution.DialectPOSIX), execution.InterpreterBash, execution.LoginModeLogin, execution.DialectPOSIX, execution.InterpreterBash, execution.LoginModeLogin},
 	}
 	for _, tc := range validCases {

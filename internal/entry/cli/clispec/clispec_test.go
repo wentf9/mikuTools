@@ -363,10 +363,7 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 	if execSpec.StopPolicy != cliflag.StopExecAware {
 		t.Fatalf("Exec StopPolicy=%v", execSpec.StopPolicy)
 	}
-	assertFlagContract(t, execSpec, "all", cliflag.FlagBool, false, cliflag.FlagRoleInclusionSelector)
-	assertFlagContract(t, execSpec, "exclude-nodes", cliflag.FlagValue, false, cliflag.FlagRoleExclusionSelector)
-	assertFlagContract(t, execSpec, "shell", cliflag.FlagValue, false, cliflag.FlagRoleScriptMode)
-	assertFlagContract(t, execSpec, "symlink-policy", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertExecFlags(t, execSpec)
 
 	muxDaemon, ok := clispec.MuxSubcommand("daemon")
 	if !ok {
@@ -414,6 +411,30 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 		}
 	}
 	assertZModemTransferFlags(t)
+}
+
+func assertExecFlags(t *testing.T, execSpec cliflag.CommandSpec) {
+	t.Helper()
+	assertFlagContract(t, execSpec, "all", cliflag.FlagBool, false, cliflag.FlagRoleInclusionSelector)
+	assertFlagContract(t, execSpec, "exclude-nodes", cliflag.FlagValue, false, cliflag.FlagRoleExclusionSelector)
+	assertFlagContract(t, execSpec, "shell", cliflag.FlagValue, false, cliflag.FlagRoleScriptMode)
+	for _, tc := range []struct {
+		id   string
+		role cliflag.FlagRole
+	}{
+		{"argv", cliflag.FlagRoleNone},
+		{"edit", cliflag.FlagRoleScriptMode},
+		{"prompt", cliflag.FlagRoleScriptMode},
+		{"repl", cliflag.FlagRoleNone},
+		{"no-history", cliflag.FlagRoleNone},
+		{"stdin", cliflag.FlagRoleNone},
+	} {
+		f := assertFlagContract(t, execSpec, tc.id, cliflag.FlagBool, false, tc.role)
+		if len(f.Shorts) != 0 {
+			t.Fatalf("exec flag %q must be long-only: %+v", tc.id, f)
+		}
+	}
+	assertFlagContract(t, execSpec, "symlink-policy", cliflag.FlagValue, false, cliflag.FlagRoleNone)
 }
 
 func assertZModemSessionFlags(t *testing.T, spec cliflag.CommandSpec) {

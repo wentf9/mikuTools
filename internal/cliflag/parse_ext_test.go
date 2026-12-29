@@ -73,6 +73,12 @@ func testExecSpec() cliflag.CommandSpec {
 			cliflag.PrivilegeFlagDefs(false),
 			[]cliflag.FlagDef{
 				{ID: "shell", Long: "shell", Kind: cliflag.FlagValue, Role: cliflag.FlagRoleScriptMode},
+				{ID: "argv", Long: "argv", Kind: cliflag.FlagBool},
+				{ID: "edit", Long: "edit", Kind: cliflag.FlagBool, Role: cliflag.FlagRoleScriptMode},
+				{ID: "prompt", Long: "prompt", Kind: cliflag.FlagBool, Role: cliflag.FlagRoleScriptMode},
+				{ID: "repl", Long: "repl", Kind: cliflag.FlagBool},
+				{ID: "no-history", Long: "no-history", Kind: cliflag.FlagBool},
+				{ID: "stdin", Long: "stdin", Kind: cliflag.FlagBool},
 				{ID: "symlink-policy", Long: "symlink-policy", Kind: cliflag.FlagValue},
 				{ID: "tty", Shorts: []byte{'t'}, Kind: cliflag.FlagCount},
 			},
@@ -300,6 +306,10 @@ func TestParse_StopExecAware_RB6Matrix(t *testing.T) {
 		{"exclude_nodes_dash_preserves_empty_positionals", []string{"--exclude-nodes", "web1", "--", "uname", "-a"}, nil, []string{"uname", "-a"}, []string{"uname", "-a"}, 0},
 		{"shell_script_args_after_dash", []string{"--shell", "deploy.sh", "node1", "-v", "--", "", "a b", "-v"}, []string{"node1"}, nil, []string{"", "a b", "-v"}, 1},
 		{"post_target_shell_script_args_after_dash", []string{"node1", "-v", "--shell", "deploy.sh", "--", "a"}, []string{"node1"}, nil, []string{"a"}, 1},
+		{"edit_script_args_after_dash", []string{"--edit", "node1", "--", "a", "-v"}, []string{"node1"}, nil, []string{"a", "-v"}, 1},
+		{"prompt_script_args_after_dash", []string{"--prompt", "--nodes", "n1", "--", "a", "b"}, nil, nil, []string{"a", "b"}, 0},
+		{"edit_false_clears_script_mode", []string{"--edit", "--edit=false", "node1", "uname", "-a"}, []string{"node1"}, []string{"uname", "-a"}, nil, -1},
+		{"argv_passthrough_preserves_remote_flags", []string{"--argv", "node1", "grep", "-v", "--edit"}, []string{"node1"}, []string{"grep", "-v", "--edit"}, nil, -1},
 		{"remote_shell_flag_passthrough", []string{"node1", "uname", "--shell", "x"}, []string{"node1"}, []string{"uname", "--shell", "x"}, nil, -1},
 	}
 	for _, tc := range cases {
@@ -313,10 +323,33 @@ func TestParse_StopExecAware_RB6Matrix(t *testing.T) {
 			{"--all", "--shell", "deploy.sh", "extra"},
 			{"node1", "--shell", "deploy.sh", "extra"},
 			{"--nodes", "n1", "--all", "--all=false", "--shell", "deploy.sh", "extra"},
+			{"--shell", "deploy.sh", "--edit=false", "node1", "extra"},
+			{"--shell", "deploy.sh", "--prompt=false", "node1", "extra"},
+			{"--edit", "node1", "extra"},
+			{"node1", "--edit", "extra"},
+			{"--edit", "--prompt=false", "node1", "extra"},
+			{"--prompt", "node1", "extra"},
+			{"--nodes", "n1", "--prompt", "extra"},
 		} {
 			_, err := cliflag.Parse(spec, args)
 			assertUsageErrorID(t, strings.Join(args, " "), err, i18n.KeyCLIExecScriptArgsRequireDash)
 		}
+	})
+	t.Run("script_mode_count_flag_false_clears_mode", func(t *testing.T) {
+		countSpec := cliflag.CommandSpec{
+			Name:        "exec-count",
+			StopPolicy:  cliflag.StopExecAware,
+			CommonFlags: cliflag.CommonFlagsFull,
+			Flags: []cliflag.FlagDef{
+				{ID: "script-count", Long: "script-count", Kind: cliflag.FlagCount, Role: cliflag.FlagRoleScriptMode},
+			},
+		}
+		if _, err := cliflag.Parse(countSpec, []string{"--script-count", "node1", "extra"}); err == nil {
+			t.Fatal("--script-count should activate script mode")
+		} else {
+			assertUsageErrorID(t, "--script-count node1 extra", err, i18n.KeyCLIExecScriptArgsRequireDash)
+		}
+		assertExecAwareParseMatch(t, countSpec, []string{"--script-count", "--script-count=false", "node1", "uname", "-a"}, []string{"node1"}, []string{"uname", "-a"}, nil, -1)
 	})
 }
 

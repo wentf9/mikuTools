@@ -53,7 +53,7 @@ func inferDialectAndInterpreter(
 ) (algebraic.Option[execution.LaunchDialect], execution.Interpreter) {
 	if !interp.IsValid() {
 		if d, ok := dialectOpt.Get(); ok {
-			return dialectOpt, defaultInterpreterForDialect(d)
+			return dialectOpt, defaultInterpreterForDialect(d, login)
 		}
 		switch login {
 		case execution.LoginModeInherit:
@@ -72,9 +72,12 @@ func inferDialectAndInterpreter(
 	return dialectOpt, interp
 }
 
-func defaultInterpreterForDialect(d execution.LaunchDialect) execution.Interpreter {
+func defaultInterpreterForDialect(d execution.LaunchDialect, login execution.LoginMode) execution.Interpreter {
 	switch d {
 	case execution.DialectPOSIX:
+		if login == execution.LoginModeLogin {
+			return execution.InterpreterBash
+		}
 		return execution.InterpreterSH
 	case execution.DialectFish:
 		return execution.InterpreterFish

@@ -142,14 +142,19 @@ func matchNodeMessage(err error, target domi18n.MessageID) (msg domi18n.Message,
 	return msg, false
 }
 
-func FormatExecHumanHint(loc *i18n.Localizer, target, shellPath string, privNonInteractive bool, outcome execution.ExecutionOutcome, runErr error) (string, int, bool) {
+func FormatExecHumanHint(loc *i18n.Localizer, target, scriptMode string, privNonInteractive bool, outcome execution.ExecutionOutcome, runErr error) (string, int, bool) {
 	if runErr == nil {
 		return "", 0, false
 	}
 	if domi18n.HasErrorID(runErr, domi18n.KeyExecutionCmdScriptUnsupported) {
 		t := nonEmptyOr(strings.TrimSpace(target), "<target>")
-		sh := nonEmptyOr(strings.TrimSpace(shellPath), "-")
-		return loc.T(i18n.KeyCLIExecCmdScriptHint, i18n.BoundStr("target", t), i18n.BoundStr("shell", sh)), clikit.ExitUsage, true
+		mode, flag := splitExecScriptMode(scriptMode)
+		return loc.T(
+			i18n.KeyCLIExecCmdScriptHint,
+			i18n.BoundStr("target", t),
+			i18n.Str("mode", mode),
+			i18n.BoundStr("flag", flag),
+		), clikit.ExitUsage, true
 	}
 	if msg, ok := FindLocalizedMessage(runErr, domi18n.KeyExecutionPrivDialectUnsupported); ok {
 		return loc.Render(msg), clikit.ExitSSHError, true
@@ -169,6 +174,24 @@ func FormatExecHumanHint(loc *i18n.Localizer, target, shellPath string, privNonI
 		}
 	}
 	return "", 0, false
+}
+
+func splitExecScriptMode(raw string) (mode, flag string) {
+	trimmed := strings.TrimSpace(raw)
+	switch {
+	case trimmed == "", trimmed == "--shell":
+		return "--shell", "--shell -"
+	case trimmed == "--edit", trimmed == "--prompt", trimmed == "--repl":
+		return trimmed, trimmed
+	case strings.HasPrefix(trimmed, "--shell "):
+		path := strings.TrimSpace(strings.TrimPrefix(trimmed, "--shell "))
+		if path == "" {
+			path = "-"
+		}
+		return "--shell", "--shell " + path
+	default:
+		return "--shell", "--shell " + trimmed
+	}
 }
 
 func SanitizeHintTarget(target string) string {

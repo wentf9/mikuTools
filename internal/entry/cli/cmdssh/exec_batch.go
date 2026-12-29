@@ -20,21 +20,23 @@ type batchExecClient interface {
 
 var _ batchExecClient = (*engine.AutomationFacade)(nil)
 
-func runBatchExec(
+func runBatchExecWithStdin(
 	ctx context.Context,
 	rt *clikit.Runtime,
 	clients clikit.EngineClients,
 	parsed execArgs,
 	builtCmd builtExecCommand,
+	stdinData []byte,
 	jsonOut bool,
-) int {
+) (int, error) {
 	client, err := clikit.RequireCap[batchExecClient](clients.Automation, "AutomationClient")
 	if err != nil {
-		return rt.Fail(clikit.ExitGeneral, jsonOut, err)
+		return rt.Fail(clikit.ExitGeneral, jsonOut, err), err
 	}
 	priv := clikit.ToSessionPrivilegeFields(parsed.Privilege)
 	if priv.Timeout.IsSome() {
-		return rt.Fail(clikit.ExitUsage, jsonOut, i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecBatchPrivTimeoutUnsupported))
+		toErr := i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecBatchPrivTimeoutUnsupported)
+		return rt.Fail(clikit.ExitUsage, jsonOut, toErr), toErr
 	}
 	if priv.PromptMode == engine.PrivilegePromptForce && priv.PasswordRef.IsNone() && parsed.Concurrency > 1 && !jsonOut {
 		rt.WriteWarn(rt.Loc().T(i18n.KeyCLIExecBatchPromptSeqNote))
@@ -57,6 +59,7 @@ func runBatchExec(
 		AllowAdHocRules:          true,
 		Command:                  builtCmd.plan,
 		CommandIntent:            builtCmd.intent,
+		StdinData:                stdinData,
 		ExecutionOverride:        builtCmd.execOverride,
 		Privilege:                priv.Policy,
 		UseNodePrivilegeFallback: priv.UseNodeDefault,
@@ -70,7 +73,8 @@ func runBatchExec(
 		OutputTransform:          parsed.Encoding.DecoderFunc(),
 	}
 	rep, trace, runErr, streamed := executeBatchWithOptionalStream(ctx, rt, clients.Streams, client, req, parsed.Stream && !jsonOut, jsonOut)
-	return sshfmt.RenderBatchExecResultWithTrace(rt, rep, runErr, jsonOut, streamed, trace)
+	code := sshfmt.RenderBatchExecResultWithTrace(rt, rep, runErr, jsonOut, streamed, trace)
+	return code, runErr
 }
 
 func executeBatchWithOptionalStream(

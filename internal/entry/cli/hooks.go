@@ -34,6 +34,13 @@ type (
 	LocalZModemRequest = clikit.LocalZModemRequest
 	LocalZModemRunner  = clikit.LocalZModemRunner
 
+	ExecEditRequest   = clikit.ExecEditRequest
+	ExecScriptEditor  = clikit.ExecScriptEditor
+	ExecPromptRequest = clikit.ExecPromptRequest
+	ExecPromptReader  = clikit.ExecPromptReader
+	ExecREPLRequest   = clikit.ExecREPLRequest
+	ExecREPLRunner    = clikit.ExecREPLRunner
+
 	MCPStartRequest = clikit.MCPStartRequest
 	MCPRunner       = clikit.MCPRunner
 

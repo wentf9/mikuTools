@@ -26,10 +26,17 @@ func buildExecCommandPlan(
 	ctx context.Context,
 	rt *clikit.Runtime,
 	parsed execArgs,
+	jsonOut bool,
 ) (res builtExecCommand, failCode int, err error) {
 	if parsed.HasShell {
 		cp, ov, code, sErr := buildExecScriptPlan(ctx, rt, parsed, parsed.ShellPath)
 		return builtExecCommand{plan: cp, execOverride: ov, kind: cp.Kind()}, code, sErr
+	}
+	if parsed.EditMode {
+		return buildExecEditPlan(ctx, rt, parsed)
+	}
+	if parsed.PromptMode {
+		return buildExecPromptPlan(ctx, rt, parsed, jsonOut)
 	}
 	if len(parsed.CommandArgs) > 0 {
 		return buildPositionalExecCommand(parsed)
@@ -49,7 +56,7 @@ func buildPositionalExecCommand(parsed execArgs) (res builtExecCommand, failCode
 	if pErr != nil {
 		return res, clikit.ExitUsage, pErr
 	}
-	if execOverride.IsNone() && (parsed.WorkDir.IsSome() || len(parsed.EnvVars) > 0) {
+	if execOverride.IsNone() && (parsed.ArgvMode || parsed.WorkDir.IsSome() || len(parsed.EnvVars) > 0) {
 		intent, iErr := buildPositionalCommandIntent(parsed)
 		if iErr != nil {
 			return res, clikit.ExitUsage, iErr
@@ -64,19 +71,20 @@ func buildPositionalExecCommand(parsed execArgs) (res builtExecCommand, failCode
 }
 
 func buildPositionalCommandIntent(parsed execArgs) (zero execution.CommandIntent, err error) {
-	cmdText := parsed.CommandArgs[0]
-	if len(parsed.CommandArgs) > 1 {
-		cmdText = strings.Join(parsed.CommandArgs, " ")
-	}
-	intent, iErr := execution.NewCommandIntent(execution.CommandIntentSpec{
+	spec := execution.CommandIntentSpec{
 		Kind:           execution.PlanKindCommand,
-		Command:        cmdText,
 		WorkDir:        parsed.WorkDir,
 		Env:            parsed.EnvVars,
 		Timeout:        parsed.Timeout,
 		MaxOutputBytes: parsed.MaxOutputBytes,
 		PTY:            parsed.RequestTTY == engine.RequestTTYYes || parsed.RequestTTY == engine.RequestTTYForce,
-	})
+	}
+	if parsed.ArgvMode {
+		spec.Argv = parsed.CommandArgs
+	} else {
+		spec.Command = joinCommandArgs(parsed.CommandArgs)
+	}
+	intent, iErr := execution.NewCommandIntent(spec)
 	if iErr != nil {
 		return zero, i18n.WrapS(clikit.ErrUsage, iErr, i18n.KeyCLIExecPlanFailed)
 	}
@@ -88,24 +96,57 @@ func buildPositionalCommandPlan(
 	execOverride algebraic.Option[execution.LaunchProfile],
 ) (cp execution.CommandPlan, err error) {
 	prof := execOverride.OrElse(execution.DefaultServerLaunchProfile())
-	cmdText := parsed.CommandArgs[0]
-	if len(parsed.CommandArgs) > 1 {
-		cmdText = strings.Join(parsed.CommandArgs, " ")
-	}
-	built, cErr := execution.NewCommandPlan(execution.CommandPlanSpec{
+	spec := execution.CommandPlanSpec{
 		Kind:           execution.PlanKindCommand,
 		Profile:        prof,
-		Command:        cmdText,
 		WorkDir:        parsed.WorkDir,
 		Env:            parsed.EnvVars,
 		Timeout:        parsed.Timeout,
 		MaxOutputBytes: parsed.MaxOutputBytes,
 		PTY:            parsed.RequestTTY == engine.RequestTTYYes || parsed.RequestTTY == engine.RequestTTYForce,
-	})
+	}
+	if parsed.ArgvMode {
+		spec.Argv = parsed.CommandArgs
+	} else {
+		spec.Command = joinCommandArgs(parsed.CommandArgs)
+	}
+	built, cErr := execution.NewCommandPlan(spec)
 	if cErr != nil {
 		return cp, i18n.WrapS(clikit.ErrUsage, cErr, i18n.KeyCLIExecPlanFailed)
 	}
 	return built, nil
+}
+
+func joinCommandArgs(args []string) string {
+	if len(args) == 1 {
+		return args[0]
+	}
+	return strings.Join(args, " ")
+}
+
+func validateScriptModePreLaunch(parsed execArgs) error {
+	if parsed.Interpreter.IsValid() {
+		_, _, _, err := buildExecScriptPlanFromText(parsed, ":")
+		return err
+	}
+	if parsed.Dialect.IsNone() && !parsed.LoginMode.IsValid() && len(parsed.ScriptArgs) == 0 {
+		return nil
+	}
+	if _, _, _, err := buildExecScriptPlanFromText(parsed, ":"); err == nil {
+		return nil
+	}
+	for _, shebang := range []string{
+		"#!/bin/sh\n:",
+		"#!/usr/bin/env bash\n:",
+		"#!/usr/bin/env fish\n:",
+		"#!/usr/bin/env pwsh\n:",
+	} {
+		if _, _, _, err := buildExecScriptPlanFromText(parsed, shebang); err == nil {
+			return nil
+		}
+	}
+	_, _, _, err := buildExecScriptPlanFromText(parsed, ":")
+	return err
 }
 
 func buildExecScriptPlan(
@@ -114,6 +155,9 @@ func buildExecScriptPlan(
 	parsed execArgs,
 	sourcePath string,
 ) (cp execution.CommandPlan, outOverride algebraic.Option[execution.LaunchProfile], failCode int, err error) {
+	if preErr := validateScriptModePreLaunch(parsed); preErr != nil {
+		return cp, outOverride, clikit.ExitUsage, preErr
+	}
 	data, _, readErr := rt.ReadLocalInput(ctx, sourcePath, parsed.SymlinkPolicy, defaultMaxScriptBytes)
 	if readErr != nil {
 		code := clikit.ExitGeneral
@@ -122,7 +166,13 @@ func buildExecScriptPlan(
 		}
 		return cp, outOverride, code, readErr
 	}
-	scriptText := string(data)
+	return buildExecScriptPlanFromText(parsed, string(data))
+}
+
+func buildExecScriptPlanFromText(
+	parsed execArgs,
+	scriptText string,
+) (cp execution.CommandPlan, outOverride algebraic.Option[execution.LaunchProfile], failCode int, err error) {
 	if strings.TrimSpace(scriptText) == "" {
 		return cp, outOverride, clikit.ExitUsage, i18n.EF(clikit.ErrUsage, i18n.KeyCLIExecScriptEmpty)
 	}
@@ -179,7 +229,10 @@ func resolveScriptInterpreter(scriptText string, parsed execArgs) execution.Inte
 		return shebangInterp
 	}
 	if d, ok := parsed.Dialect.Get(); ok {
-		return defaultScriptInterpreterForDialect(d)
+		return defaultScriptInterpreterForDialect(d, parsed.LoginMode)
+	}
+	if parsed.LoginMode == execution.LoginModeLogin {
+		return execution.InterpreterBash
 	}
 	return execution.InterpreterSH
 }
@@ -197,9 +250,12 @@ func resolveScriptDialect(
 	return algebraic.None[execution.LaunchDialect]()
 }
 
-func defaultScriptInterpreterForDialect(d execution.LaunchDialect) execution.Interpreter {
+func defaultScriptInterpreterForDialect(d execution.LaunchDialect, login execution.LoginMode) execution.Interpreter {
 	switch d {
 	case execution.DialectPOSIX:
+		if login == execution.LoginModeLogin {
+			return execution.InterpreterBash
+		}
 		return execution.InterpreterSH
 	case execution.DialectFish:
 		return execution.InterpreterFish
