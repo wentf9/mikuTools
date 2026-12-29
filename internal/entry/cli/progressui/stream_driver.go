@@ -2,6 +2,7 @@ package progressui
 
 import (
 	"context"
+	"time"
 
 	"github.com/wentf9/xops-cli/core/conc"
 	"github.com/wentf9/xops-cli/core/events"
@@ -13,7 +14,27 @@ type NamedStream struct {
 }
 
 func (r *Renderer) DrainStream(ctx context.Context, stream *events.OperationStream) error {
-	return r.drainStreamWithNode(ctx, stream, "")
+	if stream == nil {
+		return nil
+	}
+	if ctx == nil || !r.Active() || r.minInterval <= 0 {
+		return r.drainStreamWithNode(ctx, stream, "")
+	}
+	var drainErr error
+	drainCtx := context.WithoutCancel(ctx)
+	waitErr := conc.RunWait(drainCtx, func(_ context.Context, n *conc.Nursery) error {
+		stopTick := make(chan struct{})
+		defer close(stopTick)
+		if err := r.startTrailingFlush(n, stopTick); err != nil {
+			return err
+		}
+		drainErr = r.drainStreamWithNode(ctx, stream, "")
+		return nil
+	})
+	if drainErr != nil {
+		return drainErr
+	}
+	return waitErr
 }
 
 func (r *Renderer) drainStreamWithNode(ctx context.Context, stream *events.OperationStream, nodeLabel string) error {
@@ -74,6 +95,11 @@ func (r *Renderer) RunWithNamedStreams(ctx context.Context, streams []NamedStrea
 	var fnErr error
 	drainCtx := context.WithoutCancel(ctx)
 	waitErr := conc.RunWait(drainCtx, func(_ context.Context, n *conc.Nursery) error {
+		stopTick := make(chan struct{})
+		defer close(stopTick)
+		if err := r.startTrailingFlush(n, stopTick); err != nil {
+			return err
+		}
 		for _, ns := range streams {
 			if ns.Stream == nil {
 				continue
@@ -94,6 +120,84 @@ func (r *Renderer) RunWithNamedStreams(ctx context.Context, streams []NamedStrea
 		return fnErr
 	}
 	return waitErr
+}
+
+func (r *Renderer) startTrailingFlush(n *conc.Nursery, stop <-chan struct{}) error {
+	if !r.Active() || r.minInterval <= 0 {
+		return nil
+	}
+	return n.Go(func(c context.Context) error {
+		r.runTrailingFlushLoop(c, stop)
+		return nil
+	})
+}
+
+func (r *Renderer) runTrailingFlushLoop(ctx context.Context, stop <-chan struct{}) {
+	var (
+		timer   *time.Timer
+		timerC  <-chan time.Time
+		prevNow time.Time
+		hasPrev bool
+	)
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+
+	step := func(fromTimer bool) {
+		wait, now, needWait := r.tickFlushOrDelay()
+		if !needWait {
+			timerC = nil
+			hasPrev = false
+			return
+		}
+		if fromTimer && hasPrev && !now.After(prevNow) {
+			wait = r.minInterval
+		}
+		prevNow = now
+		hasPrev = true
+		timer, timerC = armTrailingTimer(timer, wait, r.minInterval)
+	}
+
+	select {
+	case <-stop:
+		return
+	case <-ctx.Done():
+		return
+	default:
+	}
+	step(false)
+
+	for {
+		var dirtyCh <-chan struct{}
+		if timerC == nil {
+			dirtyCh = r.dirtyCh
+		}
+		select {
+		case <-stop:
+			return
+		case <-ctx.Done():
+			return
+		case <-dirtyCh:
+			step(false)
+		case <-timerC:
+			timerC = nil
+			step(true)
+		}
+	}
+}
+
+func armTrailingTimer(timer *time.Timer, wait, fallback time.Duration) (*time.Timer, <-chan time.Time) {
+	if wait <= 0 {
+		wait = fallback
+	}
+	if timer == nil {
+		timer = time.NewTimer(wait)
+	} else {
+		timer.Reset(wait)
+	}
+	return timer, timer.C
 }
 
 func closeStreams(streams []*events.OperationStream) {

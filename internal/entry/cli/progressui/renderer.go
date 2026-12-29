@@ -64,6 +64,7 @@ type Renderer struct {
 	widthFunc   func() int
 	barWidth    int
 	minInterval time.Duration
+	dirtyCh     chan struct{}
 
 	mu           sync.Mutex
 	items        map[string]transferEntry
@@ -106,6 +107,7 @@ func New(cfg Config) *Renderer {
 		widthFunc:   cfg.WidthFunc,
 		barWidth:    barWidth,
 		minInterval: interval,
+		dirtyCh:     make(chan struct{}, 1),
 		items:       make(map[string]transferEntry),
 	}
 	if active && cfg.BindPromptPause != nil {
@@ -160,6 +162,10 @@ func (r *Renderer) handleProgressWithNode(ev *events.TransferProgressEvent, node
 	r.dirty = true
 	if r.pauseDepth == 0 && (!r.hasRendered || entry.done || now.Sub(r.lastRenderAt) >= r.minInterval) {
 		r.renderLocked(now)
+		return
+	}
+	if r.pauseDepth == 0 {
+		r.notifyDirtyLocked()
 	}
 }
 
@@ -189,6 +195,9 @@ func (r *Renderer) Resume() {
 	if r.pauseDepth == 0 && !r.closed && len(r.items) > 0 {
 		r.renderLocked(now)
 	}
+	if r.pauseDepth == 0 && !r.closed && r.dirty {
+		r.notifyDirtyLocked()
+	}
 }
 
 func (r *Renderer) Flush() {
@@ -200,6 +209,47 @@ func (r *Renderer) Flush() {
 	defer r.mu.Unlock()
 	if !r.closed && r.pauseDepth == 0 && r.dirty && len(r.items) > 0 {
 		r.renderLocked(now)
+	}
+}
+
+// TickFlush 补刷节流窗口到期后仍积压的 dirty 进度，
+// 防止同波次事件被节流吞掉后长时间冻结在旧百分比。
+func (r *Renderer) TickFlush() {
+	_, _, _ = r.tickFlushOrDelay()
+}
+
+func (r *Renderer) tickFlushOrDelay() (time.Duration, time.Time, bool) {
+	if !r.Active() {
+		return 0, time.Time{}, false
+	}
+	now := r.clock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.pauseDepth != 0 || len(r.items) == 0 || !r.dirty {
+		return 0, now, false
+	}
+	if !r.hasRendered || r.minInterval <= 0 {
+		r.renderLocked(now)
+		return 0, now, false
+	}
+	elapsed := now.Sub(r.lastRenderAt)
+	if elapsed >= r.minInterval {
+		r.renderLocked(now)
+		return 0, now, false
+	}
+	if elapsed < 0 {
+		return r.minInterval, now, true
+	}
+	return r.minInterval - elapsed, now, true
+}
+
+func (r *Renderer) notifyDirtyLocked() {
+	if r.dirtyCh == nil {
+		return
+	}
+	select {
+	case r.dirtyCh <- struct{}{}:
+	default:
 	}
 }
 
