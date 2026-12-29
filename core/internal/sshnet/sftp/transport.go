@@ -92,6 +92,7 @@ func newClient(ctx context.Context, rw io.ReadWriteCloser, cfg Config) (*Client,
 		closedCh:       make(chan struct{}),
 		valid:          true,
 	}
+	c.pool.init()
 	if err := c.startWorkers(cfg.WaitDone); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -202,6 +203,7 @@ func (c *Client) Close() error {
 			rwErr = nil
 		}
 		nErr := c.lifeNursery.Close()
+		c.pool.drain()
 		c.closeErr = errors.Join(rwErr, nErr)
 	})
 	return c.closeErr
@@ -221,6 +223,7 @@ func (c *Client) checkOpen(ctx context.Context) error {
 }
 
 func (c *Client) readLoop() {
+	defer c.pool.drain()
 	for {
 		pktType, body, bp, err := readRawPacketPooled(c.br, &c.pool)
 		if err != nil {
