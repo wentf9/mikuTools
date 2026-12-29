@@ -1,7 +1,6 @@
 package chanconn
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -16,6 +15,73 @@ import (
 	"github.com/wentf9/xops-cli/core/conc"
 	"github.com/wentf9/xops-cli/core/ports"
 )
+
+const (
+	watchedSmallBufCap = 4 * 1024
+	watchedIOChunkCap  = 256 * 1024
+)
+
+type watchedIOReq struct {
+	buf []byte
+}
+
+type watchedIOWorker struct {
+	mu        sync.Mutex
+	started   bool
+	abandoned bool
+	reqCh     chan watchedIOReq
+	resCh     chan channelIOResult
+	done      chan struct{}
+}
+
+type watchedIOBufPool struct {
+	small  sync.Pool
+	medium sync.Pool
+	large  sync.Pool
+}
+
+func (p *watchedIOBufPool) tier(need int) (*sync.Pool, int) {
+	switch {
+	case need <= watchedSmallBufCap:
+		return &p.small, watchedSmallBufCap
+	case need <= MaxCopyChunk:
+		return &p.medium, MaxCopyChunk
+	default:
+		return &p.large, watchedIOChunkCap
+	}
+}
+
+func (p *watchedIOBufPool) get(need int) *[]byte {
+	if need > watchedIOChunkCap {
+		buf := make([]byte, need)
+		return &buf
+	}
+	pool, tierCap := p.tier(need)
+	if raw := pool.Get(); raw != nil {
+		if bp, ok := raw.(*[]byte); ok && bp != nil && cap(*bp) >= need {
+			*bp = (*bp)[:need]
+			return bp
+		}
+	}
+	buf := make([]byte, need, tierCap)
+	return &buf
+}
+
+func (p *watchedIOBufPool) put(bp *[]byte) {
+	if bp == nil {
+		return
+	}
+	c := cap(*bp)
+	*bp = (*bp)[:c]
+	switch c {
+	case watchedSmallBufCap:
+		p.small.Put(bp)
+	case MaxCopyChunk:
+		p.medium.Put(bp)
+	case watchedIOChunkCap:
+		p.large.Put(bp)
+	}
+}
 
 // WatchedConn 为不支持 SetDeadline 的 ssh.Channel 提供 O(1) 截止看门狗与半开黑洞解阻：仅在活跃 I/O 到期时中止通道，脱离读写使用独立缓冲保 -race 安全。
 //
@@ -33,6 +99,10 @@ type WatchedConn struct {
 	wakeCh       chan struct{}
 	drainersDone chan struct{}
 	watcherDone  chan struct{}
+
+	ioBufPool   watchedIOBufPool
+	readWorker  watchedIOWorker
+	writeWorker watchedIOWorker
 
 	mu            sync.Mutex
 	readDeadline  time.Time
@@ -255,16 +325,7 @@ func (c *WatchedConn) Write(p []byte) (int, error) {
 	}
 	c.enterIO(false)
 	defer c.leaveIO(false)
-	total := 0
-	for total < len(p) {
-		end := min(total+MaxCopyChunk, len(p))
-		n, err := c.runDetachedWrite(bytes.Clone(p[total:end]))
-		total += n
-		if err != nil {
-			return total, err
-		}
-	}
-	return total, nil
+	return c.runDetachedWrite(p)
 }
 
 func (c *WatchedConn) checkReadyForIO(isRead bool) error {
@@ -277,14 +338,13 @@ func (c *WatchedConn) checkReadyForIO(isRead bool) error {
 	if c.deadlineHit.Load() {
 		return os.ErrDeadlineExceeded
 	}
-	now := c.now()
 	c.mu.Lock()
 	dl := c.writeDeadline
 	if isRead {
 		dl = c.readDeadline
 	}
 	c.mu.Unlock()
-	if !dl.IsZero() && !now.Before(dl) {
+	if !dl.IsZero() && !c.now().Before(dl) {
 		return os.ErrDeadlineExceeded
 	}
 	return nil
@@ -292,80 +352,200 @@ func (c *WatchedConn) checkReadyForIO(isRead bool) error {
 
 func (c *WatchedConn) enterIO(isRead bool) {
 	c.mu.Lock()
+	var notify bool
 	if isRead {
 		c.activeReads++
+		notify = !c.readDeadline.IsZero()
 	} else {
 		c.activeWrites++
+		notify = !c.writeDeadline.IsZero()
 	}
 	c.mu.Unlock()
-	c.notifyDeadlineWatcher()
+	if notify {
+		c.notifyDeadlineWatcher()
+	}
 }
 
 func (c *WatchedConn) leaveIO(isRead bool) {
 	c.mu.Lock()
+	var notify bool
 	if isRead {
 		c.activeReads--
+		notify = !c.readDeadline.IsZero()
 	} else {
 		c.activeWrites--
+		notify = !c.writeDeadline.IsZero()
 	}
 	c.mu.Unlock()
-	c.notifyDeadlineWatcher()
+	if notify {
+		c.notifyDeadlineWatcher()
+	}
+}
+
+func (c *WatchedConn) getIOBuf(need int) *[]byte {
+	return c.ioBufPool.get(need)
+}
+
+func (c *WatchedConn) putIOBuf(bp *[]byte) {
+	c.ioBufPool.put(bp)
+}
+
+func (c *WatchedConn) ensureIOWorkerLocked(w *watchedIOWorker, isRead bool) error {
+	if w.abandoned {
+		return c.abortedErr()
+	}
+	if w.started {
+		return nil
+	}
+	c.mu.Lock()
+	if c.closed.Load() || c.deadlineHit.Load() || c.lifeNursery.Context().Err() != nil {
+		c.mu.Unlock()
+		w.abandoned = true
+		return c.abortedErr()
+	}
+	ioFn := c.ch.Write
+	if isRead {
+		ioFn = c.ch.Read
+	}
+	reqCh := make(chan watchedIOReq)
+	resCh := make(chan channelIOResult, 1)
+	done := make(chan struct{})
+	if err := c.lifeNursery.Go(func(nCtx context.Context) error {
+		defer close(done)
+		c.runIOWorker(nCtx, reqCh, resCh, ioFn)
+		return nil
+	}); err != nil {
+		c.mu.Unlock()
+		w.abandoned = true
+		return c.abortedErr()
+	}
+	w.reqCh = reqCh
+	w.resCh = resCh
+	w.done = done
+	w.started = true
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *WatchedConn) runIOWorker(
+	nCtx context.Context,
+	reqCh <-chan watchedIOReq,
+	resCh chan<- channelIOResult,
+	ioFn func([]byte) (int, error),
+) {
+	for {
+		var req watchedIOReq
+		select {
+		case <-c.abortCh:
+			return
+		case <-nCtx.Done():
+			return
+		case req = <-reqCh:
+		}
+		select {
+		case <-c.abortCh:
+			return
+		case <-nCtx.Done():
+			return
+		default:
+		}
+		n, err := ioFn(req.buf)
+		select {
+		case <-c.abortCh:
+			return
+		default:
+		}
+		resCh <- channelIOResult{n: n, err: err}
+	}
+}
+
+func (c *WatchedConn) dispatchIOLocked(w *watchedIOWorker, buf []byte) (res channelIOResult, completed bool, err error) {
+	if w.abandoned {
+		return channelIOResult{}, false, c.abortedErr()
+	}
+	select {
+	case <-c.abortCh:
+		w.abandoned = true
+		return channelIOResult{}, false, c.abortedErr()
+	default:
+	}
+	select {
+	case w.reqCh <- watchedIOReq{buf: buf}:
+	case <-c.abortCh:
+		w.abandoned = true
+		return channelIOResult{}, false, c.abortedErr()
+	case <-w.done:
+		w.abandoned = true
+		return channelIOResult{}, false, c.abortedErr()
+	}
+	select {
+	case res = <-w.resCh:
+		return res, true, nil
+	case <-c.abortCh:
+		w.abandoned = true
+		return channelIOResult{}, false, c.abortedErr()
+	case <-w.done:
+		select {
+		case res = <-w.resCh:
+			return res, true, nil
+		default:
+			w.abandoned = true
+			return channelIOResult{}, false, c.abortedErr()
+		}
+	}
 }
 
 func (c *WatchedConn) runDetachedRead(p []byte) (int, error) {
-	buf := make([]byte, min(len(p), MaxCopyChunk))
-	resCh := make(chan channelIOResult, 1)
-	var opMu sync.Mutex
-	abandoned := false
-	if err := c.lifeNursery.Go(func(context.Context) error {
-		n, err := c.ch.Read(buf)
-		opMu.Lock()
-		if !abandoned {
-			resCh <- channelIOResult{n: n, err: err}
-		}
-		opMu.Unlock()
-		return nil
-	}); err != nil {
-		return 0, c.abortedErr()
+	c.readWorker.mu.Lock()
+	defer c.readWorker.mu.Unlock()
+	if err := c.ensureIOWorkerLocked(&c.readWorker, true); err != nil {
+		return 0, err
 	}
-	select {
-	case res := <-resCh:
-		if res.n > 0 {
-			copy(p, buf[:res.n])
-		}
-		return res.n, c.mapIOErr(res.err)
-	case <-c.abortCh:
-		opMu.Lock()
-		abandoned = true
-		opMu.Unlock()
-		return 0, c.abortedErr()
+	want := min(len(p), watchedIOChunkCap)
+	bp := c.getIOBuf(want)
+	buf := (*bp)[:want]
+	res, completed, err := c.dispatchIOLocked(&c.readWorker, buf)
+	if !completed {
+		return 0, err
 	}
+	n := min(max(res.n, 0), len(buf))
+	if n > 0 {
+		copy(p, buf[:n])
+	}
+	c.putIOBuf(bp)
+	return n, c.mapIOErr(res.err)
 }
 
-func (c *WatchedConn) runDetachedWrite(chunk []byte) (int, error) {
-	resCh := make(chan channelIOResult, 1)
-	var opMu sync.Mutex
-	abandoned := false
-	if err := c.lifeNursery.Go(func(context.Context) error {
-		n, err := c.ch.Write(chunk)
-		opMu.Lock()
-		if !abandoned {
-			resCh <- channelIOResult{n: n, err: err}
+func (c *WatchedConn) runDetachedWrite(p []byte) (int, error) {
+	c.writeWorker.mu.Lock()
+	defer c.writeWorker.mu.Unlock()
+	if err := c.ensureIOWorkerLocked(&c.writeWorker, false); err != nil {
+		return 0, err
+	}
+	bp := c.getIOBuf(min(len(p), watchedIOChunkCap))
+	total := 0
+	for total < len(p) {
+		end := min(total+watchedIOChunkCap, len(p))
+		chunk := p[total:end]
+		buf := (*bp)[:len(chunk)]
+		copy(buf, chunk)
+		res, completed, err := c.dispatchIOLocked(&c.writeWorker, buf)
+		if !completed {
+			return total, err
 		}
-		opMu.Unlock()
-		return nil
-	}); err != nil {
-		return 0, c.abortedErr()
+		n := min(max(res.n, 0), len(chunk))
+		total += n
+		if res.err != nil {
+			c.putIOBuf(bp)
+			return total, c.mapIOErr(res.err)
+		}
+		if n == 0 {
+			c.putIOBuf(bp)
+			return total, io.ErrShortWrite
+		}
 	}
-	select {
-	case res := <-resCh:
-		return res.n, c.mapIOErr(res.err)
-	case <-c.abortCh:
-		opMu.Lock()
-		abandoned = true
-		opMu.Unlock()
-		return 0, c.abortedErr()
-	}
+	c.putIOBuf(bp)
+	return total, nil
 }
 
 func (c *WatchedConn) abortedErr() error {
@@ -409,6 +589,8 @@ func (c *WatchedConn) Close() error {
 		c.closed.Store(true)
 		cb := c.onClose
 		c.onClose = nil
+		readDone := c.readWorker.done
+		writeDone := c.writeWorker.done
 		c.mu.Unlock()
 		c.signalAbort(false)
 		chErr := c.ch.Close()
@@ -416,13 +598,42 @@ func (c *WatchedConn) Close() error {
 			chErr = nil
 		}
 		<-c.watcherDone
-		WaitBounded(c.drainersDone, CloseGraceTimeout)
+		waitBoundedAll(CloseGraceTimeout, c.drainersDone, readDone, writeDone)
 		if cb != nil {
 			cb()
 		}
 		c.closeErr = chErr
 	})
 	return c.closeErr
+}
+
+func waitBoundedAll(grace time.Duration, chans ...<-chan struct{}) {
+	needWait := false
+	for _, ch := range chans {
+		if ch == nil {
+			continue
+		}
+		select {
+		case <-ch:
+		default:
+			needWait = true
+		}
+	}
+	if !needWait {
+		return
+	}
+	tm := time.NewTimer(grace)
+	defer tm.Stop()
+	for _, ch := range chans {
+		if ch == nil {
+			continue
+		}
+		select {
+		case <-ch:
+		case <-tm.C:
+			return
+		}
+	}
 }
 
 func (c *WatchedConn) CloseWrite() error {

@@ -21,32 +21,24 @@ func RunWithAbortWatchdog(ctx context.Context, onAbort func(), op func() error) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var completed atomic.Bool
-	doneCh := make(chan struct{})
-	var opErr error
-	scopeErr := conc.RunScoped(ctx, func(_ context.Context, n *conc.Nursery) error {
-		if gErr := n.Go(func(wCtx context.Context) error {
-			select {
-			case <-doneCh:
-				return nil
-			case <-wCtx.Done():
-				if !completed.Load() && onAbort != nil {
-					onAbort()
-				}
-				return nil
-			}
-		}); gErr != nil {
-			return gErr
-		}
-		opErr = op()
-		completed.Store(true)
-		close(doneCh)
-		return nil
-	})
-	if opErr != nil {
-		return opErr
+	if ctx.Done() == nil || onAbort == nil {
+		return op()
 	}
-	return scopeErr
+	var completed atomic.Bool
+	abortDone := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(abortDone)
+		if !completed.Load() {
+			onAbort()
+		}
+	})
+	defer func() {
+		completed.Store(true)
+		if !stop() {
+			<-abortDone
+		}
+	}()
+	return op()
 }
 
 func RunMultiplexedOp[T any](
