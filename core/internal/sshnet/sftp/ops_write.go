@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
+	"sync/atomic"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
@@ -13,11 +15,18 @@ import (
 )
 
 func (c *Client) WriteFileAtomic(ctx context.Context, p pathalg.RemotePath, spec ports.RemoteWriteSpec, r io.Reader) (ports.RemoteFileStat, error) {
+	return c.writeFileAtomicScoped(ctx, p, spec, r, nil)
+}
+
+func (c *Client) writeFileAtomicScoped(ctx context.Context, p pathalg.RemotePath, spec ports.RemoteWriteSpec, r io.Reader, revoked *atomic.Bool) (ports.RemoteFileStat, error) {
 	if err := c.checkPathOp(ctx, p); err != nil {
 		return algebraic.Zero[ports.RemoteFileStat](), err
 	}
 	if !spec.IsValid() || r == nil {
 		return algebraic.Zero[ports.RemoteFileStat](), domi18n.EF(ports.ErrInvalidArgument, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "write_spec"))
+	}
+	if isRevoked(revoked) {
+		return algebraic.Zero[ports.RemoteFileStat](), ports.ErrHandleExpired
 	}
 	isWin, _, err := c.resolveWirePath(ctx, p)
 	if err != nil {
@@ -29,9 +38,13 @@ func (c *Client) WriteFileAtomic(ctx context.Context, p pathalg.RemotePath, spec
 	if err := c.verifyWritePreconditions(ctx, p, spec.NoClobber(), spec.ExpectedAnchor()); err != nil {
 		return algebraic.Zero[ports.RemoteFileStat](), err
 	}
-	tmpPath, err := c.stageTempFile(ctx, p, isWin, spec.Perm(), r)
+	tmpPath, err := c.stageTempFile(ctx, p, isWin, spec.Perm(), r, revoked)
 	if err != nil {
 		return algebraic.Zero[ports.RemoteFileStat](), err
+	}
+	if isRevoked(revoked) {
+		_ = c.removeQuiet(ctx, tmpPath)
+		return algebraic.Zero[ports.RemoteFileStat](), ports.ErrHandleExpired
 	}
 	if err := c.commitStagedFile(ctx, tmpPath, p, spec.NoClobber(), spec.ExpectedAnchor()); err != nil {
 		_ = c.removeQuiet(ctx, tmpPath)
@@ -95,7 +108,7 @@ func (c *Client) verifyRemoteAnchorByFstat(ctx context.Context, p pathalg.Remote
 	return nil
 }
 
-func (c *Client) stageTempFile(ctx context.Context, target pathalg.RemotePath, isWin bool, perm fs.FileMode, r io.Reader) (pathalg.RemotePath, error) {
+func (c *Client) stageTempFile(ctx context.Context, target pathalg.RemotePath, isWin bool, perm fs.FileMode, r io.Reader, revoked *atomic.Bool) (pathalg.RemotePath, error) {
 	suffix, err := randomTempSuffix(c.entropy)
 	if err != nil {
 		return algebraic.Zero[pathalg.RemotePath](), err
@@ -130,14 +143,20 @@ func (c *Client) stageTempFile(ctx context.Context, target pathalg.RemotePath, i
 	if err := c.verifyTempHandleRegular(ctx, handle); err != nil {
 		return cleanup(err)
 	}
-	if err := c.writeAllToHandle(ctx, handle, r); err != nil {
+	if _, err := c.writeHandlePipelined(ctx, handle, 0, r, -1, revoked, ports.StreamTransferOptions{}); err != nil {
 		return cleanup(err)
+	}
+	if isRevoked(revoked) {
+		return cleanup(ports.ErrHandleExpired)
 	}
 	if err := c.fsetstatPerm(ctx, handle, perm); err != nil {
 		return cleanup(err)
 	}
 	if err := c.tryFsyncHandle(ctx, handle); err != nil {
 		return cleanup(err)
+	}
+	if isRevoked(revoked) {
+		return cleanup(ports.ErrHandleExpired)
 	}
 	if err := c.expectStatusOK(ctx, fxpClose, appendWireBytes(nil, handle)); err != nil {
 		_ = c.removeQuiet(ctx, tmpPath)
@@ -156,26 +175,6 @@ func (c *Client) verifyTempHandleRegular(ctx context.Context, handle []byte) err
 		return ports.ErrNotRegularFile
 	}
 	return nil
-}
-
-func (c *Client) writeAllToHandle(ctx context.Context, handle []byte, r io.Reader) error {
-	buf := make([]byte, c.maxWriteLen)
-	var offset uint64
-	for {
-		n, rErr := r.Read(buf)
-		if n > 0 {
-			if err := c.writeHandleAt(ctx, handle, offset, buf[:n]); err != nil {
-				return err
-			}
-			offset += uint64(n)
-		}
-		if rErr != nil {
-			if errors.Is(rErr, io.EOF) {
-				return nil
-			}
-			return rErr
-		}
-	}
 }
 
 func (c *Client) commitStagedFile(ctx context.Context, tmpPath, destPath pathalg.RemotePath, noClobber bool, expectedOpt algebraic.Option[ports.RemoteFileAnchor]) error {
@@ -451,11 +450,18 @@ func opaquePostRemoveRenameErr(err error) error {
 }
 
 func (c *Client) WriteChunk(ctx context.Context, p pathalg.RemotePath, offset int64, r io.Reader, length int64) error {
+	return c.writeChunkScoped(ctx, p, offset, r, length, nil)
+}
+
+func (c *Client) writeChunkScoped(ctx context.Context, p pathalg.RemotePath, offset int64, r io.Reader, length int64, revoked *atomic.Bool) error {
 	if err := c.checkPathOp(ctx, p); err != nil {
 		return err
 	}
-	if offset < 0 || length < 0 || r == nil {
+	if offset < 0 || length < 0 || r == nil || offset > math.MaxInt64-length {
 		return domi18n.EF(ports.ErrInvalidArgument, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "write_chunk_args"))
+	}
+	if isRevoked(revoked) {
+		return ports.ErrHandleExpired
 	}
 	isWin, wirePath, err := c.resolveWirePath(ctx, p)
 	if err != nil {
@@ -482,17 +488,13 @@ func (c *Client) WriteChunk(ctx context.Context, p pathalg.RemotePath, offset in
 	if err := c.verifyTempHandleRegular(ctx, handle); err != nil {
 		return err
 	}
-	if err := c.streamWriteChunk(ctx, handle, uint64(offset), r, length); err != nil {
+	if isRevoked(revoked) {
+		return ports.ErrHandleExpired
+	}
+	if err := c.streamWriteChunk(ctx, handle, uint64(offset), r, length, revoked); err != nil {
 		return err
 	}
-	if err := c.tryFsyncHandle(ctx, handle); err != nil {
-		return err
-	}
-	closeErr := c.expectStatusOK(ctx, fxpClose, appendWireBytes(nil, handle))
-	if closeErr == nil || ctx.Err() == nil {
-		closed = true
-	}
-	return closeErr
+	return c.finalizeUploadHandle(ctx, handle, revoked, &closed)
 }
 
 func (c *Client) verifyWriteChunkTarget(ctx context.Context, p pathalg.RemotePath) error {
@@ -515,27 +517,9 @@ func (c *Client) verifyWriteChunkTarget(ctx context.Context, p pathalg.RemotePat
 	return nil
 }
 
-func (c *Client) streamWriteChunk(ctx context.Context, handle []byte, off uint64, r io.Reader, length int64) error {
-	buf := make([]byte, min(int64(c.maxWriteLen), max(length, 1)))
-	var written int64
-	for written < length {
-		step := min(int64(len(buf)), length-written)
-		if _, err := io.ReadFull(r, buf[:step]); err != nil {
-			return err
-		}
-		if err := c.writeHandleAt(ctx, handle, off+uint64(written), buf[:step]); err != nil {
-			return err
-		}
-		written += step
-	}
-	return nil
-}
-
-func (c *Client) writeHandleAt(ctx context.Context, handle []byte, offset uint64, data []byte) error {
-	body := appendWireBytes(nil, handle)
-	body = appendWireUint64(body, offset)
-	body = appendWireBytes(body, data)
-	return c.expectStatusOK(ctx, fxpWrite, body)
+func (c *Client) streamWriteChunk(ctx context.Context, handle []byte, off uint64, r io.Reader, length int64, revoked *atomic.Bool) error {
+	_, err := c.writeHandlePipelined(ctx, handle, off, r, length, revoked, ports.StreamTransferOptions{})
+	return err
 }
 
 func (c *Client) fsetstatPerm(ctx context.Context, handle []byte, perm fs.FileMode) error {

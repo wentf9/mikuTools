@@ -94,21 +94,21 @@ func (r *scopedRemoteFS) ReadChunk(ctx context.Context, p pathalg.RemotePath, of
 	if err := r.check(); err != nil {
 		return 0, err
 	}
-	return r.inner.ReadChunk(ctx, p, offset, dst, length)
+	return r.inner.readChunkScoped(ctx, p, offset, dst, length, &r.revoked)
 }
 
 func (r *scopedRemoteFS) WriteFileAtomic(ctx context.Context, p pathalg.RemotePath, spec ports.RemoteWriteSpec, rd io.Reader) (ports.RemoteFileStat, error) {
 	if err := r.check(); err != nil {
 		return algebraic.Zero[ports.RemoteFileStat](), err
 	}
-	return r.inner.WriteFileAtomic(ctx, p, spec, rd)
+	return r.inner.writeFileAtomicScoped(ctx, p, spec, rd, &r.revoked)
 }
 
 func (r *scopedRemoteFS) WriteChunk(ctx context.Context, p pathalg.RemotePath, offset int64, rd io.Reader, length int64) error {
 	if err := r.check(); err != nil {
 		return err
 	}
-	return r.inner.WriteChunk(ctx, p, offset, rd, length)
+	return r.inner.writeChunkScoped(ctx, p, offset, rd, length, &r.revoked)
 }
 
 func (r *scopedRemoteFS) StreamUploadRange(

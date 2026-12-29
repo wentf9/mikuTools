@@ -235,23 +235,24 @@ func (c *Client) withReadFileScoped(ctx context.Context, p pathalg.RemotePath, l
 			return domi18n.EF(ports.ErrLimitExceeded, domi18n.KeySFTPRemoteSizeLimit, domi18n.Int64("size", st.Size()), domi18n.Int64("limit", limits.MaxBytes()))
 		}
 	}
-	sr := &sftpScopedReader{
-		client:   c,
-		ctx:      ctx,
-		handle:   handle,
-		maxBytes: limits.MaxBytes(),
-		revoked:  revoked,
-	}
-	defer sr.expired.Store(true)
+	sr := newSFTPScopedReader(c, ctx, handle, limits.MaxBytes(), revoked)
+	defer sr.close()
 	return fn(sr, st.Size())
 }
 
 func (c *Client) ReadChunk(ctx context.Context, p pathalg.RemotePath, offset int64, dst io.Writer, length int64) (int64, error) {
+	return c.readChunkScoped(ctx, p, offset, dst, length, nil)
+}
+
+func (c *Client) readChunkScoped(ctx context.Context, p pathalg.RemotePath, offset int64, dst io.Writer, length int64, revoked *atomic.Bool) (int64, error) {
 	if err := c.checkPathOp(ctx, p); err != nil {
 		return 0, err
 	}
-	if offset < 0 || length < 0 || dst == nil {
+	if offset < 0 || length < 0 || dst == nil || offset > math.MaxInt64-length {
 		return 0, domi18n.EF(ports.ErrInvalidArgument, domi18n.KeyCommonFieldValueInvalid, domi18n.Str("field", "read_chunk_args"))
+	}
+	if isRevoked(revoked) {
+		return 0, ports.ErrHandleExpired
 	}
 	_, wirePath, err := c.resolveWirePath(ctx, p)
 	if err != nil {
@@ -265,30 +266,11 @@ func (c *Client) ReadChunk(ctx context.Context, p pathalg.RemotePath, offset int
 	if length == 0 {
 		return 0, nil
 	}
-	return c.streamReadChunk(ctx, handle, uint64(offset), dst, length)
+	return c.streamReadChunk(ctx, handle, uint64(offset), dst, length, revoked)
 }
 
-func (c *Client) streamReadChunk(ctx context.Context, handle []byte, off uint64, dst io.Writer, length int64) (int64, error) {
-	var total int64
-	for total < length {
-		want := min(int64(c.maxReadLen), length-total)
-		chunk, eof, err := c.readHandleAt(ctx, handle, off+uint64(total), uint32(want))
-		if err != nil {
-			return total, err
-		}
-		if int64(len(chunk)) > want {
-			return total, domi18n.EF(ports.ErrCorruptData, domi18n.KeyCommonSizeLimit, domi18n.Str("kind", "SSH_FXP_DATA"), domi18n.Int("size", len(chunk)), domi18n.Int64("limit", want))
-		}
-		written, wErr := writeChunkExact(dst, chunk)
-		total += written
-		if wErr != nil {
-			return total, wErr
-		}
-		if eof || len(chunk) == 0 {
-			return total, io.EOF
-		}
-	}
-	return total, nil
+func (c *Client) streamReadChunk(ctx context.Context, handle []byte, off uint64, dst io.Writer, length int64, revoked *atomic.Bool) (int64, error) {
+	return c.readHandlePipelined(ctx, handle, off, dst, length, revoked, ports.StreamTransferOptions{})
 }
 
 func writeChunkExact(dst io.Writer, chunk []byte) (int64, error) {
@@ -342,62 +324,265 @@ func (c *Client) openRegularForReadWire(ctx context.Context, p pathalg.RemotePat
 	return handle, st, nil
 }
 
+const (
+	scopedReaderInitWindow = 1
+	scopedReaderMaxWindow  = 32
+)
+
 type sftpScopedReader struct {
-	client    *Client
-	ctx       context.Context
-	handle    []byte
-	offset    uint64
-	readSoFar int64
-	maxBytes  int64
-	buf       []byte
-	eof       bool
-	expired   atomic.Bool
-	revoked   *atomic.Bool
+	client       *Client
+	ctx          context.Context
+	handle       []byte
+	maxBytes     int64
+	readSoFar    int64
+	nextOff      uint64
+	step         int64
+	prevShortLen int64
+	targetWindow int
+	maxWindow    int
+	queue        []readInFlight
+	curBuf       *[]byte
+	buf          []byte
+	latchedErr   error
+	eof          bool
+	dispatchDone bool
+	expired      atomic.Bool
+	revoked      *atomic.Bool
+}
+
+func newSFTPScopedReader(c *Client, ctx context.Context, handle []byte, maxBytes int64, revoked *atomic.Bool) *sftpScopedReader {
+	maxWin := min(c.pipelineWindow(c.maxReadLen, 0), scopedReaderMaxWindow)
+	return &sftpScopedReader{
+		client:       c,
+		ctx:          ctx,
+		handle:       handle,
+		maxBytes:     maxBytes,
+		step:         int64(c.maxReadLen),
+		targetWindow: scopedReaderInitWindow,
+		maxWindow:    max(maxWin, scopedReaderInitWindow),
+		revoked:      revoked,
+	}
+}
+
+func (sr *sftpScopedReader) close() {
+	if sr == nil {
+		return
+	}
+	sr.expired.Store(true)
+	sr.discardQueue()
+	sr.releaseCurBuf()
+}
+
+func (sr *sftpScopedReader) releaseCurBuf() {
+	if sr.curBuf != nil {
+		sr.client.pool.put(sr.curBuf)
+		sr.curBuf = nil
+	}
+	sr.buf = nil
+}
+
+func (sr *sftpScopedReader) discardQueue() {
+	for _, item := range sr.queue {
+		sr.client.discardPending(item.reqID, item.ch)
+	}
+	sr.queue = nil
 }
 
 func (sr *sftpScopedReader) Read(p []byte) (int, error) {
-	if sr == nil || sr.expired.Load() || (sr.revoked != nil && sr.revoked.Load()) {
+	if sr == nil || sr.expired.Load() || isRevoked(sr.revoked) {
 		return 0, ports.ErrHandleExpired
 	}
 	if len(p) == 0 {
 		return 0, nil
 	}
 	if len(sr.buf) > 0 {
-		n := copy(p, sr.buf)
-		sr.buf = sr.buf[n:]
-		return n, nil
+		return sr.consumeBuffered(p), nil
+	}
+	if sr.latchedErr != nil {
+		return 0, sr.latchedErr
 	}
 	if sr.eof {
 		return 0, io.EOF
 	}
-	remBudget := sr.maxBytes - sr.readSoFar
-	maxRead := int64(sr.client.maxReadLen)
-	want := maxRead
-	if remBudget < maxRead {
-		want = remBudget + 1
-	}
-	chunk, eof, err := sr.client.readHandleAt(sr.ctx, sr.handle, sr.offset, uint32(want))
-	if err != nil {
+	if err := sr.fillPrefetch(); err != nil {
+		sr.failTerminal(err)
 		return 0, err
 	}
-	if eof || len(chunk) == 0 {
+	if len(sr.queue) == 0 {
+		err := sr.budgetExceededErr(1)
+		sr.failTerminal(err)
+		return 0, err
+	}
+	return sr.recvNextChunk(p)
+}
+
+func (sr *sftpScopedReader) failTerminal(err error) {
+	sr.latchedErr = err
+	sr.dispatchDone = true
+	sr.discardQueue()
+}
+
+func (sr *sftpScopedReader) consumeBuffered(p []byte) int {
+	n := copy(p, sr.buf)
+	sr.buf = sr.buf[n:]
+	if len(sr.buf) == 0 {
+		sr.releaseCurBuf()
+	}
+	return n
+}
+
+func (sr *sftpScopedReader) fillPrefetch() error {
+	// budgetCap = uint64(maxBytes) + 1 在 maxBytes == math.MaxInt64 时也不溢出，保证能探测超限 1 字节。
+	budgetCap := uint64(sr.maxBytes) + 1
+	for !sr.dispatchDone && len(sr.queue) < sr.targetWindow {
+		if sr.expired.Load() || isRevoked(sr.revoked) {
+			return ports.ErrHandleExpired
+		}
+		if err := sr.ctx.Err(); err != nil {
+			return err
+		}
+		if sr.nextOff >= budgetCap {
+			sr.dispatchDone = true
+			return nil
+		}
+		remDispatch := budgetCap - sr.nextOff
+		want := uint32(min(uint64(max(sr.step, 1)), remDispatch))
+		item, err := sr.dispatchOne(want)
+		if err != nil {
+			if sr.ctx.Err() != nil && isTransportAbortErr(err) {
+				return sr.ctx.Err()
+			}
+			return err
+		}
+		sr.queue = append(sr.queue, item)
+		sr.nextOff += uint64(want)
+		if sr.nextOff >= budgetCap {
+			sr.dispatchDone = true
+		}
+	}
+	return nil
+}
+
+func (sr *sftpScopedReader) dispatchOne(want uint32) (readInFlight, error) {
+	if err := sr.client.checkOpen(sr.ctx); err != nil {
+		return readInFlight{}, err
+	}
+	reqID := sr.client.nextID.Add(1)
+	ch, err := sr.client.registerPending(reqID)
+	if err != nil {
+		return readInFlight{}, err
+	}
+	if err := sr.client.writeReadRequest(sr.ctx, reqID, sr.handle, sr.nextOff, want); err != nil {
+		sr.client.unregisterPending(reqID)
+		return readInFlight{}, err
+	}
+	return readInFlight{reqID: reqID, ch: ch, offset: sr.nextOff, want: want}, nil
+}
+
+func (sr *sftpScopedReader) recvNextChunk(p []byte) (int, error) {
+	item := sr.queue[0]
+	copy(sr.queue, sr.queue[1:])
+	sr.queue[len(sr.queue)-1] = readInFlight{}
+	sr.queue = sr.queue[:len(sr.queue)-1]
+
+	rep, err := sr.waitItem(item)
+	if err != nil {
+		sr.failTerminal(err)
+		return 0, err
+	}
+	if rep.err != nil {
+		sr.client.pool.put(rep.buf)
+		sr.failTerminal(rep.err)
+		return 0, rep.err
+	}
+	if sr.expired.Load() || isRevoked(sr.revoked) {
+		sr.client.pool.put(rep.buf)
+		sr.failTerminal(ports.ErrHandleExpired)
+		return 0, ports.ErrHandleExpired
+	}
+	return sr.applyReply(item, rep, p)
+}
+
+func (sr *sftpScopedReader) waitItem(item readInFlight) (sftpReply, error) {
+	select {
+	case rep := <-item.ch:
+		return rep, nil
+	case <-sr.client.closedCh:
+		sr.client.discardPending(item.reqID, item.ch)
+		return sftpReply{}, sr.client.closedError()
+	case <-sr.ctx.Done():
+		sr.client.discardPending(item.reqID, item.ch)
+		return sftpReply{}, sr.ctx.Err()
+	}
+}
+
+func (sr *sftpScopedReader) applyReply(item readInFlight, rep sftpReply, p []byte) (int, error) {
+	data, eof, pErr := parseReadReply(rep)
+	if pErr != nil {
+		sr.client.pool.put(rep.buf)
+		sr.failTerminal(pErr)
+		return 0, pErr
+	}
+	if eof || len(data) == 0 {
+		sr.client.pool.put(rep.buf)
+		sr.discardQueue()
 		sr.eof = true
+		sr.dispatchDone = true
 		return 0, io.EOF
 	}
-	sr.offset += uint64(len(chunk))
-	if int64(len(chunk)) > remBudget {
-		reportedSize := sr.maxBytes
-		if sr.readSoFar <= math.MaxInt64-int64(len(chunk)) {
-			reportedSize = sr.readSoFar + int64(len(chunk))
-		}
-		return 0, domi18n.EF(ports.ErrLimitExceeded, domi18n.KeySFTPRemoteSizeLimit, domi18n.Int64("size", reportedSize), domi18n.Int64("limit", sr.maxBytes))
+	if uint64(len(data)) > uint64(item.want) {
+		sr.client.pool.put(rep.buf)
+		err := oversizedReadDataErr(len(data), int64(item.want))
+		sr.failTerminal(err)
+		return 0, err
 	}
-	sr.readSoFar += int64(len(chunk))
-	n := copy(p, chunk)
-	if n < len(chunk) {
-		sr.buf = chunk[n:]
+	remBudget := sr.maxBytes - sr.readSoFar
+	if int64(len(data)) > remBudget {
+		sr.client.pool.put(rep.buf)
+		err := sr.budgetExceededErr(int64(len(data)))
+		sr.failTerminal(err)
+		return 0, err
+	}
+	sr.readSoFar += int64(len(data))
+	sr.adjustPrefetchAfterChunk(item, len(data))
+
+	n := copy(p, data)
+	if n < len(data) {
+		sr.curBuf = rep.buf
+		sr.buf = data[n:]
+	} else {
+		sr.client.pool.put(rep.buf)
 	}
 	return n, nil
+}
+
+func (sr *sftpScopedReader) adjustPrefetchAfterChunk(item readInFlight, gotLen int) {
+	if uint32(gotLen) < item.want {
+		// 非 EOF 短读或文件尾：撤销尚未消费的后续预取并回绕 nextOff，保证严格顺序无空洞。
+		sr.discardQueue()
+		sr.nextOff = item.offset + uint64(gotLen)
+		sr.dispatchDone = false
+		sr.targetWindow = scopedReaderInitWindow
+		if sr.prevShortLen > 0 {
+			sr.step = min(sr.step, max(sr.prevShortLen, int64(gotLen)))
+			sr.prevShortLen = 0
+		} else {
+			sr.prevShortLen = int64(gotLen)
+		}
+		return
+	}
+	sr.prevShortLen = 0
+	if sr.targetWindow < sr.maxWindow {
+		sr.targetWindow = min(sr.targetWindow*2, sr.maxWindow)
+	}
+}
+
+func (sr *sftpScopedReader) budgetExceededErr(chunkLen int64) error {
+	reportedSize := sr.maxBytes
+	if sr.readSoFar <= math.MaxInt64-chunkLen {
+		reportedSize = sr.readSoFar + chunkLen
+	}
+	return domi18n.EF(ports.ErrLimitExceeded, domi18n.KeySFTPRemoteSizeLimit, domi18n.Int64("size", reportedSize), domi18n.Int64("limit", sr.maxBytes))
 }
 
 func (c *Client) checkPathOp(ctx context.Context, p pathalg.RemotePath) error {
@@ -466,27 +651,4 @@ func (c *Client) openHandle(ctx context.Context, rawPath string, pflags uint32, 
 
 func (c *Client) fstatHandle(ctx context.Context, handle []byte) (wireAttrs, error) {
 	return c.attrsOp(ctx, fxpFstat, appendWireBytes(nil, handle))
-}
-
-func (c *Client) readHandleAt(ctx context.Context, handle []byte, offset uint64, length uint32) ([]byte, bool, error) {
-	body := appendWireBytes(nil, handle)
-	body = appendWireUint64(body, offset)
-	body = appendWireUint32(body, length)
-	respType, respBody, err := c.roundTrip(ctx, fxpRead, body)
-	if err != nil {
-		return nil, false, err
-	}
-	if respType == fxpStatus {
-		stErr := decodeStatus(respBody)
-		if isSFTPStatusCode(stErr, fxEOF) {
-			return nil, true, nil
-		}
-		return nil, false, stErr
-	}
-	if respType != fxpData {
-		return nil, false, domi18n.EF(ports.ErrCorruptData, domi18n.KeySFTPUnexpectedPacket, domi18n.Uint64("actual", uint64(respType)), domi18n.Str("expected", "SSH_FXP_DATA/STATUS"))
-	}
-	r := newWireReader(respBody)
-	data, err := r.readBytes()
-	return data, false, err
 }

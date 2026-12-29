@@ -34,6 +34,7 @@ type pendingPktReply struct {
 
 type pipelineServerCfg struct {
 	advertiseLimits   bool
+	advertisePosix    bool
 	limitsRead        uint64
 	limitsWrite       uint64
 	coalesceExtraVer  bool
@@ -44,10 +45,13 @@ type pipelineServerCfg struct {
 	fsyncStatus       uint32
 	failClose         bool
 	readReorderBatch  int
+	readReorderAfter  int
+	readReorderOnce   bool
 	readMaxChunk      int
 	readOversizedAt   int
 	readZeroDataAt    int
 	readStatusOKAt    int
+	reportedFileSize  uint64
 	stallAfterWrites  int
 	stallAfterReads   int
 	onWriteNum        func(idx int)
@@ -172,6 +176,9 @@ func (s *pipelineServer) writeVersionPacket(w io.Writer) error {
 	if !s.cfg.noFsyncExt {
 		b = appendTestStr(appendTestStr(b, "fsync@openssh.com"), "1")
 	}
+	if s.cfg.advertisePosix {
+		b = appendTestStr(appendTestStr(b, "posix-rename@openssh.com"), "1")
+	}
 	if s.cfg.advertiseLimits {
 		b = appendTestStr(appendTestStr(b, "limits@openssh.com"), "1")
 	}
@@ -207,6 +214,15 @@ func (s *pipelineServer) handlePacket(pktType byte, reqID uint32, body []byte) (
 	case fxpFstat:
 		s.ops = append(s.ops, "fstat")
 		return s.singleReply(s.doFstat(reqID, body)), false
+	case fxpFsetstat:
+		s.ops = append(s.ops, "fsetstat")
+		return s.singleReply(buildStatusPkt(reqID, fxOK, "")), false
+	case fxpRemove:
+		s.ops = append(s.ops, "remove")
+		return s.singleReply(s.doRemove(reqID, body)), false
+	case fxpRename:
+		s.ops = append(s.ops, "rename")
+		return s.singleReply(s.doRename(reqID, body, false)), false
 	case fxpWrite:
 		s.ops = append(s.ops, "write")
 		return s.doWrite(reqID, body)
@@ -254,7 +270,51 @@ func (s *pipelineServer) doStat(reqID uint32, body []byte) (byte, []byte) {
 	if nd == nil {
 		return buildStatusPkt(reqID, fxNoSuchFile, "missing")
 	}
-	return fxpAttrs, append(binary.BigEndian.AppendUint32(nil, reqID), encodeBasicAttrs(nd)...)
+	return fxpAttrs, append(binary.BigEndian.AppendUint32(nil, reqID), s.encodeAttrsLocked(nd)...)
+}
+
+func (s *pipelineServer) encodeAttrsLocked(nd *memSFTPNode) []byte {
+	sz := uint64(len(nd.data))
+	if nd.kind == ports.RemoteFileRegular && s.cfg.reportedFileSize > 0 {
+		sz = s.cfg.reportedFileSize
+	}
+	var out []byte
+	out = binary.BigEndian.AppendUint32(out, 0x01|0x04)
+	out = binary.BigEndian.AppendUint64(out, sz)
+	out = binary.BigEndian.AppendUint32(out, nd.perm)
+	return out
+}
+
+func (s *pipelineServer) doRemove(reqID uint32, body []byte) (byte, []byte) {
+	p, _, ok := readTestStr(body)
+	if !ok {
+		return buildStatusPkt(reqID, fxFailure, "bad path")
+	}
+	clean := path.Clean(p)
+	if _, exists := s.files[clean]; !exists {
+		return buildStatusPkt(reqID, fxNoSuchFile, "missing")
+	}
+	delete(s.files, clean)
+	return buildStatusPkt(reqID, fxOK, "")
+}
+
+func (s *pipelineServer) doRename(reqID uint32, body []byte, allowOverwrite bool) (byte, []byte) {
+	oldP, rest, ok1 := readTestStr(body)
+	newP, _, ok2 := readTestStr(rest)
+	if !ok1 || !ok2 {
+		return buildStatusPkt(reqID, fxFailure, "bad rename")
+	}
+	oldC, newC := path.Clean(oldP), path.Clean(newP)
+	src, exists := s.files[oldC]
+	if !exists {
+		return buildStatusPkt(reqID, fxNoSuchFile, "missing")
+	}
+	if !allowOverwrite && s.files[newC] != nil {
+		return buildStatusPkt(reqID, fxFailure, "exists")
+	}
+	delete(s.files, oldC)
+	s.files[newC] = src
+	return buildStatusPkt(reqID, fxOK, "")
 }
 
 func (s *pipelineServer) doOpen(reqID uint32, body []byte) (byte, []byte) {
@@ -297,7 +357,7 @@ func (s *pipelineServer) doFstat(reqID uint32, body []byte) (byte, []byte) {
 	if h == nil || h.node == nil {
 		return buildStatusPkt(reqID, fxFailure, "unknown handle")
 	}
-	return fxpAttrs, append(binary.BigEndian.AppendUint32(nil, reqID), encodeBasicAttrs(h.node)...)
+	return fxpAttrs, append(binary.BigEndian.AppendUint32(nil, reqID), s.encodeAttrsLocked(h.node)...)
 }
 
 func (s *pipelineServer) doWrite(reqID uint32, body []byte) ([]pendingPktReply, bool) {
@@ -379,7 +439,8 @@ func (s *pipelineServer) doRead(reqID uint32, body []byte) ([]pendingPktReply, b
 		return nil, true
 	}
 	rep := s.buildReadReplyLocked(reqID, h.node.data, off, want, idx)
-	if s.cfg.readReorderBatch > 1 {
+	shouldReorder := s.cfg.readReorderBatch > 1 && idx > s.cfg.readReorderAfter && (!s.cfg.readReorderOnce || s.maxInFlightR < s.cfg.readReorderBatch)
+	if shouldReorder {
 		s.heldReads = append(s.heldReads, rep)
 		if len(s.heldReads) > s.maxInFlightR {
 			s.maxInFlightR = len(s.heldReads)
@@ -423,9 +484,11 @@ func (s *pipelineServer) buildReadReplyLocked(reqID uint32, data []byte, off uin
 }
 
 func (s *pipelineServer) doExtended(reqID uint32, body []byte) (byte, []byte) {
-	extName, _, _ := readTestStr(body)
+	extName, rest, _ := readTestStr(body)
 	s.ops = append(s.ops, "ext:"+extName)
 	switch extName {
+	case "posix-rename@openssh.com":
+		return s.doRename(reqID, rest, true)
 	case "fsync@openssh.com":
 		if s.cfg.fsyncStatus != 0 {
 			return buildStatusPkt(reqID, s.cfg.fsyncStatus, "injected fsync err")
@@ -461,14 +524,6 @@ func (s *pipelineServer) doClose(reqID uint32, body []byte) (byte, []byte) {
 		return buildStatusPkt(reqID, fxFailure, "close flush failed")
 	}
 	return buildStatusPkt(reqID, fxOK, "")
-}
-
-func encodeBasicAttrs(nd *memSFTPNode) []byte {
-	var out []byte
-	out = binary.BigEndian.AppendUint32(out, 0x01|0x04)
-	out = binary.BigEndian.AppendUint64(out, uint64(len(nd.data)))
-	out = binary.BigEndian.AppendUint32(out, nd.perm)
-	return out
 }
 
 func openPipelineClient(t *testing.T, srv *pipelineServer, cfg sftp.Config) *sftp.Client {
