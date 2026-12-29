@@ -200,7 +200,7 @@ cli.err.exec_missing_command: "exec 缺少待执行的远端命令"
 cli.err.exec_privilege_conflict: "--privilege 不能与 --sudo/--su/--doas 同时指定"
 cli.err.exec_plan_failed: "构造命令执行计划失败"
 cli.err.exec_selector_invalid: "目标选择器非法"
-cli.err.exec.script_args_require_dash: "使用 --shell 传递脚本参数时必须置于 '--' 之后"
+cli.err.exec.script_args_require_dash: "使用 --shell/--edit/--prompt 传递脚本参数时必须置于 '--' 之后"
 cli.err.exec.pos_target_conflict_selector: "位置目标参数不能与 --all/--nodes/--tags/--targets 同时使用"
 cli.err.exec.symlink_policy_requires_file: "--symlink-policy 仅可与 --shell <file> 本地脚本文件配合使用"
 cli.err.scp_endpoint_mismatch: "scp 源与目标必须一端为本地路径、另一端为 [user@]host:<remote_path>"
@@ -786,8 +786,8 @@ cli.exec.status.killed: "信号终止 {signal}"
 cli.exec.status.unknown_warn: "终态未知 - 严禁重试"
 cli.ssh.forward_listening_dynamic: "转发 [{direction}] 正在监听 {bind}（SOCKS5）"
 cli.hint.exec_cmd_script: |-
-  错误：目标 {target} 默认使用 Windows cmd.exe，不支持 stdin 脚本模式（--shell）
-    提示：请显式指定 PowerShell 方言：xops exec --dialect powershell --shell {shell} {target}
+  错误：目标 {target} 默认使用 Windows cmd.exe，不支持 stdin 脚本模式（{mode}）
+    提示：请显式指定 PowerShell 方言：xops exec --dialect powershell {flag} {target}
 cli.hint.exec_priv_non_interactive: |-
   错误：非交互提权认证失败（目标账户需要密码）
     提示：--privilege-non-interactive 仅适用于免密 NOPASSWD；移除该选项可自动复用凭据库密码或触发交互输入
@@ -870,3 +870,73 @@ cli.field.local_dir: "本地下载目录"
 cli.hint.zmodem_overwrite: "提示：若需处理已存在的本地文件，可使用 -f/--force、--resume、--rename 或 -n/--no-clobber 重试"
 cli.hint.zmodem_direct_tty: "提示：原生 OpenSSH ControlMaster 无法承载 ZMODEM 传输；请改用 -S none / -o ControlMaster=no，或使用 'xops mux start'"
 cli.hint.zmodem_symlink_upload: "提示：如需上传本地软链文件，请使用 --symlink-policy follow_operator_source 或 contained_relative 重试"
+
+# --- exec 输入模式（--argv、--edit、--prompt、--repl、--stdin） ---
+cli.err.exec.modes_conflict: "{first} 与 {second} 为互斥的输入模式，不能同时指定"
+cli.err.exec.argv_missing_command: "--argv 需要指定远端命令与可选参数"
+cli.err.exec.stdin_missing_command: "--stdin 需要指定要执行的远端命令"
+cli.err.exec.stdin_conflict: "--stdin 不能与 {flag} 同时使用"
+cli.err.exec.stdin_no_pty: "--stdin 不能与伪终端分配（-t/-tt）同时使用"
+cli.err.exec.no_history_requires_repl: "--no-history 仅可与 --repl 配合使用"
+cli.err.exec.repl_no_json: "--repl 交互会话模式不支持 --json 输出"
+cli.err.exec.repl_no_out_dir: "--repl 交互会话模式不支持 --out-dir"
+cli.err.exec.repl_no_command: "--repl 不接受位置命令参数或 '--'"
+cli.err.exec.repl_no_pty: "--repl 交互会话模式不支持分配伪终端 PTY（-t/-tt）"
+cli.err.exec.edit_non_tty: "--edit 需要交互式终端（TTY）"
+cli.err.exec.edit_canceled: "已取消编辑，未执行任何命令"
+cli.err.exec.edit_failed: "启动或读取外部编辑器失败，已中止远端执行"
+cli.err.exec.edit_no_editor: "未找到可用的编辑器（请设置 $VISUAL 或 $EDITOR 环境变量）"
+cli.err.exec.edit_too_large: "编辑后的脚本超出最大大小限制（{max} 字节）"
+cli.err.exec.prompt_non_tty: "--prompt 需要交互式终端（TTY）"
+cli.err.exec.prompt_canceled: "已取消交互式脚本输入"
+cli.err.exec.prompt_empty: "交互式脚本输入为空"
+cli.err.exec.repl_non_tty: "--repl 需要交互式终端（TTY）"
+cli.exec.edit.template_hint: |-
+  请在剪刀线之上编写要在 {targets} 上执行的脚本。
+  剪刀线及其下方所有内容将被自动忽略。
+  清空内容（或以非零状态退出编辑器）即可取消执行。
+  可选：第 1 行书写 #!/usr/bin/env bash（或 pwsh/zsh/fish）可自动选择解释器。
+cli.exec.prompt.banner: "请输入要在 {targets} 上执行的脚本（空行按 Ctrl-D 执行，Ctrl-C 取消）："
+cli.exec.prompt.banner_plain: "请输入多行脚本（空行按 Ctrl-D 执行，Ctrl-C 取消）："
+cli.exec.repl.welcome: "xops exec REPL 已绑定目标 {targets}（输入 :help 查看元命令，Ctrl-D 或 :quit 退出）"
+cli.exec.repl.help: |-
+  元命令：
+    :help, :?                   显示此帮助信息
+    :targets                    显示当前执行目标
+    :mode [auto|command|script] 查看或切换提交模式
+    :stream [on|off]            查看或切换批量实时流式输出（批量模式）
+    :argv <cmd> [args...]       以安全 argv 转义模式执行命令（参数不经远端 Shell 二次解析）
+    :edit [-- <args...>]        调用 $VISUAL / $EDITOR 编写并执行脚本
+    :script [-- <args...>]      读取多行脚本直至空行 Ctrl-D 后执行
+    :exec <raw>                 原样执行命令文本（跳过元命令拦截）
+    :clear                      清空终端屏幕
+    :quit, :exit, :q            退出 REPL 会话
+
+  多行输入：
+    自动识别 heredoc（<<EOF、<<'EOF'、<<-EOF）与行尾反斜杠（\）续行。
+    auto 模式下多行粘贴自动按脚本执行。按 Ctrl-C 可清空当前输入缓冲并留在 REPL。
+cli.exec.repl.targets: "当前目标：{targets}"
+cli.exec.repl.targets_batch: "{count} 台节点"
+cli.exec.repl.mode_current: "当前模式：{mode}"
+cli.exec.repl.mode_set: "已切换提交模式为 {mode}"
+cli.exec.repl.stream_current: "实时流式输出：{state}"
+cli.exec.repl.stream_set: "已将实时流式输出设为 {state}"
+cli.exec.repl.state_on: "开启"
+cli.exec.repl.state_off: "关闭"
+cli.exec.repl.history_load_warn: "警告：无法加载 exec REPL 历史记录：{err}"
+cli.exec.repl.history_save_warn: "警告：无法保存 exec REPL 历史记录：{err}"
+cli.exec.repl.buffer_canceled: "已清空当前输入"
+cli.exec.repl.incomplete_eof: "遇到意外 EOF，未完成的多行输入已丢弃"
+cli.exec.repl.prompt_priv_tag: "priv"
+cli.exec.repl.prompt_heredoc: "heredoc({delim})> "
+cli.exec.repl.prompt_continue: "... "
+cli.exec.repl.bye: "已退出 xops exec REPL。"
+cli.err.exec.repl_mode_invalid: "无效的提交模式 {value}（可选值：auto|command|script）"
+cli.err.exec.repl_stream_batch_only: ":stream 仅在批量目标模式下可用"
+cli.err.exec.repl_stream_invalid: "无效的 :stream 取值 {value}（可选值：on|off）"
+cli.err.exec.repl_unknown_meta: "未知元命令 {cmd}（输入 :help 查看可用命令，或使用 :exec 原样执行）"
+cli.err.exec.repl_argv_syntax: "参数语法错误：{err}"
+cli.err.exec.repl_argv_empty: ":argv 需要指定命令与可选参数"
+cli.err.exec.repl_exec_empty: ":exec 需要指定要执行的命令"
+cli.err.exec.repl_edit_unavailable: "当前会话不支持 :edit"
+cli.err.exec.repl_script_args_dash: "{cmd} 仅支持在 '--' 之后传递可选脚本参数"

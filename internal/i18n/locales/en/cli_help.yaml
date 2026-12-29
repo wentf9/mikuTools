@@ -191,9 +191,12 @@ cli.help.ssh: |
 cli.help.exec: |
   Usage:
     xops exec [flags] <target> [local-flags] [--] <command [args...]>
-    xops exec [flags] --shell <file|-> <target> [local-flags] [-- <args...>]
-    xops exec [flags] (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [--] <command [args...]>
-    xops exec [flags] --shell <file|-> (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [-- <args...>]
+    xops exec [flags] --argv <target> [local-flags] [--] <command [args...]>
+    xops exec [flags] (--shell <file|-> | --edit | --prompt) <target> [local-flags] [-- <args...>]
+    xops exec [flags] --repl <target> [local-flags]
+    xops exec [flags] [--argv] (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [--] <command [args...]>
+    xops exec [flags] (--shell <file|-> | --edit | --prompt) (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [-- <args...>]
+    xops exec [flags] --repl (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...)
 
   Flags:
     -p/--port, -l/--user, -i/--identity/--identity-file, -J/--jump/--proxy-jump, -c/--cipher, -4/--ipv4, -6/--ipv6, -o/--option  OpenSSH connection options
@@ -212,9 +215,15 @@ cli.help.exec: |
     --max-output-bytes <n>       Maximum captured output bytes per node
     --timeout <duration>         Per-command execution timeout (e.g. 30s, 5m)
     --encoding <mode>            Output text decoding: auto (default: UTF-8 / Windows GBK) | utf8 | raw (passthrough)
-    --shell <file|->             Execute local script file or stdin ('-') via remote shell; pass script args after '-- <args...>' (--shell <file> uses remote stdin exclusively for the script body and does not forward host stdin; mutually exclusive with positional command and PTY)
+    --argv                       Pass positional command and arguments as safe dialect-quoted argv (prevents remote shell expansion/splitting; mutually exclusive with --shell/--edit/--prompt/--repl)
+    --shell <file|->             Execute local script file or stdin ('-') via remote shell; pass script args after '-- <args...>' (--shell <file> uses remote stdin exclusively for the script body and does not forward host stdin; mutually exclusive with positional command, --edit/--prompt/--repl/--argv, --stdin, and PTY)
+    --edit                       Compose a script in $VISUAL / $EDITOR and execute it via remote shell; pass script args after '-- <args...>' (mutually exclusive with positional command, --shell/--prompt/--repl/--argv, --stdin, and PTY)
+    --prompt                     Read a multiline script interactively until Ctrl-D on an empty line and execute it via remote shell; pass script args after '-- <args...>' (mutually exclusive with positional command, --shell/--edit/--repl/--argv, --stdin, and PTY)
+    --repl                       Start an interactive exec REPL reusing warm SSH connections (supports heredocs and :argv/:edit/:script/:mode/:stream; mutually exclusive with positional command, '--', --shell/--edit/--prompt/--argv, --stdin, --json, --out-dir, and PTY)
+    --no-history                 Disable persistent command history loading and saving (valid only with --repl)
+    --stdin                      Read bounded local stdin and broadcast it to every batch target node in command/--argv mode (passes stdin through on a single target; mutually exclusive with --shell/--edit/--prompt/--repl and PTY)
     --symlink-policy <policy>    Symlink policy for --shell <file>: reject (default) | follow_operator_source
-    --dialect <dialect>          Launch dialect override: posix | fish | csh | powershell | cmd | raw (omitted in --shell inherits Node > Profiles > Global outer dialect while preserving #! shebang)
+    --dialect <dialect>          Launch dialect override: posix | fish | csh | powershell | cmd | raw (omitted in script modes --shell/--edit/--prompt/--repl inherits Node > Profiles > Global outer dialect while preserving #! shebang)
     --interpreter <interp>       Interpreter: server | sh | bash | zsh | fish | csh | tcsh | powershell | pwsh | cmd
     --login <mode>               Login mode: disabled | login | inherit
     --workdir <remote_path>      Remote working directory
@@ -235,9 +244,9 @@ cli.help.exec: |
     -h, --help                   Show this help message (standalone -h cannot be combined in short clusters)
 
   Notes:
-    Known local flags (including --shell) are accepted before or after <target> until the remote command or '--'.
-    A positional <target> cannot be combined with --all/--nodes/--tags/--target(s); to stream host stdin to a remote command, omit --shell.
-    Positional command tokens are space-joined for the remote shell (like OpenSSH); pass multi-word shell logic (e.g. "sh -c '...'" or 'cmd1 && cmd2') as a single quoted string or via --shell -.
+    Known local flags (including --shell/--argv/--edit/--prompt/--repl) are accepted before or after <target> until the remote command or '--'.
+    A positional <target> cannot be combined with --all/--nodes/--tags/--target(s); to stream host stdin to a remote command, omit --shell/--edit/--prompt/--repl (or use --stdin in batch mode).
+    Positional command tokens are space-joined for the remote shell (like OpenSSH); pass --argv for dialect-safe argument quoting, or use --shell - / --edit / --prompt / --repl for multi-line scripts.
 
 cli.help.tunnel: |
   Usage:

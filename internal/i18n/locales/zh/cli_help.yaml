@@ -191,9 +191,12 @@ cli.help.ssh: |
 cli.help.exec: |
   用法：
     xops exec [选项] <目标> [本地选项] [--] <命令 [参数...]>
-    xops exec [选项] --shell <file|-> <目标> [本地选项] [-- <args...>]
-    xops exec [选项] (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [--] <命令 [参数...]>
-    xops exec [选项] --shell <file|-> (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [-- <args...>]
+    xops exec [选项] --argv <目标> [本地选项] [--] <命令 [参数...]>
+    xops exec [选项] (--shell <file|-> | --edit | --prompt) <目标> [本地选项] [-- <args...>]
+    xops exec [选项] --repl <目标> [本地选项]
+    xops exec [选项] [--argv] (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [--] <命令 [参数...]>
+    xops exec [选项] (--shell <file|-> | --edit | --prompt) (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...) [-- <args...>]
+    xops exec [选项] --repl (--all | --nodes <id,...> | --tags <tag,...> | --target <t>...)
 
   选项：
     -p/--port, -l/--user, -i/--identity/--identity-file, -J/--jump/--proxy-jump, -c/--cipher, -4/--ipv4, -6/--ipv6, -o/--option  OpenSSH 连接选项
@@ -212,9 +215,15 @@ cli.help.exec: |
     --max-output-bytes <n>       单节点最大捕获输出字节数
     --timeout <duration>         单命令执行超时时长（如 30s、5m）
     --encoding <mode>            输出文本解码：auto（默认：UTF-8 / Windows GBK 自动转码）| utf8 | raw（原始字节直通）
-    --shell <file|->             通过远端 Shell 执行本地脚本文件或 stdin（'-'）；脚本参数须经 '-- <args...>' 传递（--shell <file> 独占远端标准输入传输脚本正文且不转发本机标准输入；与位置命令及 PTY 互斥）
+    --argv                       将位置命令与参数按目标方言安全转义为 argv 列表执行（避免远端 Shell 二次拆词与展开；与 --shell/--edit/--prompt/--repl 互斥）
+    --shell <file|->             通过远端 Shell 执行本地脚本文件或 stdin（'-'）；脚本参数须经 '-- <args...>' 传递（--shell <file> 独占远端标准输入传输脚本正文且不转发本机标准输入；与位置命令、--edit/--prompt/--repl/--argv、--stdin 及 PTY 互斥）
+    --edit                       调用 $VISUAL / $EDITOR 编写脚本并经远端 Shell 执行；脚本参数须经 '-- <args...>' 传递（与位置命令、--shell/--prompt/--repl/--argv、--stdin 及 PTY 互斥）
+    --prompt                     交互式读取多行脚本直至空行 Ctrl-D 后经远端 Shell 执行；脚本参数须经 '-- <args...>' 传递（与位置命令、--shell/--edit/--repl/--argv、--stdin 及 PTY 互斥）
+    --repl                       启动复用热 SSH 连接的交互式 exec REPL（支持 heredoc 与 :argv/:edit/:script/:mode/:stream 等元命令；与位置命令、'--'、--shell/--edit/--prompt/--argv、--stdin、--json、--out-dir 及 PTY 互斥）
+    --no-history                 禁用持久命令历史加载与保存（仅可与 --repl 配合使用）
+    --stdin                      有界读取本机标准输入并广播至每个批量目标节点（单目标时直接透传标准输入；仅用于位置命令或 --argv 模式；与 --shell/--edit/--prompt/--repl 及 PTY 互斥）
     --symlink-policy <policy>    本地 --shell <file> 软链策略：reject（默认）| follow_operator_source
-    --dialect <dialect>          外层启动方言覆盖：posix | fish | csh | powershell | cmd | raw（--shell 省略时保留 #! 解释器并自动继承 Node > Profiles > Global 外层方言）
+    --dialect <dialect>          外层启动方言覆盖：posix | fish | csh | powershell | cmd | raw（在 --shell/--edit/--prompt/--repl 脚本模式下省略时，保留 #! 解释器并自动继承 Node > Profiles > Global 外层方言）
     --interpreter <interp>       解释器：server | sh | bash | zsh | fish | csh | tcsh | powershell | pwsh | cmd
     --login <mode>               登录模式：disabled | login | inherit
     --workdir <remote_path>      远端工作目录
@@ -235,9 +244,9 @@ cli.help.exec: |
     -h, --help                   显示此帮助信息（独立 -h 不得与其他短标志混写）
 
   说明：
-    支持在 <目标> 前后书写已知本地选项（含 --shell），直至首个远端命令词或 '--'。
-    位置目标与 --all/--nodes/--tags/--target(s) 严格互斥；如需向远端命令透传本机标准输入，请省略 --shell。
-    位置命令词会以空格拼接后交由远端 Shell 执行（与 OpenSSH 一致）；含嵌套引号或复合逻辑（如 "sh -c '...'"、'cmd1 && cmd2'）请以单个带引号字符串传入，或改用 --shell -。
+    支持在 <目标> 前后书写已知本地选项（含 --shell/--argv/--edit/--prompt/--repl），直至首个远端命令词或 '--'。
+    位置目标与 --all/--nodes/--tags/--target(s) 严格互斥；如需向远端命令透传本机标准输入，请省略 --shell/--edit/--prompt/--repl（批量模式请显式传入 --stdin）。
+    位置命令词会以空格拼接后交由远端 Shell 执行（与 OpenSSH 一致）；需要安全参数转义请使用 --argv，多行脚本请改用 --shell -、--edit、--prompt 或 --repl。
 
 cli.help.tunnel: |
   用法：

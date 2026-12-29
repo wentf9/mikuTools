@@ -382,7 +382,9 @@ func assertCLIHelpFlagCoverage(t *testing.T, locale string, loc *Localizer) {
 	assertHelpTokensAbsent(t, locale, "cli.help.ssh", loc.T(KeyCLIHelpSSH), "--ssh-config", "52", "57")
 	assertHelpTokensPresent(t, locale, "cli.help.tui", loc.T(KeyCLIHelpTUI),
 		"--zmodem", "--no-zmodem", "--zmodem-dir", "--zmodem-picker", "--zmodem-overwrite", "--zmodem-no-confirm")
-	assertHelpTokensPresent(t, locale, "cli.help.exec", loc.T(KeyCLIHelpExec), "--port", "--symlink-policy <policy>", "follow_operator_source", "-- <args...>")
+	assertHelpTokensPresent(t, locale, "cli.help.exec", loc.T(KeyCLIHelpExec),
+		"--port", "--symlink-policy <policy>", "follow_operator_source", "-- <args...>",
+		"--argv", "--edit", "--prompt", "--repl", "--no-history", "--stdin")
 	assertExecHelpStdinContract(t, locale, loc.T(KeyCLIHelpExec))
 	assertHelpTokensPresent(t, locale, "cli.help.tunnel", loc.T(KeyCLIHelpTunnel), "--port", "--proxy-jump")
 	assertHelpTokensPresent(t, locale, "cli.help.scp", loc.T(KeyCLIHelpSCP), "--port", "--quiet")
@@ -519,6 +521,51 @@ func assertNestedFieldAndDisplayContracts(t *testing.T, enLoc, zhLoc *Localizer)
 		t.Error("CLI 展示标签中英文渲染异常")
 	}
 	assertADR021DisplayTemplates(t, enLoc, zhLoc)
+	assertExecModesDisplayTemplates(t, enLoc, zhLoc)
+}
+
+func assertExecModesDisplayTemplates(t *testing.T, enLoc, zhLoc *Localizer) {
+	t.Helper()
+	samples := []struct {
+		id     domi18n.MessageID
+		params []domi18n.Param
+	}{
+		{KeyCLIExecModesConflict, []domi18n.Param{Str("first", "--edit"), Str("second", "--repl")}},
+		{KeyCLIExecStdinConflict, []domi18n.Param{Str("flag", "--shell")}},
+		{KeyCLIExecEditTooLarge, []domi18n.Param{Int64("max", 1<<20)}},
+		{KeyCLIExecCmdScriptHint, []domi18n.Param{BoundStr("target", "win-01"), Str("mode", "--edit"), BoundStr("flag", "--edit")}},
+		{KeyCLIExecEditTemplateHint, []domi18n.Param{BoundStr("targets", "web-01")}},
+		{KeyCLIExecPromptBanner, []domi18n.Param{BoundStr("targets", "web-01")}},
+		{KeyCLIExecREPLWelcome, []domi18n.Param{BoundStr("targets", "web-01")}},
+		{KeyCLIExecREPLHelp, nil},
+		{KeyCLIExecREPLTargets, []domi18n.Param{BoundStr("targets", "web-01, web-02")}},
+		{KeyCLIExecREPLModeCurrent, []domi18n.Param{Str("mode", "auto")}},
+		{KeyCLIExecREPLModeSet, []domi18n.Param{Str("mode", "script")}},
+		{KeyCLIExecREPLStreamCurrent, []domi18n.Param{Str("state", "on")}},
+		{KeyCLIExecREPLStreamSet, []domi18n.Param{Str("state", "off")}},
+		{KeyCLIExecREPLHistoryLoadWarn, []domi18n.Param{BoundStr("err", "permission denied")}},
+		{KeyCLIExecREPLHistorySaveWarn, []domi18n.Param{BoundStr("err", "disk full")}},
+		{KeyCLIExecREPLIncompleteEOF, nil},
+		{KeyCLIExecREPLPromptHeredoc, []domi18n.Param{BoundStr("delim", "EOF")}},
+		{KeyCLIExecREPLModeInvalid, []domi18n.Param{BoundStr("value", "bad")}},
+		{KeyCLIExecREPLStreamInvalid, []domi18n.Param{BoundStr("value", "maybe")}},
+		{KeyCLIExecREPLUnknownMeta, []domi18n.Param{BoundStr("cmd", ":foo")}},
+		{KeyCLIExecREPLArgvSyntax, []domi18n.Param{BoundStr("err", "unclosed quote")}},
+		{KeyCLIExecREPLScriptArgsDash, []domi18n.Param{Str("cmd", ":edit")}},
+	}
+	for _, s := range samples {
+		enText := enLoc.T(s.id, s.params...)
+		zhText := zhLoc.T(s.id, s.params...)
+		if enText == "" || zhText == "" || strings.ContainsAny(enText, "{}") || strings.ContainsAny(zhText, "{}") {
+			t.Errorf("exec 输入模式键 %q 渲染异常或存在占位符残留: en=%q zh=%q", s.id, enText, zhText)
+		}
+	}
+	if got := enLoc.T(KeyCLIExecREPLTargetsBatch, Int("count", 3)); got != "3 nodes" {
+		t.Errorf("en KeyCLIExecREPLTargetsBatch(3) = %q, want %q", got, "3 nodes")
+	}
+	if got := zhLoc.T(KeyCLIExecREPLTargetsBatch, Int("count", 3)); got != "3 台节点" {
+		t.Errorf("zh KeyCLIExecREPLTargetsBatch(3) = %q, want %q", got, "3 台节点")
+	}
 }
 
 func assertADR021DisplayTemplates(t *testing.T, enLoc, zhLoc *Localizer) {

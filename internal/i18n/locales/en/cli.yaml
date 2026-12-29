@@ -200,7 +200,7 @@ cli.err.exec_missing_command: "exec requires a remote command"
 cli.err.exec_privilege_conflict: "--privilege cannot be combined with --sudo/--su/--doas"
 cli.err.exec_plan_failed: "failed to build command plan"
 cli.err.exec_selector_invalid: "invalid target selector"
-cli.err.exec.script_args_require_dash: "script arguments with --shell must be passed after '--'"
+cli.err.exec.script_args_require_dash: "script arguments with --shell/--edit/--prompt must be passed after '--'"
 cli.err.exec.pos_target_conflict_selector: "positional target cannot be combined with --all/--nodes/--tags/--targets"
 cli.err.exec.symlink_policy_requires_file: "--symlink-policy can only be used with --shell <file>"
 cli.err.scp_endpoint_mismatch: "scp requires one local path and one [user@]host:<remote_path> endpoint"
@@ -787,8 +787,8 @@ cli.exec.status.killed: "KILLED {signal}"
 cli.exec.status.unknown_warn: "UNKNOWN - DO NOT RETRY"
 cli.ssh.forward_listening_dynamic: "forward [{direction}] listening on {bind} (SOCKS5)"
 cli.hint.exec_cmd_script: |-
-  error: target {target} uses Windows cmd.exe, which does not support stdin script mode (--shell)
-    hint: specify PowerShell dialect explicitly: xops exec --dialect powershell --shell {shell} {target}
+  error: target {target} uses Windows cmd.exe, which does not support stdin script mode ({mode})
+    hint: specify PowerShell dialect explicitly: xops exec --dialect powershell {flag} {target}
 cli.hint.exec_priv_non_interactive: |-
   error: non-interactive privilege escalation failed (target account requires a password)
     hint: --privilege-non-interactive requires passwordless NOPASSWD; remove it to reuse stored vault credentials or prompt interactively
@@ -871,3 +871,73 @@ cli.field.local_dir: "local download directory"
 cli.hint.zmodem_overwrite: "hint: to handle an existing file, retry with -f/--force, --resume, --rename, or -n/--no-clobber"
 cli.hint.zmodem_direct_tty: "hint: direct OpenSSH ControlMaster cannot host ZMODEM; retry with -S none / -o ControlMaster=no or use 'xops mux start'"
 cli.hint.zmodem_symlink_upload: "hint: to upload a symlinked local file, retry with --symlink-policy follow_operator_source or contained_relative"
+
+# --- exec input modes (--argv, --edit, --prompt, --repl, --stdin) ---
+cli.err.exec.modes_conflict: "{first} and {second} are mutually exclusive input modes"
+cli.err.exec.argv_missing_command: "--argv requires a remote command and optional arguments"
+cli.err.exec.stdin_missing_command: "--stdin requires a remote command"
+cli.err.exec.stdin_conflict: "--stdin cannot be combined with {flag}"
+cli.err.exec.stdin_no_pty: "--stdin cannot be combined with PTY allocation (-t/-tt)"
+cli.err.exec.no_history_requires_repl: "--no-history can only be used with --repl"
+cli.err.exec.repl_no_json: "--repl does not support --json output"
+cli.err.exec.repl_no_out_dir: "--repl does not support --out-dir"
+cli.err.exec.repl_no_command: "--repl does not accept positional command arguments or '--'"
+cli.err.exec.repl_no_pty: "--repl does not support PTY allocation (-t/-tt)"
+cli.err.exec.edit_non_tty: "--edit requires an interactive terminal (TTY)"
+cli.err.exec.edit_canceled: "edit canceled; nothing executed"
+cli.err.exec.edit_failed: "failed to launch or read external editor; remote execution aborted"
+cli.err.exec.edit_no_editor: "no usable editor found (set $VISUAL or $EDITOR)"
+cli.err.exec.edit_too_large: "edited script exceeds maximum size of {max} bytes"
+cli.err.exec.prompt_non_tty: "--prompt requires an interactive terminal (TTY)"
+cli.err.exec.prompt_canceled: "interactive script input canceled"
+cli.err.exec.prompt_empty: "interactive script input is empty"
+cli.err.exec.repl_non_tty: "--repl requires an interactive terminal (TTY)"
+cli.exec.edit.template_hint: |-
+  Write the script to execute on {targets} above the scissors line.
+  Everything below the scissors line is ignored.
+  Leave the buffer empty (or exit the editor with a non-zero status) to cancel.
+  Optional: start line 1 with #!/usr/bin/env bash (or pwsh/zsh/fish) to select an interpreter.
+cli.exec.prompt.banner: "Enter script for {targets} (press Ctrl-D on an empty line to run, Ctrl-C to cancel):"
+cli.exec.prompt.banner_plain: "Enter multiline script (press Ctrl-D on an empty line to run, Ctrl-C to cancel):"
+cli.exec.repl.welcome: "xops exec REPL attached to {targets} (type :help for meta-commands, Ctrl-D or :quit to exit)"
+cli.exec.repl.help: |-
+  Meta-commands:
+    :help, :?                   Show this help message
+    :targets                    Show current execution target(s)
+    :mode [auto|command|script] Show or switch submission mode
+    :stream [on|off]            Show or toggle live prefixed streaming (batch mode)
+    :argv <cmd> [args...]       Run command via safe argv quoting (no shell parsing of arguments)
+    :edit [-- <args...>]        Compose and run a script in $VISUAL / $EDITOR
+    :script [-- <args...>]      Read a multiline script until Ctrl-D on an empty line and run it
+    :exec <raw>                 Execute raw command verbatim (bypass meta-command handling)
+    :clear                      Clear the terminal screen
+    :quit, :exit, :q            Exit the REPL
+
+  Multiline input:
+    Heredocs (<<EOF, <<'EOF', <<-EOF) and trailing backslash (\) continuations are detected automatically.
+    Multi-line pastes are submitted as a script in auto mode. Press Ctrl-C to cancel the current buffer.
+cli.exec.repl.targets: "targets: {targets}"
+cli.exec.repl.targets_batch: "{count} nodes"
+cli.exec.repl.mode_current: "mode: {mode}"
+cli.exec.repl.mode_set: "mode switched to {mode}"
+cli.exec.repl.stream_current: "stream: {state}"
+cli.exec.repl.stream_set: "stream set to {state}"
+cli.exec.repl.state_on: "on"
+cli.exec.repl.state_off: "off"
+cli.exec.repl.history_load_warn: "warning: could not load exec REPL history: {err}"
+cli.exec.repl.history_save_warn: "warning: could not save exec REPL history: {err}"
+cli.exec.repl.buffer_canceled: "input canceled"
+cli.exec.repl.incomplete_eof: "unexpected EOF with incomplete multiline input; buffer discarded"
+cli.exec.repl.prompt_priv_tag: "priv"
+cli.exec.repl.prompt_heredoc: "heredoc({delim})> "
+cli.exec.repl.prompt_continue: "... "
+cli.exec.repl.bye: "Exited xops exec REPL."
+cli.err.exec.repl_mode_invalid: "invalid mode {value} (expected: auto|command|script)"
+cli.err.exec.repl_stream_batch_only: ":stream is only available in batch mode"
+cli.err.exec.repl_stream_invalid: "invalid :stream value {value} (expected: on|off)"
+cli.err.exec.repl_unknown_meta: "unknown meta-command {cmd} (type :help for available commands, or :exec to run verbatim)"
+cli.err.exec.repl_argv_syntax: "invalid argument syntax: {err}"
+cli.err.exec.repl_argv_empty: ":argv requires a command and optional arguments"
+cli.err.exec.repl_exec_empty: ":exec requires a command"
+cli.err.exec.repl_edit_unavailable: ":edit is not available in this session"
+cli.err.exec.repl_script_args_dash: "{cmd} only accepts optional script arguments after '--'"
