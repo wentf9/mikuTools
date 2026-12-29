@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"testing"
 	"unicode/utf16"
 
@@ -115,6 +116,16 @@ func TestWindowsInputRawModeFlagsAndPipeSizeFallback(t *testing.T) {
 	if _, err := enterInputRawFileOS(rPipe, wPipe, nil); err == nil {
 		t.Fatal("非控制台管道 enterInputRawFileOS 必须返回错误")
 	}
+	if _, err := enterInputRawFileOS(rPipe, nil, nil); err == nil {
+		t.Fatal("out=nil 非控制台管道 enterInputRawFileOS 必须返回错误")
+	}
+	inOnly := NewInputOnlyFileTerminal(rPipe)
+	if inOnly.IsInteractive() || inOnly.IsInputTTY() {
+		t.Fatal("Windows 管道 NewInputOnlyFileTerminal 须返回 non-interactive / non-TTY")
+	}
+	if inOnly.outFile != nil {
+		t.Fatal("NewInputOnlyFileTerminal.outFile 必须为 nil，防止误对 CONIN$ 调用输出 SetConsoleMode")
+	}
 }
 
 func TestWindowsConsoleUTF16StreamDecoder(t *testing.T) {
@@ -135,4 +146,156 @@ func TestWindowsConsoleUTF16StreamDecoder(t *testing.T) {
 	if string(out) != "中文😀ok" {
 		t.Fatalf("UTF-16 控制台增量解码 = %q, want %q", string(out), "中文😀ok")
 	}
+}
+
+func TestWindowsRawModeControllerRestoreVTOutputFlags(t *testing.T) {
+	t.Run("UnchangedOutputRequiresBothVTFlagsToEmitShowCursor", testWindowsRestoreUnchangedOutputVTFlags)
+	t.Run("ChangedOutputOrdersShowCursorByFullVTFlags", testWindowsRestoreChangedOutputVTFlags)
+}
+
+func testWindowsRestoreUnchangedOutputVTFlags(t *testing.T) {
+	cases := []struct {
+		name      string
+		origOut   uint32
+		inputOnly bool
+		wantSeq   string
+	}{
+		{
+			name:    "vt_without_processed_output_skips_cursor_seq",
+			origOut: windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+			wantSeq: "",
+		},
+		{
+			name:    "processed_output_without_vt_skips_cursor_seq",
+			origOut: windows.ENABLE_PROCESSED_OUTPUT,
+			wantSeq: "",
+		},
+		{
+			name:    "both_vt_flags_emits_cursor_seq",
+			origOut: windowsVTOutputFlags,
+			wantSeq: showCursorSeq,
+		},
+		{
+			name:      "input_only_never_emits_cursor_seq",
+			origOut:   windowsVTOutputFlags,
+			inputOnly: true,
+			wantSeq:   "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWindowsUnchangedRestoreOutput(t, tc.origOut, tc.inputOnly, tc.wantSeq)
+		})
+	}
+}
+
+func assertWindowsUnchangedRestoreOutput(t *testing.T, origOut uint32, inputOnly bool, wantSeq string) {
+	t.Helper()
+	inR, inW := mustPipePair(t)
+	defer func() {
+		_ = inR.Close()
+		_ = inW.Close()
+	}()
+	outR, outW := mustPipePair(t)
+	defer func() { _ = outR.Close() }()
+
+	ctrl := &windowsRawModeController{
+		in:             inR,
+		out:            outW,
+		origIn:         0,
+		origOut:        origOut,
+		outChanged:     false,
+		inputOnly:      inputOnly,
+		setConsoleMode: func(windows.Handle, uint32) error { return nil },
+	}
+	if rErr := ctrl.restore(); rErr != nil {
+		t.Fatalf("restore() failed: %v", rErr)
+	}
+	_ = outW.Close()
+	got, rErr := io.ReadAll(outR)
+	if rErr != nil {
+		t.Fatalf("ReadAll(out): %v", rErr)
+	}
+	if string(got) != wantSeq {
+		t.Fatalf("restore output = %q, want %q", string(got), wantSeq)
+	}
+}
+
+func testWindowsRestoreChangedOutputVTFlags(t *testing.T) {
+	cases := []struct {
+		name       string
+		origOut    uint32
+		wantEvents []string
+	}{
+		{
+			name:       "vt_without_processed_emits_before_restore",
+			origOut:    windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+			wantEvents: []string{"setIn", "showCursor", "setOut"},
+		},
+		{
+			name:       "both_vt_flags_emits_after_restore",
+			origOut:    windowsVTOutputFlags,
+			wantEvents: []string{"setIn", "setOut", "showCursor"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWindowsChangedRestoreOrder(t, tc.origOut, tc.wantEvents)
+		})
+	}
+}
+
+func assertWindowsChangedRestoreOrder(t *testing.T, origOut uint32, wantEvents []string) {
+	t.Helper()
+	inR, inW := mustPipePair(t)
+	defer func() {
+		_ = inR.Close()
+		_ = inW.Close()
+	}()
+	outR, outW := mustPipePair(t)
+	defer func() {
+		_ = outR.Close()
+		_ = outW.Close()
+	}()
+
+	inH := windows.Handle(inR.Fd())
+	outH := windows.Handle(outW.Fd())
+	var events []string
+	ctrl := &windowsRawModeController{
+		in:         inR,
+		out:        outW,
+		origIn:     1,
+		origOut:    origOut,
+		outChanged: true,
+		setConsoleMode: func(h windows.Handle, _ uint32) error {
+			switch h {
+			case inH:
+				events = append(events, "setIn")
+			case outH:
+				events = append(events, "setOut")
+			}
+			return nil
+		},
+		writeShow: func(_ *os.File, seq string) {
+			if seq != showCursorSeq {
+				t.Errorf("unexpected cursor seq %q", seq)
+			}
+			events = append(events, "showCursor")
+		},
+	}
+	if rErr := ctrl.restore(); rErr != nil {
+		t.Fatalf("restore() failed: %v", rErr)
+	}
+	if !slices.Equal(events, wantEvents) {
+		t.Fatalf("restore event order = %v, want %v", events, wantEvents)
+	}
+}
+
+func mustPipePair(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	return r, w
 }

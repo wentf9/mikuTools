@@ -48,7 +48,13 @@ func (h *terminalHandle) Read(p []byte) (int, error) {
 		return 0, ports.ErrHandleExpired
 	}
 	if h.owner.isFileMode {
+		if h.owner.inFile == nil {
+			return 0, ports.ErrUnsupported
+		}
 		return h.owner.inFile.Read(p)
+	}
+	if h.owner.streamIn == nil {
+		return 0, ports.ErrUnsupported
 	}
 	return h.owner.streamIn.Read(p)
 }
@@ -63,7 +69,13 @@ func (h *terminalHandle) Write(p []byte) (int, error) {
 		return 0, ports.ErrHandleExpired
 	}
 	if h.owner.isFileMode {
+		if h.owner.outFile == nil {
+			return 0, ports.ErrUnsupported
+		}
 		return h.owner.outFile.Write(p)
+	}
+	if h.owner.streamOut == nil {
+		return 0, ports.ErrUnsupported
 	}
 	return h.owner.streamOut.Write(p)
 }

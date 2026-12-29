@@ -621,3 +621,113 @@ func assertBothTTYAndNonTTYInputRaw(t *testing.T, slave *os.File, origTermios *u
 		t.Fatalf("管道输入端 WithInputRawTerminal = %v, 期望 ErrUnsupported", err)
 	}
 }
+
+func TestLinuxRealPTY_NewInputOnlyFileTerminalNeverWritesShowCursor(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	master, slave := openLinuxPTYPair(t)
+	origTermios := preparePTYWithSizeAndOPOST(t, master, slave, 108, 36)
+
+	term := sys.NewInputOnlyFileTerminal(slave)
+	assertInputOnlyFileTerminalPreconditions(t, term, 108, 36)
+
+	err := term.WithInputRawTerminal(context.Background(), func(h ports.TerminalHandle) error {
+		assertInputRawTermiosFlags(t, slave, origTermios)
+		hSz, sErr := h.Size()
+		if sErr != nil || hSz.Cols() != 108 || hSz.Rows() != 36 {
+			t.Fatalf("handle.Size() = (%v, %v), 期望 108x36", hSz, sErr)
+		}
+		if _, wErr := h.Write([]byte("must-not-write")); !errors.Is(wErr, ports.ErrUnsupported) {
+			t.Fatalf("inputOnly handle.Write = %v, 期望 ErrUnsupported", wErr)
+		}
+		return verifySingleRawReadFromMaster(master, h, 'z')
+	})
+	if err != nil {
+		t.Fatalf("NewInputOnlyFileTerminal.WithInputRawTerminal 失败: %v", err)
+	}
+	assertTermiosRestored(t, slave, origTermios)
+	assertPTYMasterHasNoPendingBytes(t, master)
+}
+
+func preparePTYWithSizeAndOPOST(t *testing.T, master, slave *os.File, cols, rows uint16) *unix.Termios {
+	t.Helper()
+	if err := unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Col: cols, Row: rows}); err != nil {
+		t.Fatalf("设置 PTY 窗口尺寸失败: %v", err)
+	}
+	orig, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
+	if err != nil {
+		t.Fatalf("读取 PTY 初始 termios 失败: %v", err)
+	}
+	withOPOST := *orig
+	withOPOST.Oflag |= unix.OPOST
+	if err := unix.IoctlSetTermios(int(slave.Fd()), unix.TCSETS, &withOPOST); err != nil {
+		t.Fatalf("预设 OPOST 失败: %v", err)
+	}
+	res, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
+	if err != nil {
+		t.Fatalf("重新读取 PTY termios 失败: %v", err)
+	}
+	return res
+}
+
+func assertInputOnlyFileTerminalPreconditions(t *testing.T, term *sys.Terminal, wantCols, wantRows uint16) {
+	t.Helper()
+	if term.IsInteractive() {
+		t.Fatal("NewInputOnlyFileTerminal.IsInteractive 必须为 false")
+	}
+	if !term.IsInputTTY() {
+		t.Fatal("真实 PTY 的 NewInputOnlyFileTerminal.IsInputTTY 必须为 true")
+	}
+	if _, err := term.Size(); !errors.Is(err, ports.ErrUnsupported) {
+		t.Fatalf("NewInputOnlyFileTerminal.Size = %v, 期望 ErrUnsupported", err)
+	}
+	if err := term.WithRawTerminal(context.Background(), func(ports.TerminalHandle) error { return nil }); !errors.Is(err, ports.ErrUnsupported) {
+		t.Fatalf("NewInputOnlyFileTerminal.WithRawTerminal = %v, 期望 ErrUnsupported", err)
+	}
+	if err := term.WithNativeTTYFiles(context.Background(), func(_, _, _ *ports.NativeTTYFile) error { return nil }); !errors.Is(err, ports.ErrUnsupported) {
+		t.Fatalf("NewInputOnlyFileTerminal.WithNativeTTYFiles = %v, 期望 ErrUnsupported", err)
+	}
+	sz, err := term.InputSize()
+	if err != nil || sz.Cols() != wantCols || sz.Rows() != wantRows {
+		t.Fatalf("InputSize() = (%v, %v), 期望 %dx%d", sz, err, wantCols, wantRows)
+	}
+}
+
+func verifySingleRawReadFromMaster(master *os.File, h ports.TerminalHandle, want byte) error {
+	if _, err := master.Write([]byte{want}); err != nil {
+		return err
+	}
+	var inBuf [1]byte
+	if _, err := io.ReadFull(h, inBuf[:]); err != nil {
+		return err
+	}
+	if inBuf[0] != want {
+		return fmt.Errorf("inputOnly raw read = %q, 期望 %q", inBuf[0], want)
+	}
+	return nil
+}
+
+func assertPTYMasterHasNoPendingBytes(t *testing.T, master *os.File) {
+	t.Helper()
+	// Use unix.Poll instead of SetReadDeadline because master.Fd() switches the file
+	// out of Go's netpoller into blocking mode.
+	pollFds := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+	var ready int
+	for {
+		var pErr error
+		ready, pErr = unix.Poll(pollFds, 100)
+		if !errors.Is(pErr, unix.EINTR) {
+			if pErr != nil {
+				t.Fatalf("unix.Poll(master) 失败: %v", pErr)
+			}
+			break
+		}
+	}
+	if ready > 0 && pollFds[0].Revents&unix.POLLIN != 0 {
+		var leaked [64]byte
+		n, rErr := master.Read(leaked[:])
+		if rErr != nil {
+			t.Fatalf("读取 PTY master 失败: %v", rErr)
+		}
+		t.Fatalf("NewInputOnlyFileTerminal 不得向 stdin PTY 写入任何字节 (含 \\x1b[?25h): got=%q", string(leaked[:n]))
+	}
+}

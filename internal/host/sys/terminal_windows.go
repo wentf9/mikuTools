@@ -72,18 +72,35 @@ func queryFileSize(in, out *os.File) (ports.TerminalSize, error) {
 }
 
 type windowsRawModeController struct {
-	mu         sync.Mutex
-	in         *os.File
-	out        *os.File
-	origIn     uint32
-	origOut    uint32
-	outChanged bool
-	inputOnly  bool
-	closed     bool
+	mu             sync.Mutex
+	in             *os.File
+	out            *os.File
+	origIn         uint32
+	origOut        uint32
+	outChanged     bool
+	inputOnly      bool
+	closed         bool
+	setConsoleMode func(h windows.Handle, mode uint32) error
+	writeShow      func(out *os.File, seq string)
 }
 
 func (c *windowsRawModeController) suspend() error {
 	return ports.ErrUnsupported
+}
+
+func (c *windowsRawModeController) setMode(h windows.Handle, mode uint32) error {
+	if c.setConsoleMode != nil {
+		return c.setConsoleMode(h, mode)
+	}
+	return windows.SetConsoleMode(h, mode)
+}
+
+func (c *windowsRawModeController) emitShowCursor() {
+	if c.writeShow != nil {
+		c.writeShow(c.out, showCursorSeq)
+		return
+	}
+	_, _ = io.WriteString(c.out, showCursorSeq)
 }
 
 func (c *windowsRawModeController) restore() error {
@@ -93,12 +110,12 @@ func (c *windowsRawModeController) restore() error {
 		return nil
 	}
 	c.closed = true
-	inErr := windows.SetConsoleMode(windows.Handle(c.in.Fd()), c.origIn)
+	inErr := c.setMode(windows.Handle(c.in.Fd()), c.origIn)
 	var outErr error
 	if c.outChanged {
 		outErr = c.restoreOutAndShowCursor()
-	} else if !c.inputOnly && c.out != nil && c.origOut&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
-		_, _ = io.WriteString(c.out, showCursorSeq)
+	} else if !c.inputOnly && c.out != nil && c.origOut&windowsVTOutputFlags == windowsVTOutputFlags {
+		c.emitShowCursor()
 	}
 	runtime.KeepAlive(c.in)
 	runtime.KeepAlive(c.out)
@@ -106,14 +123,14 @@ func (c *windowsRawModeController) restore() error {
 }
 
 func (c *windowsRawModeController) restoreOutAndShowCursor() error {
-	// 若 origOut 未启 VT，须在 SetConsoleMode 还原前趁 VT 仍开启先发 \x1b[?25h，避免旧版控制台打印字面转义串。
-	if c.origOut&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
-		err := windows.SetConsoleMode(windows.Handle(c.out.Fd()), c.origOut)
-		_, _ = io.WriteString(c.out, showCursorSeq)
+	// 若 origOut 未同时启用 VT 与 PROCESSED_OUTPUT，须在 SetConsoleMode 还原前趁 VT 仍开启先发 \x1b[?25h，避免旧版控制台打印字面转义串。
+	if c.origOut&windowsVTOutputFlags == windowsVTOutputFlags {
+		err := c.setMode(windows.Handle(c.out.Fd()), c.origOut)
+		c.emitShowCursor()
 		return err
 	}
-	_, _ = io.WriteString(c.out, showCursorSeq)
-	return windows.SetConsoleMode(windows.Handle(c.out.Fd()), c.origOut)
+	c.emitShowCursor()
+	return c.setMode(windows.Handle(c.out.Fd()), c.origOut)
 }
 
 func buildRawWindowsInputMode(origIn uint32) uint32 {

@@ -82,6 +82,36 @@ func NewFileTerminal(in, out *os.File) (*Terminal, error) {
 	}, nil
 }
 
+// NewInputOnlyFileTerminal constructs a file-backed Terminal with outFile=nil and
+// interactive=false for TTY-stdin + redirected/non-file output sessions.
+// WithInputRawTerminal enters pure input-only raw mode without mutating output
+// console modes or emitting cursor escape sequences onto in. A nil in returns a
+// fail-closed invalid Terminal.
+func NewInputOnlyFileTerminal(in *os.File) *Terminal {
+	if in == nil {
+		return &Terminal{}
+	}
+	inTTY := probeStreamFileTTYOS(in).isTTY
+	return &Terminal{
+		inFile:      in,
+		interactive: false,
+		inputTTY:    inTTY,
+		isFileMode:  true,
+		valid:       true,
+	}
+}
+
+// UnwrapFileWriter unwraps an io.Writer chain (via Unwrap() io.Writer, up to
+// maxStreamUnwrapHops) to extract the underlying non-nil *os.File, matching
+// IsStreamTTY and StreamTTYCols.
+func UnwrapFileWriter(w io.Writer) (*os.File, bool) {
+	f := unwrapStreamFile(w)
+	if f == nil {
+		return nil, false
+	}
+	return f, true
+}
+
 func NewStreamTerminal(spec StreamTerminalSpec) (*Terminal, error) {
 	if spec.Interactive && (spec.In == nil || spec.Out == nil || spec.SizeFn == nil) {
 		return nil, i18n.EF(ports.ErrInvalidArgument, i18n.KeyHostSysTerminalStreamReq)
