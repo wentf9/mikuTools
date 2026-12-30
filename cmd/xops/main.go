@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/wentf9/xops-cli/core/engine"
+	"github.com/wentf9/xops-cli/internal/cliflag"
 	"github.com/wentf9/xops-cli/internal/entry/cli"
+	"github.com/wentf9/xops-cli/internal/entry/cli/clispec"
 	"github.com/wentf9/xops-cli/internal/host/sys"
 	sysvaultagent "github.com/wentf9/xops-cli/internal/host/sys/vaultagent"
 	"github.com/wentf9/xops-cli/internal/host/vault/helper"
@@ -21,9 +24,182 @@ func main() {
 }
 
 func runProcess(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runWithProcessSignals(context.Background(), func(ctx context.Context, sigRouter *sigIntRouter) int {
+	catchHangup := !isDaemonOrHelperSubEntry(args)
+	return runWithProcessSignals(context.Background(), catchHangup, func(ctx context.Context, sigRouter *sigIntRouter) int {
 		return runProcessWithSignals(ctx, sigRouter, args, stdin, stdout, stderr)
 	})
+}
+
+func isDaemonOrHelperSubEntry(args []string) bool {
+	if len(args) == 1 && args[0] == kdfHelperFlag {
+		return true
+	}
+	if _, ok := sysvaultagent.ParseHandshakeArg(args); ok {
+		return true
+	}
+	if _, ok := parseDetachedHandshakeArg(args); ok {
+		return true
+	}
+	return isMuxDaemonDetachedHandshakeArg(args)
+}
+
+func isMuxDaemonDetachedHandshakeArg(args []string) bool {
+	rest, ok := consumePrefixToSubcommand(clispec.RootPrefix(), args, true)
+	if !ok || len(rest) < 2 || rest[0] != "mux" {
+		return false
+	}
+	muxPrefixSpec := cliflag.CommandSpec{
+		Name:              "mux-prefix",
+		StopPolicy:        cliflag.StopAtFirstPositional,
+		CommonFlags:       cliflag.CommonFlagsFull,
+		StopOnUnknownFlag: true,
+	}
+	subRest, ok := consumePrefixToSubcommand(muxPrefixSpec, rest[1:], false)
+	if !ok || len(subRest) < 2 || subRest[0] != "daemon" {
+		return false
+	}
+	daemonSpec, ok := clispec.MuxSubcommand("daemon")
+	if !ok {
+		return false
+	}
+	return scanMuxDaemonDetachedHandshake(daemonSpec, subRest[1:])
+}
+
+func consumePrefixToSubcommand(spec cliflag.CommandSpec, args []string, allowDashPassThrough bool) ([]string, bool) {
+	flags := cliflag.EffectiveFlags(spec)
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			if allowDashPassThrough {
+				return args[i+1:], true
+			}
+			return nil, false
+		}
+		if tok == "-" || !strings.HasPrefix(tok, "-") {
+			return args[i:], true
+		}
+		name, _, hasEq, isLong := cliflag.ParseLongFlagName(tok)
+		if !isLong {
+			return nil, false
+		}
+		def, ok := findLongFlagDef(flags, name)
+		if !ok || def.ID == "help" {
+			return nil, false
+		}
+		if def.Kind == cliflag.FlagValue && !hasEq {
+			if i+1 >= len(args) {
+				return nil, false
+			}
+			i++
+		}
+	}
+	return nil, false
+}
+
+func scanMuxDaemonDetachedHandshake(spec cliflag.CommandSpec, args []string) bool {
+	flags := cliflag.EffectiveFlags(spec)
+	hasDetached := false
+	positionals := 0
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			positionals += len(args) - (i + 1)
+			break
+		}
+		if tok == "-" || !strings.HasPrefix(tok, "-") {
+			positionals++
+			continue
+		}
+		if strings.HasPrefix(tok, "--") {
+			nextIdx, matched, ok := stepMuxDaemonLongFlag(flags, args, i)
+			if !ok {
+				return false
+			}
+			if matched {
+				hasDetached = true
+			}
+			i = nextIdx
+			continue
+		}
+		nextIdx, ok := advanceShortFlags(flags, args, i)
+		if !ok {
+			return false
+		}
+		i = nextIdx
+	}
+	return hasDetached && positionals <= 1
+}
+
+func stepMuxDaemonLongFlag(flags []cliflag.FlagDef, args []string, idx int) (nextIdx int, matchedDetached bool, ok bool) {
+	name, inlineVal, hasEq, isLong := cliflag.ParseLongFlagName(args[idx])
+	if !isLong {
+		return idx, false, false
+	}
+	def, found := findLongFlagDef(flags, name)
+	if !found || def.ID == "help" {
+		return idx, false, false
+	}
+	val := inlineVal
+	nextIdx = idx
+	if def.Kind == cliflag.FlagValue && !hasEq {
+		if idx+1 >= len(args) {
+			return idx, false, false
+		}
+		nextIdx = idx + 1
+		val = args[nextIdx]
+	}
+	if def.ID == "detached-handshake" {
+		if strings.TrimSpace(val) == "" {
+			return idx, false, false
+		}
+		return nextIdx, true, true
+	}
+	return nextIdx, false, true
+}
+
+func advanceShortFlags(flags []cliflag.FlagDef, args []string, idx int) (int, bool) {
+	cluster := args[idx][1:]
+	for pos := 0; pos < len(cluster); pos++ {
+		def, ok := findShortFlagDef(flags, cluster[pos])
+		if !ok || def.ID == "help" {
+			return idx, false
+		}
+		if def.Kind == cliflag.FlagValue {
+			if pos+1 < len(cluster) {
+				return idx, true
+			}
+			if idx+1 >= len(args) {
+				return idx, false
+			}
+			return idx + 1, true
+		}
+	}
+	return idx, true
+}
+
+func findLongFlagDef(flags []cliflag.FlagDef, name string) (cliflag.FlagDef, bool) {
+	for _, f := range flags {
+		if f.Long == name {
+			return f, true
+		}
+		for _, alias := range f.Aliases {
+			if alias == name {
+				return f, true
+			}
+		}
+	}
+	return cliflag.FlagDef{}, false
+}
+
+func findShortFlagDef(flags []cliflag.FlagDef, short byte) (cliflag.FlagDef, bool) {
+	for _, f := range flags {
+		for _, s := range f.Shorts {
+			if s == short {
+				return f, true
+			}
+		}
+	}
+	return cliflag.FlagDef{}, false
 }
 
 func runKDFHelperSubEntry(stdin io.Reader, stdout, stderr io.Writer) int {
@@ -41,7 +217,7 @@ func runProcessWithContext(ctx context.Context, args []string, stdin io.Reader, 
 }
 
 func runProcessWithSignals(ctx context.Context, sigRouter *sigIntRouter, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 1 && args[0] == "--kdf-helper" {
+	if len(args) == 1 && args[0] == kdfHelperFlag {
 		return runKDFHelperSubEntry(stdin, stdout, stderr)
 	}
 	catalog, err := i18n.LoadCatalog()

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wentf9/xops-cli/core/osfs"
 	"github.com/wentf9/xops-cli/core/ports"
 	"github.com/wentf9/xops-cli/internal/i18n"
 	"github.com/wentf9/xops-cli/internal/termstyle"
@@ -38,40 +39,116 @@ func probeFileTTYOS(in, out *os.File) ttyAvailability {
 	return ttyAvailable
 }
 
-func probeLiveTTYOS(in, out *os.File, _ bool) ttyAvailability {
-	return probeFileTTYOS(in, out)
+type windowsControllingTTYOps struct {
+	probeFile          func(in, out *os.File) ttyAvailability
+	openControllingTTY func() (*os.File, *os.File, func() error, error)
+	prepareInput       func(in *os.File, noEcho bool) (func() error, error)
+	prepareOutput      func(out *os.File) (string, termstyle.StreamCaps, func() error)
+	writeOutput        func(out *os.File, s string) error
+	readLine           func(ctx context.Context, in *os.File) ([]byte, error)
+}
+
+func defaultWindowsControllingTTYOps() windowsControllingTTYOps {
+	return windowsControllingTTYOps{
+		probeFile:          probeFileTTYOS,
+		openControllingTTY: osfs.OpenControllingTTY,
+		prepareInput:       preparePromptConsoleModeWindows,
+		prepareOutput:      prepareWindowsPromptOutput,
+		writeOutput: func(out *os.File, s string) error {
+			_, err := io.WriteString(out, s)
+			return err
+		},
+		readLine: readCancelableLineWindows,
+	}
+}
+
+func probeLiveTTYOS(in, out *os.File, allowDevTTY bool) ttyAvailability {
+	return probeLiveTTYWindowsWithOps(in, out, allowDevTTY, defaultWindowsControllingTTYOps())
+}
+
+func probeLiveTTYWindowsWithOps(in, out *os.File, allowDevTTY bool, ops windowsControllingTTYOps) ttyAvailability {
+	if ops.probeFile(in, out) == ttyAvailable {
+		return ttyAvailable
+	}
+	if !allowDevTTY {
+		return ttyUnavailable
+	}
+	ttyIn, ttyOut, cleanup, err := ops.openControllingTTY()
+	if cleanup != nil {
+		defer func() { _ = cleanup() }()
+	}
+	if err != nil || ttyIn == nil || ttyOut == nil || ops.probeFile(ttyIn, ttyOut) != ttyAvailable {
+		return ttyUnavailable
+	}
+	return ttyAvailable
 }
 
 func promptTTYLineOS(
 	ctx context.Context,
 	in, out *os.File,
-	_ bool,
+	allowDevTTY bool,
 	renderPrompt func(termstyle.StreamCaps) string,
 	noEcho bool,
 	_ *bool,
-) (line []byte, retErr error) {
-	if probeFileTTYOS(in, out) != ttyAvailable {
-		return nil, ports.ErrInteractionUnavailable
+) ([]byte, error) {
+	return promptTTYLineWindowsWithOps(ctx, in, out, allowDevTTY, renderPrompt, noEcho, defaultWindowsControllingTTYOps())
+}
+
+func promptTTYLineWindowsWithOps(
+	ctx context.Context,
+	in, out *os.File,
+	allowDevTTY bool,
+	renderPrompt func(termstyle.StreamCaps) string,
+	noEcho bool,
+	ops windowsControllingTTYOps,
+) ([]byte, error) {
+	activeIn, activeOut := in, out
+	if ops.probeFile(activeIn, activeOut) != ttyAvailable {
+		if !allowDevTTY {
+			return nil, ports.ErrInteractionUnavailable
+		}
+		ttyIn, ttyOut, cleanup, err := ops.openControllingTTY()
+		if cleanup != nil {
+			defer func() { _ = cleanup() }()
+		}
+		if err != nil || ttyIn == nil || ttyOut == nil || ops.probeFile(ttyIn, ttyOut) != ttyAvailable {
+			return nil, ports.ErrInteractionUnavailable
+		}
+		activeIn, activeOut = ttyIn, ttyOut
 	}
-	restore, err := preparePromptConsoleModeWindows(in, noEcho)
+	return readPromptFromWindowsFiles(ctx, activeIn, activeOut, renderPrompt, noEcho, ops)
+}
+
+func readPromptFromWindowsFiles(
+	ctx context.Context,
+	in, out *os.File,
+	renderPrompt func(termstyle.StreamCaps) string,
+	noEcho bool,
+	ops windowsControllingTTYOps,
+) (line []byte, retErr error) {
+	restore, err := ops.prepareInput(in, noEcho)
 	if err != nil {
 		return nil, err
 	}
-	prefix, outCaps, restoreOut := prepareWindowsPromptOutput(out)
+	prefix, outCaps, restoreOut := ops.prepareOutput(out)
 	promptWritten := false
 	defer func() {
 		if promptWritten && (noEcho || retErr != nil) {
-			_, _ = io.WriteString(out, "\r\n")
+			_ = ops.writeOutput(out, "\r\n")
 		}
-		_ = restoreOut()
-		_ = restore()
+		if restoreOut != nil {
+			_ = restoreOut()
+		}
+		if restore != nil {
+			_ = restore()
+		}
 	}()
 	prompt := renderPrompt(outCaps)
-	if _, err := io.WriteString(out, prefix+prompt); err != nil {
+	if err := ops.writeOutput(out, prefix+prompt); err != nil {
 		return nil, err
 	}
 	promptWritten = true
-	return readCancelableLineWindows(ctx, in)
+	return ops.readLine(ctx, in)
 }
 
 // buildPromptConsoleModeWindows 清除 ENABLE_VIRTUAL_TERMINAL_INPUT 并开启 LINE/PROCESSED 位，防止上游 raw/VT 输入模式残留导致读行异常。

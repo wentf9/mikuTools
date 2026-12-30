@@ -183,13 +183,29 @@ func (r *sigIntRouter) drainPendingInterrupts(watchCtx, rootCtx context.Context,
 	return true
 }
 
-func runWithProcessSignals(parent context.Context, fn func(ctx context.Context, router *sigIntRouter) int) int {
+func effectiveTerminationSignals(catchHangup bool) []os.Signal {
+	return effectiveTerminationSignalsWith(catchHangup, signal.Ignored)
+}
+
+func effectiveTerminationSignalsWith(catchHangup bool, isIgnored func(os.Signal) bool) []os.Signal {
+	termSigs := slices.Clone(sys.TerminationSignals())
+	if catchHangup {
+		hupSig, hasHup := sys.HangupSignal()
+		ignored := isIgnored != nil && isIgnored(hupSig)
+		if hasHup && hupSig != nil && !ignored && !slices.Contains(termSigs, hupSig) {
+			termSigs = append(termSigs, hupSig)
+		}
+	}
+	return termSigs
+}
+
+func runWithProcessSignals(parent context.Context, catchHangup bool, fn func(ctx context.Context, router *sigIntRouter) int) int {
 	if parent == nil {
 		parent = context.Background()
 	}
 	termCtx := parent
 	// os/signal 在空信号列表下会订阅全部信号，因此必须仅在非空时注册 NotifyContext。
-	if termSigs := sys.TerminationSignals(); len(termSigs) > 0 {
+	if termSigs := effectiveTerminationSignals(catchHangup); len(termSigs) > 0 {
 		var stopTerm context.CancelFunc
 		termCtx, stopTerm = signal.NotifyContext(parent, termSigs...)
 		defer stopTerm()

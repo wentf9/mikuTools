@@ -18,6 +18,10 @@ func ShutdownSignals() []os.Signal {
 	return []os.Signal{os.Interrupt, syscall.SIGTERM}
 }
 
+func HangupSignal() (os.Signal, bool) {
+	return syscall.SIGHUP, true
+}
+
 func lookupHomeDirOverrideOS(env ports.EnvPort) string {
 	if env == nil {
 		return ""
