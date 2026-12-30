@@ -1612,3 +1612,46 @@ cli.help.sz: |
   示例：
     xops sz ./report.pdf
     xops sz -e -w 65536 ./a.bin ./b.bin
+
+cli.help.ssh_compat: |
+  用法：
+    xops ssh-compat [OpenSSH选项] [--] [user@]host <命令 [参数...]>
+    xops ssh-compat [OpenSSH选项] -s [--] [user@]host <子系统名>
+    xops ssh-compat [OpenSSH选项] -G [--] [user@]host
+
+  面向 rsync、git（GIT_SSH_COMMAND）、sshfs 及 scp -S / sftp -S 包装脚本的 OpenSSH
+  非交互原始传输适配子命令。复用 XOps 受管节点清单、多跳 ProxyJump、离线 Vault / Vault Agent /
+  Keychain 凭据、审计日志与 ControlMaster 被动复用，严格禁用 PTY、远端 Shell 包装、
+  ZMODEM 拦截及输出大小截断。
+
+  支持的 OpenSSH 选项：
+    -p <port>                    远端主机连接端口
+    -l <user>                    远端登录用户名
+    -i <file>                    公钥认证私钥文件路径（可重复指定）
+    -J <hops>                    跳板机链路（仅允许单个 -J，逗号分隔多跳）
+    -o <Key=Value | Key Value>   OpenSSH 选项覆盖（可重复指定；严格白名单分类）
+    -c <cipher_spec>             加密算法列表覆盖（Ciphers）
+    -m <mac_spec>                MAC 算法列表覆盖（MACs）
+    -S <path|none>               用于被动复用的 ControlMaster 套接字路径（传 "none" 禁用）
+    -F <none|/dev/null|NUL>      仅接受空配置占位；其余配置文件路径一律失败关闭
+    -s                           以 SSH 子系统方式启动远端服务（必须且仅传单个子系统名）
+    -G                           展开并打印生效的 SSH 配置且零拨号退出
+    -T                           禁用伪终端分配（始终锁定为 no）
+    -4 / -6                      强制仅使用 IPv4 或 IPv6（后指定者生效）
+    -n                           将标准输入重定向为空（StdinNull=yes）
+    -v / -q                      增加 stderr 诊断级别（-vv/-vvv）或静默模式
+    -x / -a / -k / -C            禁用 X11/Agent 转发或兼容无害空操作选项
+    --lang <zh|en>               指定 stderr 错误与 --help 帮助语言
+    --color <auto|always|never>  stderr 彩色输出模式
+    --help                       显示此帮助信息（-h 严格失败关闭）
+
+  失败关闭安全边界：
+    - 禁止交互式 Shell 回落、PTY（-t）、Agent/X11/端口/TUN/stdio 转发（-A/-X/-Y/-L/-R/-D/-w/-W/-g）、
+      ControlMaster 建主控与控制（-M/-O）、后台脱离（-f）、-N、-e、--json 及一切未知标志/选项，
+      触发时仅写 stderr 并退出 255。
+    - 选项解析在首个位置参数目标主机处立即停止，其后全部远端命令参数原样透传。
+
+  示例：
+    rsync -avz -e "xops ssh-compat" ./dir/ prod:/tmp/dir/
+    GIT_SSH_COMMAND="xops ssh-compat" git ls-remote ssh://prod:2222/org/repo.git
+    GIT_SSH_COMMAND="xops ssh-compat" git clone prod:org/repo.git

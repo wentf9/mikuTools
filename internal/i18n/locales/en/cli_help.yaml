@@ -1616,3 +1616,48 @@ cli.help.sz: |
   Examples:
     xops sz ./report.pdf
     xops sz -e -w 65536 ./a.bin ./b.bin
+
+cli.help.ssh_compat: |
+  Usage:
+    xops ssh-compat [openssh-flags] [--] [user@]host <command [args...]>
+    xops ssh-compat [openssh-flags] -s [--] [user@]host <subsystem>
+    xops ssh-compat [openssh-flags] -G [--] [user@]host
+
+  OpenSSH non-interactive raw transport adapter for external tools such as rsync,
+  git (GIT_SSH_COMMAND), sshfs, and scp -S / sftp -S wrapper scripts. Uses XOps
+  managed inventory, ProxyJump chains, offline Vault / Vault Agent / Keychain
+  credentials, audit logging, and passive ControlMaster reuse without PTY allocation,
+  shell wrapping, ZMODEM interception, or output size truncation.
+
+  Supported OpenSSH flags:
+    -p <port>                    Port to connect to on the remote host
+    -l <user>                    Login name on the remote machine
+    -i <file>                    Identity file for public key authentication (repeatable)
+    -J <hops>                    Jump host chain (single -J only; comma-separated hops)
+    -o <Key=Value | Key Value>   OpenSSH option override (repeatable; fail-closed classifier)
+    -c <cipher_spec>             Cipher specification override (Ciphers)
+    -m <mac_spec>                MAC specification override (MACs)
+    -S <path|none>               ControlMaster socket path for passive reuse ("none" to disable)
+    -F <none|/dev/null|NUL>      Accepted only as no-op; other config files fail closed
+    -s                           Invoke remote command as an SSH subsystem (single name required)
+    -G                           Print effective expanded SSH configuration without dialing
+    -T                           Disable pseudo-terminal allocation (always locked to no)
+    -4 / -6                      Force IPv4 or IPv6 addresses (last flag wins)
+    -n                           Redirect stdin from null (StdinNull=yes)
+    -v / -q                      Increase stderr diagnostic verbosity (-vv/-vvv) or quiet mode
+    -x / -a / -k / -C            Disable X11/agent forwarding or benign no-op compatibility flags
+    --lang <zh|en>               Display language for stderr errors and --help
+    --color <auto|always|never>  ANSI color mode for stderr output
+    --help                       Show this help message (-h is rejected fail-closed)
+
+  Fail-closed security boundaries:
+    - Interactive shell fallback, PTY (-t), agent/X11/port/TUN/stdio forwarding (-A/-X/-Y/-L/-R/-D/-w/-W/-g),
+      ControlMaster creation/control (-M/-O), backgrounding (-f), -N, -e, --json, and unknown flags/options
+      exit 255 with diagnostics written only to stderr.
+    - Option parsing stops at the first positional destination host; all subsequent remote command tokens
+      are passed through untouched.
+
+  Examples:
+    rsync -avz -e "xops ssh-compat" ./dir/ prod:/tmp/dir/
+    GIT_SSH_COMMAND="xops ssh-compat" git ls-remote ssh://prod:2222/org/repo.git
+    GIT_SSH_COMMAND="xops ssh-compat" git clone prod:org/repo.git
