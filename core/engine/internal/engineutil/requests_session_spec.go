@@ -246,6 +246,7 @@ type (
 	}
 	ExplicitSSHSessionRequest struct {
 		ExplicitCLI                 bool
+		UnboundedOutput             bool
 		Target                      ucinv.ResolvedTarget
 		TargetSpec, Command, Term   string
 		Subsystem                   string

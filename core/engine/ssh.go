@@ -150,14 +150,12 @@ func (f *SessionFacade) RunExplicitSSHSession(ctx context.Context, req ExplicitS
 	defer closeStreamIfNonNil(req.OperationStream)
 	e := f.engine()
 	if !req.ExplicitCLI {
-		runCtx, cleanup, err := e.beginOp(ctx)
-		if err != nil {
-			return notStartedOutcome(execution.StartPhaseValidate, "engine_unavailable", err), err
-		}
-		_ = runCtx
-		cleanup()
-		fErr := domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonStateForbidden, domi18n.Str("action", "run_explicit_ssh_session"), domi18n.Str("state", "non_cli_path"))
-		return notStartedOutcome(execution.StartPhaseValidate, "non_cli_path", fErr), fErr
+		return e.rejectExplicitSessionValidation(ctx, "non_cli_path",
+			domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonStateForbidden, domi18n.Str("action", "run_explicit_ssh_session"), domi18n.Str("state", "non_cli_path")))
+	}
+	if req.UnboundedOutput && (req.PrivilegePolicy.IsSome() || req.UseNodePrivilegeDefault) {
+		return e.rejectExplicitSessionValidation(ctx, "unbounded_output_forbidden",
+			domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonMutuallyExclusive, domi18n.Str("first", "unbounded_output"), domi18n.Str("second", "privilege")))
 	}
 	policyBatch := false
 	if reqPol, ok := req.Policy.Get(); ok && reqPol.BatchMode() {
@@ -195,7 +193,7 @@ func (f *SessionFacade) RunExplicitSSHSession(ctx context.Context, req ExplicitS
 		passRef = ports.ResolveEffectivePrivilegePasswordRef(req.PasswordRef, req.PromptMode, resolved.PrivilegePasswordRef())
 	}
 	return mapRes(e.session.RunExplicitSSHSession(runCtx, ucsess.ExplicitSSHSessionRequest{
-		ExplicitCLI: req.ExplicitCLI, Plan: resolved.Plan(), Policy: pol, ExplicitCommand: explicitCmd, Subsystem: req.Subsystem,
+		ExplicitCLI: req.ExplicitCLI, UnboundedOutput: req.UnboundedOutput, Plan: resolved.Plan(), Policy: pol, ExplicitCommand: explicitCmd, Subsystem: req.Subsystem,
 		NodeExecution: nodeExec, ExecutionOverride: req.ExecutionOverride, NodeID: resolved.NodeID(), Term: req.Term,
 		Stdin: req.Stdin, Stdout: req.Stdout, Stderr: req.Stderr, RequestTTY: ttyMode,
 		EscapeHelpText: req.EscapeHelpText, ExplicitForwardAgent: req.ExplicitForwardAgent, ExplicitForwardX11: req.ExplicitForwardX11,
@@ -497,6 +495,15 @@ func resolveSessionEscapeChar(
 		return algebraic.Some(polEsc), ""
 	}
 	return algebraic.Some(polEsc), reqHelp
+}
+
+func (e *Engine) rejectExplicitSessionValidation(ctx context.Context, code string, fErr error) (execution.ExecutionOutcome, error) {
+	_, cleanup, err := e.beginOp(ctx)
+	if err != nil {
+		return notStartedOutcome(execution.StartPhaseValidate, "engine_unavailable", err), err
+	}
+	cleanup()
+	return notStartedOutcome(execution.StartPhaseValidate, code, fErr), fErr
 }
 
 func isActivePrivilegePolicy(polOpt algebraic.Option[inventory.PrivilegePolicy]) bool {

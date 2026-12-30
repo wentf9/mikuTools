@@ -90,6 +90,10 @@ func NewRemoteSessionWithCaps(lifeNursery *conc.Nursery, isAlive func() bool, co
 	}, nil
 }
 
+func (s *RemoteSession) ClosesOutputOnExit() bool {
+	return s != nil && s.valid
+}
+
 func (s *RemoteSession) StdinPipe() (io.WriteCloser, error) {
 	if s == nil || !s.valid {
 		return nil, ports.ErrClosed
@@ -150,8 +154,12 @@ func (s *RemoteSession) Start(ctx context.Context, cmd execution.CommandPlan, st
 		return err
 	}
 	body := s.appendSessionAttrs(AppendBytes(nil, cmdJSON), streams)
+	maxBytes := cmd.MaxOutputBytes()
+	if streams.UnboundedOutput {
+		maxBytes = 0
+	}
 	// 保持 closeEmptyStdin=true（Stdin==nil 仍发 SessMsgStdinEOF），兼容未升级的 v1.5.0 ControlMaster。
-	return s.launch(ctx, SessMsgStartExec, body, cmd, streams, cmd.MaxOutputBytes(), streams.Stdin, true)
+	return s.launch(ctx, SessMsgStartExec, body, cmd, streams, maxBytes, streams.Stdin, true)
 }
 
 func (s *RemoteSession) StartShell(ctx context.Context, streams ports.ExecStreams) error {

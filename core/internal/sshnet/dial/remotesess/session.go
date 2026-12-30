@@ -171,6 +171,10 @@ func NewFromChannel(
 	return s, nil
 }
 
+func (s *Session) ClosesOutputOnExit() bool {
+	return s != nil && s.valid && s.ch != nil
+}
+
 func (s *Session) StdinPipe() (io.WriteCloser, error) {
 	if err := s.claimPipe(&s.stdinPipeTaken); err != nil {
 		return nil, err
@@ -232,7 +236,11 @@ func (s *Session) Start(ctx context.Context, cmd execution.CommandPlan, streams 
 		return domi18n.WrapSentinel(ports.ErrInvalidArgument, err)
 	}
 	stdinSrc, _ := buildCommandStdinReader(cmd, streams.Stdin)
-	return s.launchSession(ctx, cmd, streams, cmd.MaxOutputBytes(), stdinSrc, true, func() error {
+	maxBytes := cmd.MaxOutputBytes()
+	if streams.UnboundedOutput {
+		maxBytes = 0
+	}
+	return s.launchSession(ctx, cmd, streams, maxBytes, stdinSrc, true, func() error {
 		return s.requestExecStart(rendered)
 	})
 }

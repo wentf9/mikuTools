@@ -126,6 +126,7 @@ type ExecStreams struct {
 	ForwardAgent     algebraic.Option[inventory.AgentSpec]
 	ForwardX11       algebraic.Option[X11ForwardSpec]
 	EscapeChar       algebraic.Option[option.EscapeCharSpec]
+	UnboundedOutput  bool
 	OnPrivilegeReady func(secretSubmitted bool)
 }
 

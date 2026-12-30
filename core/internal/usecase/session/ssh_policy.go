@@ -182,6 +182,14 @@ func (s *Service) prepareExplicitSSHSession(ctx context.Context, req ExplicitSSH
 	if ttyMode.IsZero() {
 		ttyMode = data.RequestTTY
 	}
+	if req.UnboundedOutput {
+		if ttyMode != option.RequestTTYNo {
+			return sessionRunSpec{}, domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonMutuallyExclusive, domi18n.Str("first", "unbounded_output"), domi18n.Str("second", "RequestTTY"))
+		}
+		if req.PrivilegePolicy.IsSome() {
+			return sessionRunSpec{}, domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonMutuallyExclusive, domi18n.Str("first", "unbounded_output"), domi18n.Str("second", "privilege"))
+		}
+	}
 	var cmdOpt algebraic.Option[execution.CommandPlan]
 	var subsystem, action, summary string
 	if data.SessionType == option.SessionTypeSubsystem {
@@ -217,6 +225,7 @@ func (s *Service) prepareExplicitSSHSession(ctx context.Context, req ExplicitSSH
 		xauthLocation:               req.Policy.XAuthLocation(),
 		explicitForwardX11:          req.ExplicitForwardX11,
 		explicitCLI:                 true,
+		unboundedOutput:             req.UnboundedOutput,
 		policy:                      req.Policy,
 		executePostAuthLocalCommand: req.ExecutePostAuthLocalCommand,
 		onStarted:                   req.OnStarted,

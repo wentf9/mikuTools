@@ -7,6 +7,7 @@ import (
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/execution"
+	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/inventory"
 	"github.com/wentf9/xops-cli/core/domain/option"
 	"github.com/wentf9/xops-cli/core/domain/plan"
@@ -44,6 +45,7 @@ type sessionRunSpec struct {
 	xauthLocation               algebraic.Option[option.XAuthLocationSpec]
 	explicitForwardX11          bool
 	explicitCLI                 bool
+	unboundedOutput             bool
 	policy                      option.EffectivePolicy
 	executePostAuthLocalCommand bool
 	onStarted                   func() error
@@ -63,6 +65,10 @@ type sessionRunSpec struct {
 }
 
 func (s *Service) executeSession(ctx context.Context, spec sessionRunSpec) (execution.ExecutionOutcome, error) {
+	if spec.unboundedOutput && spec.spillPlan.Enabled {
+		sErr := domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonMutuallyExclusive, domi18n.Str("first", "unbounded_output"), domi18n.Str("second", "spill"))
+		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "unbounded_output_forbidden", sErr), sErr
+	}
 	targetHop, nodeID, err := sessplan.ResolvePlanTargetAndNode(spec.plan, spec.nodeID)
 	if err != nil {
 		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_plan", err), err
@@ -223,6 +229,10 @@ func (s *Service) runSessionWithOpener(
 	termName := sessplan.ResolvePTYTerm(spec.term, s.cfg.Env)
 	localInteractive := (isShell || spec.stdin != nil) && s.cfg.Terminal != nil && s.cfg.Terminal.IsInteractive()
 	decision := sessplan.ResolveTTYDecision(spec.requestTTY, isShell, cmdPTY, localInteractive)
+	if spec.unboundedOutput && (decision.RequestPTY || decision.UseRawTerminal || spec.spillPlan.Enabled) {
+		uErr := domi18n.EF(ErrInvalidRequest, domi18n.KeyCommonMutuallyExclusive, domi18n.Str("first", "unbounded_output"), domi18n.Str("second", "PTY/spill"))
+		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "unbounded_output_forbidden", uErr), uErr
+	}
 	escSpec := spec.escapeChar.OrElse(option.DefaultEscapeCharSpec())
 	if decision.UseRawTerminal {
 		rawCfg := sessrt.RawSessionConfig{
@@ -256,7 +266,10 @@ func (s *Service) runStreamSessionWithCancelableStdin(
 	wantPTY bool,
 ) (execution.ExecutionOutcome, error) {
 	if s.cfg.Terminal == nil || spec.stdin == nil {
-		return sessrt.RunStreamSession(ctx, sess, starter, termName, sendEnv, forwardAgent, forwardX11, spec.stdin, spec.stdout, spec.stderr, emitter, wantPTY, spec.onStarted)
+		return sessrt.RunStreamSession(
+			ctx, sess, starter, termName, sendEnv, forwardAgent, forwardX11,
+			spec.stdin, spec.stdout, spec.stderr, emitter, wantPTY, spec.unboundedOutput, spec.onStarted,
+		)
 	}
 	var (
 		outcome execution.ExecutionOutcome
@@ -265,7 +278,10 @@ func (s *Service) runStreamSessionWithCancelableStdin(
 	wrapErr := s.cfg.Terminal.WrapCancelableStdin(ctx, spec.stdin, func(stdin io.Reader) error {
 		entered = true
 		var runErr error
-		outcome, runErr = sessrt.RunStreamSession(ctx, sess, starter, termName, sendEnv, forwardAgent, forwardX11, stdin, spec.stdout, spec.stderr, emitter, wantPTY, spec.onStarted)
+		outcome, runErr = sessrt.RunStreamSession(
+			ctx, sess, starter, termName, sendEnv, forwardAgent, forwardX11,
+			stdin, spec.stdout, spec.stderr, emitter, wantPTY, spec.unboundedOutput, spec.onStarted,
+		)
 		return runErr
 	})
 	if !entered {

@@ -224,6 +224,7 @@ type ActivateSSHForwardsRequest struct {
 
 type ExplicitSSHSessionRequest struct {
 	ExplicitCLI                 bool
+	UnboundedOutput             bool
 	Plan                        plan.SealedConnectionPlan
 	Policy                      option.EffectivePolicy
 	ExplicitCommand             algebraic.Option[execution.CommandPlan]

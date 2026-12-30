@@ -294,8 +294,13 @@ func RunStreamSession(
 	stdout, stderr io.Writer,
 	emitter *sessplan.OperationEmitter,
 	wantPTY bool,
+	unboundedOutput bool,
 	onStarted func() error,
 ) (execution.ExecutionOutcome, error) {
+	if unboundedOutput && wantPTY {
+		err := domi18n.EF(sessplan.ErrInvalidRequest, domi18n.KeyCommonMutuallyExclusive, domi18n.Str("first", "unbounded_output"), domi18n.Str("second", "PTY"))
+		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "unbounded_output_forbidden", err), err
+	}
 	if wantPTY && ports.UsesDirectNativeTTY(sess) {
 		err := domi18n.WrapS(sessplan.ErrInvalidRequest, ports.ErrUnsupported, domi18n.KeyCommonNotSupported, domi18n.Str("feature", "direct_native_tty_headless"))
 		return sessplan.NotStartedOutcome(execution.StartPhaseRequestRejected, "direct_native_tty_unsupported", err), err
@@ -305,13 +310,14 @@ func RunStreamSession(
 		return sessplan.NotStartedOutcome(execution.StartPhaseValidate, "invalid_pty", err), err
 	}
 	streams := ports.ExecStreams{
-		Stdin:        stdin,
-		Stdout:       sessplan.WrapOutputWriter(ctx, stdout, emitter, events.OutputStreamStdout),
-		Stderr:       sessplan.WrapOutputWriter(ctx, stderr, emitter, events.OutputStreamStderr),
-		PTY:          ptyOpt,
-		Env:          sendEnv,
-		ForwardAgent: forwardAgent,
-		ForwardX11:   forwardX11,
+		Stdin:           stdin,
+		Stdout:          sessplan.WrapOutputWriter(ctx, stdout, emitter, events.OutputStreamStdout),
+		Stderr:          sessplan.WrapOutputWriter(ctx, stderr, emitter, events.OutputStreamStderr),
+		PTY:             ptyOpt,
+		Env:             sendEnv,
+		ForwardAgent:    forwardAgent,
+		ForwardX11:      forwardX11,
+		UnboundedOutput: unboundedOutput,
 	}
 	if err := starter(ctx, streams); err != nil {
 		return sessplan.NotStartedOutcome(execution.StartPhaseRequestRejected, "session_start_failed", err), err

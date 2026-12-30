@@ -86,6 +86,10 @@ func (s *RemoteSession) UsesDirectNativeTTY() bool {
 	return s != nil && s.valid && !s.closed.Load()
 }
 
+func (s *RemoteSession) ClosesOutputOnExit() bool {
+	return s != nil && s.valid
+}
+
 func (s *RemoteSession) StdinPipe() (io.WriteCloser, error) {
 	if s == nil || !s.valid {
 		return nil, ports.ErrClosed
@@ -140,7 +144,11 @@ func (s *RemoteSession) Start(ctx context.Context, cmd execution.CommandPlan, st
 		return domi18n.WrapSentinel(ports.ErrInvalidArgument, err)
 	}
 	stdinSrc, _ := buildCmdStdin(cmd, streams.Stdin)
-	return s.launch(ctx, cmd, rendered, false, streams, cmd.MaxOutputBytes(), stdinSrc, true)
+	maxBytes := cmd.MaxOutputBytes()
+	if streams.UnboundedOutput {
+		maxBytes = 0
+	}
+	return s.launch(ctx, cmd, rendered, false, streams, maxBytes, stdinSrc, true)
 }
 
 func (s *RemoteSession) StartShell(ctx context.Context, streams ports.ExecStreams) error {

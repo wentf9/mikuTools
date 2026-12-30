@@ -252,10 +252,10 @@ func runSessionPumps(ctx context.Context, conn net.Conn, fw *SyncFrameWriter, se
 			defer close(outDone)
 			_ = conc.RunWait(wCtx, func(_ context.Context, pn *conc.Nursery) error {
 				_ = pn.Go(func(context.Context) error {
-					pumpRemoteOutputFrames(fw, ioSet.stdoutR, SessMsgStdoutData, SessMsgStdoutEOF)
+					pumpRemoteOutputFrames(fw, ioSet.stdoutR, SessMsgStdoutData, SessMsgStdoutEOF, cancel)
 					return nil
 				})
-				pumpRemoteOutputFrames(fw, ioSet.stderrR, SessMsgStderrData, SessMsgStderrEOF)
+				pumpRemoteOutputFrames(fw, ioSet.stderrR, SessMsgStderrData, SessMsgStderrEOF, cancel)
 				return nil
 			})
 			return nil
@@ -264,7 +264,7 @@ func runSessionPumps(ctx context.Context, conn net.Conn, fw *SyncFrameWriter, se
 		if ioSet.stdinR != nil {
 			_ = ioSet.stdinR.Close()
 		}
-		// 先等待上游自然关输出管道；有界窗口后主动 Close 上游，兼容仅在 Close 后释放管道的实现（如仿真 Shell/Subsystem）。
+		// 支持自然闭合输出管道的上游完整排空直至 EOF 或取消；其余实现（如仿真 Shell/Subsystem）保留 50ms 兜底后主动 Close。
 		waitOutputDrain(wCtx, outDone, sess)
 		if payload, pErr := EncodeOutcomePayload(outcome, waitErr); pErr == nil {
 			_ = fw.Write(SessMsgOutcome, payload)
@@ -276,7 +276,21 @@ func runSessionPumps(ctx context.Context, conn net.Conn, fw *SyncFrameWriter, se
 	})
 }
 
+type naturalOutputEOFCloser interface {
+	ClosesOutputOnExit() bool
+}
+
 func waitOutputDrain(ctx context.Context, outDone <-chan struct{}, sess ports.RemoteSession) {
+	if closer, ok := sess.(naturalOutputEOFCloser); ok && closer.ClosesOutputOnExit() {
+		select {
+		case <-outDone:
+			return
+		case <-ctx.Done():
+			_ = sess.Close()
+		}
+		<-outDone
+		return
+	}
 	timer := time.NewTimer(50 * time.Millisecond)
 	defer timer.Stop()
 	select {
@@ -303,17 +317,20 @@ func waitPeerHalfClose(ctx context.Context, conn net.Conn, clientReadDone <-chan
 	}
 }
 
-func pumpRemoteOutputFrames(fw *SyncFrameWriter, src io.Reader, dataType, eofType uint32) {
+func pumpRemoteOutputFrames(fw *SyncFrameWriter, src io.Reader, dataType, eofType uint32, cancel context.CancelFunc) {
 	buf := make([]byte, CopyChunkBytes)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
 			if wErr := fw.Write(dataType, AppendBytes(nil, buf[:n])); wErr != nil {
+				cancel()
 				return
 			}
 		}
 		if err != nil {
-			_ = fw.Write(eofType, nil)
+			if wErr := fw.Write(eofType, nil); wErr != nil {
+				cancel()
+			}
 			return
 		}
 	}
