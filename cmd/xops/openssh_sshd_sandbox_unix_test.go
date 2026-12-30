@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,6 +26,11 @@ import (
 type realOpenSSHTools struct {
 	sshdBin    string
 	sshBin     string
+	scpBin     string
+	sftpBin    string
+	rsyncBin   string
+	gitBin     string
+	bashBin    string
 	keygenBin  string
 	agentBin   string
 	addBin     string
@@ -102,6 +108,11 @@ func requireRealOpenSSHTools(t *testing.T) realOpenSSHTools {
 	return realOpenSSHTools{
 		sshdBin:    sshdBin,
 		sshBin:     sshBin,
+		scpBin:     lookupBinary("scp", "/usr/bin/scp"),
+		sftpBin:    lookupBinary("sftp", "/usr/bin/sftp"),
+		rsyncBin:   lookupBinary("rsync", "/usr/bin/rsync", "/usr/local/bin/rsync"),
+		gitBin:     lookupBinary("git", "/usr/bin/git", "/usr/local/bin/git"),
+		bashBin:    lookupBinary("bash", "/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"),
 		keygenBin:  keygenBin,
 		agentBin:   agentBin,
 		addBin:     addBin,
@@ -193,7 +204,8 @@ AllowAgentForwarding yes
 AllowStreamLocalForwarding yes
 GatewayPorts no
 StreamLocalBindUnlink yes
-%sSubsystem sftp internal-sftp
+%sAcceptEnv GIT_PROTOCOL
+Subsystem sftp internal-sftp
 LogLevel INFO
 `, port, hostKey, authKeys, caKey+".pub", pidPath, x11Block)
 	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
@@ -358,9 +370,25 @@ func runToolChecked(t *testing.T, bin string, args ...string) string {
 }
 
 func runCmdWithEnv(ctx context.Context, env []string, stdin io.Reader, bin string, args ...string) (stdout, stderr string, code int, err error) {
+	return runCmdWithEnvProcAttr(ctx, env, stdin, nil, bin, args...)
+}
+
+func runCmdWithEnvNoTTY(ctx context.Context, env []string, stdin io.Reader, bin string, args ...string) (stdout, stderr string, code int, err error) {
+	return runCmdWithEnvProcAttr(ctx, env, stdin, &syscall.SysProcAttr{Setsid: true}, bin, args...)
+}
+
+func runCmdWithEnvProcAttr(
+	ctx context.Context,
+	env []string,
+	stdin io.Reader,
+	attr *syscall.SysProcAttr,
+	bin string,
+	args ...string,
+) (stdout, stderr string, code int, err error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = env
 	cmd.Stdin = stdin
+	cmd.SysProcAttr = attr
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
