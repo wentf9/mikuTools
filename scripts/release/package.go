@@ -14,10 +14,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,6 +72,71 @@ const (
 	defaultGCFlags = ""
 )
 
+var (
+	// minArchiveModTime 为 DOS/ZIP 纪元起点（1980-01-01T00:00:00Z），同时严格大于 Unix 0，
+	// 避免 CentOS 7 等旧版 GNU tar（<= 1.26）解压时触发 "implausibly old time stamp 1970-01-01" 警告。
+	minArchiveModTime = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	// maxArchiveModTime 为 RFC 1952 gzip MTIME 与 ZIP 扩展时间戳（uint32 Unix 秒）可无损表达的上限。
+	maxArchiveModTime = time.Unix(math.MaxUint32, 0).UTC()
+
+	archiveDateLayouts = []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05.999999999Z0700",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999Z0700",
+		"2006-01-02 15:04:05.999999999 Z07:00",
+		"2006-01-02 15:04:05.999999999 Z0700",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+)
+
+func resolveArchiveModTime(dateFlag, sourceDateEpoch string, fallback time.Time) time.Time {
+	if t, ok := parseArchiveTimestamp(dateFlag); ok {
+		return normalizeArchiveModTime(t)
+	}
+	if t, ok := parseUnixEpochSeconds(sourceDateEpoch); ok {
+		return normalizeArchiveModTime(t)
+	}
+	return normalizeArchiveModTime(fallback)
+}
+
+func parseArchiveTimestamp(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.EqualFold(s, "unknown") {
+		return time.Time{}, false
+	}
+	for _, layout := range archiveDateLayouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func parseUnixEpochSeconds(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	sec, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, 0).UTC(), true
+}
+
+func normalizeArchiveModTime(t time.Time) time.Time {
+	if t.IsZero() || t.Before(minArchiveModTime) {
+		return minArchiveModTime
+	}
+	if t.After(maxArchiveModTime) {
+		return maxArchiveModTime
+	}
+	return time.Unix(t.Unix(), 0).UTC()
+}
+
 func buildLDFlags(version, commit, date string) string {
 	return fmt.Sprintf("-s -w -funcalign=1 -X 'main.buildVersion=%s' -X 'main.buildCommit=%s' -X 'main.buildTime=%s'",
 		version, commit, date)
@@ -83,7 +150,7 @@ func runBuild(args []string) error {
 	fs.StringVar(&distDir, "dist", "dist", "发布归档输出目录")
 	fs.StringVar(&version, "version", "unknown", "注入的 main.buildVersion")
 	fs.StringVar(&commit, "commit", "unknown", "注入的 main.buildCommit")
-	fs.StringVar(&date, "date", "unknown", "注入的 main.buildTime")
+	fs.StringVar(&date, "date", "unknown", "注入的 main.buildTime（同时作为归档条目时间戳，无法解析时回退至 SOURCE_DATE_EPOCH 或当前时间）")
 	fs.StringVar(&gcflags, "gcflags", defaultGCFlags, "传递给 go build 的 -gcflags")
 	fs.BoolVar(&writeChecksums, "checksums", false, "构建完成后生成 checksums.txt（仅 target=all）")
 	if err := fs.Parse(args); err != nil {
@@ -97,9 +164,10 @@ func runBuild(args []string) error {
 		return fmt.Errorf("create dist dir: %w", err)
 	}
 	ldflags := buildLDFlags(version, commit, date)
+	modTime := resolveArchiveModTime(date, os.Getenv("SOURCE_DATE_EPOCH"), time.Now())
 	for _, tgt := range targets {
 		fmt.Printf("Compiling & packaging xops & xops-migrate for %s (%s)...\n", tgt.goos, tgt.goarch)
-		if err := buildAndPackPair(tgt, distDir, gcflags, ldflags); err != nil {
+		if err := buildAndPackPair(tgt, distDir, gcflags, ldflags, modTime); err != nil {
 			return err
 		}
 	}
@@ -140,7 +208,7 @@ func expectedArchiveNames() []string {
 	return names
 }
 
-func buildAndPackPair(tgt releaseTarget, distDir, gcflags, ldflags string) error {
+func buildAndPackPair(tgt releaseTarget, distDir, gcflags, ldflags string, modTime time.Time) error {
 	stageDir, err := os.MkdirTemp("", "xops-release-stage-*")
 	if err != nil {
 		return fmt.Errorf("create temp stage dir: %w", err)
@@ -161,7 +229,7 @@ func buildAndPackPair(tgt releaseTarget, distDir, gcflags, ldflags string) error
 			return err
 		}
 		outPath := filepath.Join(distDir, item.archive)
-		if err := packArchive(binPath, outPath, item.entry); err != nil {
+		if err := packArchive(binPath, outPath, item.entry, modTime); err != nil {
 			return fmt.Errorf("pack %s: %w", item.archive, err)
 		}
 	}
@@ -205,7 +273,7 @@ func withEnv(base []string, overrides map[string]string) []string {
 	return out
 }
 
-func packArchive(srcPath, outPath, entryName string) error {
+func packArchive(srcPath, outPath, entryName string, modTime time.Time) error {
 	if entryName == "" || strings.ContainsAny(entryName, `/\`) || entryName == "." || entryName == ".." {
 		return fmt.Errorf("invalid archive entry name %q", entryName)
 	}
@@ -224,9 +292,9 @@ func packArchive(srcPath, outPath, entryName string) error {
 
 	switch {
 	case strings.HasSuffix(outPath, ".tar.gz"):
-		err = writeTarGz(tmp, srcPath, entryName)
+		err = writeTarGz(tmp, srcPath, entryName, modTime)
 	case strings.HasSuffix(outPath, ".zip"):
-		err = writeZip(tmp, srcPath, entryName)
+		err = writeZip(tmp, srcPath, entryName, modTime)
 	default:
 		err = fmt.Errorf("unsupported archive extension for %q", outPath)
 	}
@@ -246,7 +314,7 @@ func packArchive(srcPath, outPath, entryName string) error {
 	return nil
 }
 
-func writeTarGz(w io.Writer, srcPath, entryName string) error {
+func writeTarGz(w io.Writer, srcPath, entryName string, modTime time.Time) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return err
@@ -256,12 +324,13 @@ func writeTarGz(w io.Writer, srcPath, entryName string) error {
 	if err != nil {
 		return err
 	}
+	modTime = normalizeArchiveModTime(modTime)
 
 	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression)
 	if err != nil {
 		return err
 	}
-	gz.ModTime = time.Unix(0, 0).UTC()
+	gz.ModTime = modTime
 	gz.Name = ""
 	gz.Comment = ""
 
@@ -271,7 +340,7 @@ func writeTarGz(w io.Writer, srcPath, entryName string) error {
 		Name:     entryName,
 		Size:     info.Size(),
 		Mode:     0o755,
-		ModTime:  time.Unix(0, 0).UTC(),
+		ModTime:  modTime,
 		Format:   tar.FormatUSTAR,
 	}
 	if err := tw.WriteHeader(hdr); err != nil {
@@ -286,12 +355,13 @@ func writeTarGz(w io.Writer, srcPath, entryName string) error {
 	return gz.Close()
 }
 
-func writeZip(w io.Writer, srcPath, entryName string) error {
+func writeZip(w io.Writer, srcPath, entryName string, modTime time.Time) error {
 	src, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = src.Close() }()
+	modTime = normalizeArchiveModTime(modTime)
 
 	zw := zip.NewWriter(w)
 	zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
@@ -300,7 +370,7 @@ func writeZip(w io.Writer, srcPath, entryName string) error {
 	hdr := &zip.FileHeader{
 		Name:     entryName,
 		Method:   zip.Deflate,
-		Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC),
+		Modified: modTime,
 	}
 	hdr.SetMode(0o755)
 	entry, err := zw.CreateHeader(hdr)
@@ -375,11 +445,18 @@ func runSelfTest() error {
 		return err
 	}
 
-	tgz1, tgz2 := filepath.Join(dir, "a1.tar.gz"), filepath.Join(dir, "a2.tar.gz")
-	if err := packArchive(src, tgz1, "xops"); err != nil {
+	if err := verifyArchiveModTimeResolution(); err != nil {
 		return err
 	}
-	if err := packArchive(src, tgz2, "xops"); err != nil {
+
+	sampleModUTC := time.Date(2026, 6, 15, 12, 34, 56, 0, time.UTC)
+	sampleModCST := time.Date(2026, 6, 15, 20, 34, 56, 789_000_000, time.FixedZone("CST", 8*3600))
+
+	tgz1, tgz2 := filepath.Join(dir, "a1.tar.gz"), filepath.Join(dir, "a2.tar.gz")
+	if err := packArchive(src, tgz1, "xops", sampleModUTC); err != nil {
+		return err
+	}
+	if err := packArchive(src, tgz2, "xops", sampleModCST); err != nil {
 		return err
 	}
 	h1, _ := sha256File(tgz1)
@@ -387,15 +464,24 @@ func runSelfTest() error {
 	if h1 != h2 {
 		return fmt.Errorf("tar.gz not deterministic: %s != %s", h1, h2)
 	}
-	if err := verifyTarGzPayload(tgz1, "xops", payload); err != nil {
+	if err := verifyTarGzPayload(tgz1, "xops", sampleModUTC, payload); err != nil {
+		return err
+	}
+
+	// 验证即使传入 Unix 0 也会钳位到 1980-01-01，永不产出 1970-01-01 触发旧版 GNU tar 警告。
+	tgzEpoch := filepath.Join(dir, "epoch.tar.gz")
+	if err := packArchive(src, tgzEpoch, "xops", time.Unix(0, 0).UTC()); err != nil {
+		return err
+	}
+	if err := verifyTarGzPayload(tgzEpoch, "xops", minArchiveModTime, payload); err != nil {
 		return err
 	}
 
 	z1, z2 := filepath.Join(dir, "b1.zip"), filepath.Join(dir, "b2.zip")
-	if err := packArchive(src, z1, "xops.exe"); err != nil {
+	if err := packArchive(src, z1, "xops.exe", sampleModUTC); err != nil {
 		return err
 	}
-	if err := packArchive(src, z2, "xops.exe"); err != nil {
+	if err := packArchive(src, z2, "xops.exe", sampleModCST); err != nil {
 		return err
 	}
 	zh1, _ := sha256File(z1)
@@ -403,7 +489,7 @@ func runSelfTest() error {
 	if zh1 != zh2 {
 		return fmt.Errorf("zip not deterministic: %s != %s", zh1, zh2)
 	}
-	if err := verifyZipPayload(z1, "xops.exe", payload); err != nil {
+	if err := verifyZipPayload(z1, "xops.exe", sampleModUTC, payload); err != nil {
 		return err
 	}
 
@@ -418,7 +504,7 @@ func runSelfTest() error {
 		return errors.New("expected xopsvet hygiene check to fail")
 	}
 	_ = os.Remove(filepath.Join(distDir, "xopsvet"))
-	if err := packArchive(src, filepath.Join(distDir, "a1.tar.gz"), "xops"); err != nil {
+	if err := packArchive(src, filepath.Join(distDir, "a1.tar.gz"), "xops", sampleModUTC); err != nil {
 		return err
 	}
 	if err := generateChecksums(distDir, []string{"a1.tar.gz"}); err != nil {
@@ -606,7 +692,98 @@ func verifyMakefileSyncSelfChecks() error {
 	return nil
 }
 
-func verifyTarGzPayload(path, wantName string, wantBody []byte) error {
+func verifyArchiveModTimeResolution() error {
+	fallback := time.Date(2026, 7, 1, 2, 3, 4, 987_654_321, time.FixedZone("CST", 8*3600))
+	cases := []struct {
+		name            string
+		dateFlag        string
+		sourceDateEpoch string
+		fallback        time.Time
+		want            time.Time
+	}{
+		{
+			name:     "makefile_posix_offset",
+			dateFlag: "2026-12-30T09:08:49+0800",
+			fallback: fallback,
+			want:     time.Date(2026, 12, 30, 1, 8, 49, 0, time.UTC),
+		},
+		{
+			name:     "rfc3339_offset",
+			dateFlag: "2026-12-29T23:59:34+08:00",
+			fallback: fallback,
+			want:     time.Date(2026, 12, 29, 15, 59, 34, 0, time.UTC),
+		},
+		{
+			name:     "rfc3339_nano_utc",
+			dateFlag: "2026-12-29T15:59:34.987654321Z",
+			fallback: fallback,
+			want:     time.Date(2026, 12, 29, 15, 59, 34, 0, time.UTC),
+		},
+		{
+			name:     "git_ci_space_offset",
+			dateFlag: "2026-12-29 23:59:34 +0800",
+			fallback: fallback,
+			want:     time.Date(2026, 12, 29, 15, 59, 34, 0, time.UTC),
+		},
+		{
+			name:            "explicit_date_beats_source_date_epoch",
+			dateFlag:        "2026-12-30T09:08:49+0800",
+			sourceDateEpoch: "1700000000",
+			fallback:        fallback,
+			want:            time.Date(2026, 12, 30, 1, 8, 49, 0, time.UTC),
+		},
+		{
+			name:            "unknown_date_uses_source_date_epoch",
+			dateFlag:        "unknown",
+			sourceDateEpoch: "1767056929",
+			fallback:        fallback,
+			want:            time.Unix(1767056929, 0).UTC(),
+		},
+		{
+			name:     "unknown_date_uses_fallback",
+			dateFlag: "unknown",
+			fallback: fallback,
+			want:     time.Date(2026, 6, 30, 18, 3, 4, 0, time.UTC),
+		},
+		{
+			name:     "epoch_zero_clamped_to_min",
+			dateFlag: "1970-01-01T00:00:00Z",
+			fallback: fallback,
+			want:     minArchiveModTime,
+		},
+		{
+			name:            "source_date_epoch_zero_clamped_to_min",
+			dateFlag:        "unknown",
+			sourceDateEpoch: "0",
+			fallback:        fallback,
+			want:            minArchiveModTime,
+		},
+		{
+			name:     "zero_fallback_clamped_to_min",
+			dateFlag: "unknown",
+			fallback: time.Time{},
+			want:     minArchiveModTime,
+		},
+		{
+			name:     "overflow_clamped_to_max_uint32",
+			dateFlag: "2200-01-01T00:00:00Z",
+			fallback: fallback,
+			want:     maxArchiveModTime,
+		},
+	}
+	for _, tc := range cases {
+		got := resolveArchiveModTime(tc.dateFlag, tc.sourceDateEpoch, tc.fallback)
+		if !got.Equal(tc.want) || got.Location() != time.UTC || got.Nanosecond() != 0 {
+			return fmt.Errorf("resolveArchiveModTime(%s): got %v (%v), want %v (UTC)", tc.name, got, got.Location(), tc.want)
+		}
+		if got.Unix() <= 0 {
+			return fmt.Errorf("resolveArchiveModTime(%s): non-positive Unix timestamp %d", tc.name, got.Unix())
+		}
+	}
+	return nil
+}
+
+func verifyTarGzPayload(path, wantName string, wantModTime time.Time, wantBody []byte) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -617,6 +794,9 @@ func verifyTarGzPayload(path, wantName string, wantBody []byte) error {
 		return err
 	}
 	defer func() { _ = gz.Close() }()
+	if !gz.ModTime.Equal(wantModTime) {
+		return fmt.Errorf("gzip modtime mismatch: got %v want %v", gz.ModTime, wantModTime)
+	}
 	tr := tar.NewReader(gz)
 	hdr, err := tr.Next()
 	if err != nil {
@@ -624,6 +804,9 @@ func verifyTarGzPayload(path, wantName string, wantBody []byte) error {
 	}
 	if hdr.Name != wantName || hdr.Mode != 0o755 {
 		return fmt.Errorf("tar header mismatch: name=%q mode=%o", hdr.Name, hdr.Mode)
+	}
+	if !hdr.ModTime.Equal(wantModTime) || hdr.ModTime.Unix() <= 0 {
+		return fmt.Errorf("tar modtime mismatch: got %v (unix=%d) want %v", hdr.ModTime, hdr.ModTime.Unix(), wantModTime)
 	}
 	got, err := io.ReadAll(tr)
 	if err != nil {
@@ -638,7 +821,7 @@ func verifyTarGzPayload(path, wantName string, wantBody []byte) error {
 	return nil
 }
 
-func verifyZipPayload(path, wantName string, wantBody []byte) error {
+func verifyZipPayload(path, wantName string, wantModTime time.Time, wantBody []byte) error {
 	zr, err := zip.OpenReader(path)
 	if err != nil {
 		return err
@@ -646,6 +829,9 @@ func verifyZipPayload(path, wantName string, wantBody []byte) error {
 	defer func() { _ = zr.Close() }()
 	if len(zr.File) != 1 || zr.File[0].Name != wantName {
 		return fmt.Errorf("zip entry mismatch: count=%d", len(zr.File))
+	}
+	if !zr.File[0].Modified.Equal(wantModTime) {
+		return fmt.Errorf("zip modtime mismatch: got %v want %v", zr.File[0].Modified, wantModTime)
 	}
 	rc, err := zr.File[0].Open()
 	if err != nil {
