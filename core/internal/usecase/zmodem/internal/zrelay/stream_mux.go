@@ -218,22 +218,32 @@ func (r *stderrRouter) Write(ctx context.Context, chunk []byte) {
 	if len(chunk) == 0 {
 		return
 	}
-	r.mu.Lock()
-	active := r.active
-	if active == nil {
-		r.appendPendingLocked(chunk)
-		r.mu.Unlock()
-		return
-	}
-	r.mu.Unlock()
-
-	if err := active.Push(ctx, chunk); err != nil {
-		// Handover closed active stream mid-write; preserve bytes for next NormalRelay.
+	// Preserve invariant: r.active != nil ==> r.pending.Len() == 0.
+	// If handover closed active while Push was in flight and the next
+	// NormalRelay already called Bind(nextStream), retry on nextStream
+	// rather than stranding chunk in r.pending after Bind has returned.
+	var failed *chunkStream
+	for {
 		r.mu.Lock()
-		if r.active != active {
+		active := r.active
+		if active == nil {
 			r.appendPendingLocked(chunk)
+			r.mu.Unlock()
+			return
+		}
+		if active == failed {
+			r.mu.Unlock()
+			return
 		}
 		r.mu.Unlock()
+
+		if err := active.Push(ctx, chunk); err == nil {
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		failed = active
 	}
 }
 

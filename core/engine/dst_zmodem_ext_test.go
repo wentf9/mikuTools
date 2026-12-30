@@ -571,7 +571,7 @@ func runDSTWireResumeCorruptMismatch(
 
 func TestDST_ZModem_InlineRelayPhaseHandoverAndFaults(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	seeds := resolveZModemDSTSeeds(t, 202632000, 192, 202632022, 202632046)
+	seeds := resolveZModemDSTSeeds(t, 202632000, 192, 202632022, 202632046, 202632164)
 	runEngineSeedsInBubbles(t, seeds, func(seed uint64) error {
 		return runDSTInlineRelaySeed(seed)
 	})

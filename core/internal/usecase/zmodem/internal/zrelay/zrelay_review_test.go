@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.uber.org/goleak"
@@ -493,4 +494,171 @@ func TestZRelay_PendingStderrFlushedOnMidPickRemoteEOF(t *testing.T) {
 	if !strings.Contains(termPort.Output(), "stderr-buffered-during-pick") {
 		t.Fatalf("buffered stderr lost on mid-pick remote EOF: %q", termPort.Output())
 	}
+}
+
+func TestStderrRouter_InFlightWriteDuringRebindNotStranded(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	t.Run("ReboundBeforeClosedPushReturns", testStderrRouterReboundBeforeClosedPush)
+	t.Run("ChainedRebindDeliversToLatestStream", testStderrRouterChainedRebind)
+	t.Run("UnboundDuringHandoverBuffersUntilNextBind", testStderrRouterUnboundMidHandover)
+	t.Run("ClosedWithoutUnbindDoesNotSpin", testStderrRouterClosedWithoutUnbind)
+	t.Run("CanceledContextExitsPromptly", testStderrRouterCanceledContext)
+}
+
+func mustFillChunkStream(t *testing.T, s *chunkStream, fill byte) {
+	t.Helper()
+	if err := s.Push(context.Background(), bytes.Repeat([]byte{fill}, chunkStreamMaxBytes)); err != nil {
+		t.Fatalf("fill chunkStream: %v", err)
+	}
+}
+
+func testStderrRouterReboundBeforeClosedPush(t *testing.T) {
+	synctest.Test(t, func(st *testing.T) {
+		var r stderrRouter
+		s1 := newChunkStream()
+		s2 := newChunkStream()
+		// Fill s1 to capacity so the next Push blocks inside s1.Push after
+		// stderrRouter.Write releases r.mu.
+		mustFillChunkStream(st, s1, 'x')
+		r.Bind(s1)
+
+		if err := conc.RunWait(context.Background(), func(_ context.Context, n *conc.Nursery) error {
+			if gErr := n.Go(func(wCtx context.Context) error {
+				r.Write(wCtx, []byte("STDERR-IN-FLIGHT\r\n"))
+				return nil
+			}); gErr != nil {
+				return gErr
+			}
+			synctest.Wait()
+
+			// Simulate fast handover + next NormalRelay Bind(s2) completing
+			// before the in-flight Push on s1 observes s1 closure.
+			r.Unbind(s1)
+			if leaked := r.Bind(s2); len(leaked) != 0 {
+				st.Fatalf("unexpected pre-bind pending bytes: %q", leaked)
+			}
+			s1.Close()
+			return nil
+		}); err != nil {
+			st.Fatalf("conc.RunWait: %v", err)
+		}
+
+		// Subsequent stderr chunk writes directly to s2; both must appear on s2 in order.
+		r.Write(context.Background(), []byte("STDERR-AFTER\r\n"))
+		got := string(s2.DrainRemaining())
+		if got != "STDERR-IN-FLIGHT\r\nSTDERR-AFTER\r\n" {
+			st.Fatalf("s2 got %q, want %q (stranded pending=%q)", got, "STDERR-IN-FLIGHT\r\nSTDERR-AFTER\r\n", r.DrainPending())
+		}
+		if rem := r.DrainPending(); len(rem) != 0 {
+			st.Fatalf("stderrRouter.pending must be empty while bound, got %q", rem)
+		}
+	})
+}
+
+func testStderrRouterChainedRebind(t *testing.T) {
+	synctest.Test(t, func(st *testing.T) {
+		var r stderrRouter
+		s1 := newChunkStream()
+		s2 := newChunkStream()
+		s3 := newChunkStream()
+		mustFillChunkStream(st, s1, 'x')
+		mustFillChunkStream(st, s2, 'y')
+		r.Bind(s1)
+
+		if err := conc.RunWait(context.Background(), func(_ context.Context, n *conc.Nursery) error {
+			if gErr := n.Go(func(wCtx context.Context) error {
+				r.Write(wCtx, []byte("STDERR-CHAINED\r\n"))
+				return nil
+			}); gErr != nil {
+				return gErr
+			}
+			synctest.Wait()
+
+			// First rebind: s1 -> s2 (also full, so retry blocks inside s2.Push).
+			r.Unbind(s1)
+			r.Bind(s2)
+			s1.Close()
+			synctest.Wait()
+
+			// Second rebind: s2 -> s3.
+			r.Unbind(s2)
+			r.Bind(s3)
+			s2.Close()
+			return nil
+		}); err != nil {
+			st.Fatalf("conc.RunWait: %v", err)
+		}
+
+		if got := string(s3.DrainRemaining()); got != "STDERR-CHAINED\r\n" {
+			st.Fatalf("s3 got %q, want %q", got, "STDERR-CHAINED\r\n")
+		}
+		if rem := r.DrainPending(); len(rem) != 0 {
+			st.Fatalf("stderrRouter.pending must be empty, got %q", rem)
+		}
+	})
+}
+
+func testStderrRouterUnboundMidHandover(t *testing.T) {
+	synctest.Test(t, func(st *testing.T) {
+		var r stderrRouter
+		s1 := newChunkStream()
+		s2 := newChunkStream()
+		mustFillChunkStream(st, s1, 'x')
+		r.Bind(s1)
+
+		if err := conc.RunWait(context.Background(), func(_ context.Context, n *conc.Nursery) error {
+			if gErr := n.Go(func(wCtx context.Context) error {
+				r.Write(wCtx, []byte("STDERR-MID-HANDOVER\r\n"))
+				return nil
+			}); gErr != nil {
+				return gErr
+			}
+			synctest.Wait()
+
+			r.Unbind(s1)
+			s1.Close()
+			return nil
+		}); err != nil {
+			st.Fatalf("conc.RunWait: %v", err)
+		}
+
+		if got := string(r.Bind(s2)); got != "STDERR-MID-HANDOVER\r\n" {
+			st.Fatalf("Bind(s2) got %q, want %q", got, "STDERR-MID-HANDOVER\r\n")
+		}
+	})
+}
+
+func testStderrRouterClosedWithoutUnbind(t *testing.T) {
+	synctest.Test(t, func(*testing.T) {
+		var r stderrRouter
+		s1 := newChunkStream()
+		r.Bind(s1)
+		s1.Close()
+		r.Write(context.Background(), []byte("ignored"))
+	})
+}
+
+func testStderrRouterCanceledContext(t *testing.T) {
+	synctest.Test(t, func(st *testing.T) {
+		var r stderrRouter
+		s1 := newChunkStream()
+		mustFillChunkStream(st, s1, 'x')
+		r.Bind(s1)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if err := conc.RunWait(context.Background(), func(_ context.Context, n *conc.Nursery) error {
+			if gErr := n.Go(func(context.Context) error {
+				r.Write(ctx, []byte("canceled"))
+				return nil
+			}); gErr != nil {
+				return gErr
+			}
+			synctest.Wait()
+			cancel()
+			return nil
+		}); err != nil {
+			st.Fatalf("conc.RunWait: %v", err)
+		}
+	})
 }

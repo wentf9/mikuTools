@@ -306,6 +306,11 @@ func (st *sessionState) runNormalRelayInsideRaw(
 		}
 		return nil
 	}
+	if pumpEOF.Load() && st.sessCtx.Err() == nil {
+		if rem := st.stderrRouter.DrainPending(); len(rem) > 0 {
+			_, _ = term.Write(rem)
+		}
+	}
 	return cmp.Or(pumpErr, relayErr, runErr)
 }
 
