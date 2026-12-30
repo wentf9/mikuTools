@@ -29,8 +29,51 @@ type unixPTYTermiosSnap struct {
 	iflag    uint64
 	oflag    uint64
 	lflag    uint64
+	pendin   uint64
 	hasOPOST bool
 	rawInput bool
+}
+
+// sameRestoredUnixPTYTermios compares termios before/after raw mode restoration
+// while masking the kernel-managed transient PENDIN bit: Apple XNU (bsd/kern/tty.c)
+// unconditionally asserts PENDIN (0x20000000) in c_lflag whenever TIOCSETA/TIOCSETAW
+// transitions !ICANON -> ICANON until the next tty read clears it.
+func sameRestoredUnixPTYTermios(before, after unixPTYTermiosSnap) bool {
+	pendinMask := before.pendin | after.pendin
+	return after.iflag == before.iflag &&
+		after.oflag == before.oflag &&
+		(after.lflag&^pendinMask) == (before.lflag&^pendinMask)
+}
+
+func TestSameRestoredUnixPTYTermios_IgnoresKernelPendinOnly(t *testing.T) {
+	const darwinPendin = uint64(0x20000000)
+	before := unixPTYTermiosSnap{
+		iflag:    11010,
+		oflag:    3,
+		lflag:    0x5cb,
+		pendin:   darwinPendin,
+		hasOPOST: true,
+	}
+	afterWithPendin := before
+	afterWithPendin.lflag |= darwinPendin
+	if !sameRestoredUnixPTYTermios(before, afterWithPendin) {
+		t.Fatalf("expected PENDIN-only delta to be accepted: before=%+v after=%+v", before, afterWithPendin)
+	}
+	afterOtherLflag := afterWithPendin
+	afterOtherLflag.lflag &^= 0x100 // ICANON cleared
+	if sameRestoredUnixPTYTermios(before, afterOtherLflag) {
+		t.Fatalf("expected non-PENDIN lflag mutation to fail: before=%+v after=%+v", before, afterOtherLflag)
+	}
+	afterOtherIflag := afterWithPendin
+	afterOtherIflag.iflag ^= 1
+	if sameRestoredUnixPTYTermios(before, afterOtherIflag) {
+		t.Fatalf("expected iflag mutation to fail: before=%+v after=%+v", before, afterOtherIflag)
+	}
+	afterOtherOflag := afterWithPendin
+	afterOtherOflag.oflag ^= 1
+	if sameRestoredUnixPTYTermios(before, afterOtherOflag) {
+		t.Fatalf("expected oflag mutation to fail: before=%+v after=%+v", before, afterOtherOflag)
+	}
 }
 
 func TestBuildExecModeTerminal_UnixPTYInputOnlyAndWrapped(t *testing.T) {
@@ -124,7 +167,7 @@ func verifyUnixInputOnlyExecTerminal(
 		t.Fatalf("WithInputRawTerminal failed: %v", err)
 	}
 	after := probeUnixPTYTermios(t, slave)
-	if after.iflag != origTermios.iflag || after.oflag != origTermios.oflag || after.lflag != origTermios.lflag {
+	if !sameRestoredUnixPTYTermios(origTermios, after) {
 		t.Fatalf("termios not restored: before=%+v after=%+v", origTermios, after)
 	}
 	assertUnixPTYMasterIdle(t, master)
@@ -488,11 +531,12 @@ func probeUnixPTYTermios(t *testing.T, slave *os.File) unixPTYTermiosSnap {
 	if err != nil {
 		t.Skipf("python3 not found: %v", err)
 	}
-	const script = `import termios
+	const script = `import sys, termios
 a = termios.tcgetattr(3)
+pendin = getattr(termios, "PENDIN", 0x20000000 if sys.platform == "darwin" else 0)
 has_opost = 1 if (a[1] & termios.OPOST) else 0
 raw_in = 1 if (a[3] & (termios.ICANON | termios.ECHO | termios.ISIG)) == 0 else 0
-print(f"{a[0]} {a[1]} {a[3]} {has_opost} {raw_in}")
+print(f"{a[0]} {a[1]} {a[3]} {pendin} {has_opost} {raw_in}")
 `
 	cmd := exec.Command(pyBin, "-c", script)
 	cmd.ExtraFiles = []*os.File{slave}
@@ -502,7 +546,7 @@ print(f"{a[0]} {a[1]} {a[3]} {has_opost} {raw_in}")
 	}
 	var snap unixPTYTermiosSnap
 	var hasOPOST, rawInput int
-	if _, sErr := fmt.Sscanf(strings.TrimSpace(string(out)), "%d %d %d %d %d", &snap.iflag, &snap.oflag, &snap.lflag, &hasOPOST, &rawInput); sErr != nil {
+	if _, sErr := fmt.Sscanf(strings.TrimSpace(string(out)), "%d %d %d %d %d %d", &snap.iflag, &snap.oflag, &snap.lflag, &snap.pendin, &hasOPOST, &rawInput); sErr != nil {
 		t.Fatalf("parse termios output %q: %v", string(out), sErr)
 	}
 	snap.hasOPOST = hasOPOST == 1
