@@ -9,6 +9,8 @@ XOps 提供三套互补的文件传输工具，本机侧统一启用目录沙箱
 | 交互式浏览、批量传输与探索远端文件 | `xops sftp <target>` | 常驻会话纯 Go 交互式 Shell，支持 Tab 补全、类 Zsh 历史搜索与多级 Glob |
 | 目标主机未安装或禁用 `sftp-server`（跳板机、容器、嵌入式设备） | `xops zmodem send`/`recv`、内联 `rz`/`sz`、独立 `xops rz`/`sz` | 本地零安装，远端装 `lrzsz` 或直接放单文件 `xops` 跑免初始化 `xops rz`/`xops sz` 即可传文件与断点续传，见 [ZMODEM 与 `rz`/`sz` 文件传输](./zmodem) |
 
+> **何时选用原生 `xops scp` / `xops sftp` 与 `xops ssh-compat`**：常规上传下载、并行分片、断点续传、批量分发与单步原子 SFTP 操作（含本机目录沙箱、软链策略与 `--json` 报告）请优先使用原生 `xops scp` / `xops sftp`。如需复用 XOps 主机清单、跳板链与凭据库配合外部 **`rsync`** 增量差分同步、**`git`**（`GIT_SSH_COMMAND`），或通过 2 行包装脚本驱动原生 **`scp -S`**（含无 `sftp-server` 主机的传统 **`scp -O -S`**）与 **`sftp -S`**，请参阅 [OpenSSH 外部工具传输集成（`xops ssh-compat`）](./ssh#_5-openssh-外部工具传输集成-xops-ssh-compat)。
+
 ## 1. 并行可续传传输（`xops scp`）
 
 `xops scp` 支持单目标上传、单目标下载、批量多目标上传以及双远端零本地落盘流式直转。人类输出使用 IEC 字节单位（`B`/`KiB`/`MiB`/`GiB`），`--json` 保留精确字节整型与可选的 `files_skipped` 字段。动态宽度进度条仅输出到 `stderr`（着色受 `--color`、`XOPS_COLOR`、`NO_COLOR` 独立控制，遇 `--json`、`-q`/`--quiet`、`--no-progress`、`TERM=dumb` 或非 TTY 自动关闭）：

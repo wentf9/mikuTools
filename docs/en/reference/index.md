@@ -1,6 +1,6 @@
 # CLI Command Reference
 
-Summary of all 21 XOps top-level commands, aliases, core flags, exit codes, canonical `--json` error envelopes, and environment variables. Run `xops <command> --help` or `xops help <command>` for the exact flags of your installed binary.
+Summary of all 22 XOps top-level commands, aliases, core flags, exit codes, canonical `--json` error envelopes, and environment variables. Run `xops <command> --help` or `xops help <command>` for the exact flags of your installed binary.
 
 ## Global Flags
 
@@ -8,12 +8,12 @@ Accepted before or inside subcommand arguments:
 
 | Flag | Description |
 | --- | --- |
-| `--lang <en\|zh>` | Override display language for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`); scanning stops at `--` and the first remote command token of `ssh`/`exec` so remote arguments pass through untouched; invalid/missing values exit `2` |
-| `--color <auto\|always\|never>` | Control ANSI color output for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`; integrates with `XOPS_COLOR` and standard color env vars); scanning stops at `--` and the first remote command token of `ssh`/`exec` so remote `--color` arguments pass through untouched; invalid/missing values exit `2` |
-| `--json[=true\|1\|yes\|false\|0\|no]` | Emit deterministic JSON on `stdout`; blocks `/dev/tty` prompts (failing closed with `approval_required` when approval is needed); `exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` include audit-aligned `operation_id`/`trace_id`; rejected by interactive `tui`, interactive `ssh`, `exec -t`/`--repl`, interactive `sftp <target>`, and binary wire-stream `rz`/`sz` |
-| `--policy <profile>` | Policy profile: `direct_operator` (CLI default) \| `strict_operator` (alias `strict`) \| `strict_agent` (MCP default; under CLI never opens `/dev/tty` when `--json` or non-TTY `stdin`); not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`; see `xops help policy` |
-| `--dns-server <spec,...>` | Override custom DNS servers (UDP/TCP/`tls://`/`https://`; overrides `XOPS_DNS_SERVERS` and `config.yaml` `dns:`); not accepted on `help`, `version`, `upgrade`, `rz`, or `sz` |
-| `-h` / `--help` | Show root or subcommand help (no engine init or disk touch); standalone `-h` cannot be combined in short clusters (e.g. `-vh`/`-hl` exit `2`), and `--help` rejects `=value` |
+| `--lang <en\|zh>` | Override display language for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`); scanning stops at `--`, the first remote command token of `ssh`/`exec`, and the first positional destination `<host>` of `ssh-compat` so remote arguments pass through untouched; invalid/missing values exit `2` |
+| `--color <auto\|always\|never>` | Control ANSI color output for this invocation (before or after subcommands, last-wins, never persisted, zero disk touch on `--help`/`version`; integrates with `XOPS_COLOR` and standard color env vars); scanning stops at `--`, the first remote command token of `ssh`/`exec`, and the first positional destination `<host>` of `ssh-compat` so remote `--color` arguments pass through untouched; invalid/missing values exit `2` |
+| `--json[=true\|1\|yes\|false\|0\|no]` | Emit deterministic JSON on `stdout`; blocks `/dev/tty` prompts (failing closed with `approval_required` when approval is needed); `exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` include audit-aligned `operation_id`/`trace_id`; rejected by interactive `tui`, interactive `ssh`, `exec -t`/`--repl`, interactive `sftp <target>`, binary wire-stream `rz`/`sz`, and `ssh-compat` (writes `stderr` and exits `255`) |
+| `--policy <profile>` | Policy profile: `direct_operator` (CLI default) \| `strict_operator` (alias `strict`) \| `strict_agent` (MCP default; under CLI never opens `/dev/tty` when `--json` or non-TTY `stdin`); not accepted on `help`, `version`, `upgrade`, `rz`, `sz`, or inside `ssh-compat` arguments (pass before `ssh-compat` as a root flag if needed); see `xops help policy` |
+| `--dns-server <spec,...>` | Override custom DNS servers (UDP/TCP/`tls://`/`https://`; overrides `XOPS_DNS_SERVERS` and `config.yaml` `dns:`); not accepted on `help`, `version`, `upgrade`, `rz`, `sz`, or inside `ssh-compat` arguments (pass before `ssh-compat` as a root flag if needed) |
+| `-h` / `--help` | Show root or subcommand help (no engine init or disk touch); standalone `-h` cannot be combined in short clusters (e.g. `-vh`/`-hl` exit `2`), and `--help` rejects `=value` (`ssh-compat` accepts `--help` only; `-h` fails closed with exit `255`) |
 | `-V` / `--version` | Print build version metadata (**standalone root flag only**, optionally paired with `--lang`/`--color`/`--json`; cannot precede another subcommand; disabled after root `--`) |
 
 ### Uniform Parsing Rules
@@ -28,6 +28,7 @@ Accepted before or inside subcommand arguments:
 | Command | Aliases | Purpose |
 | --- | --- | --- |
 | [`ssh`](#ssh-tunnel-mux) | — | Interactive SSH (explicit privilege, `--remember`/`--no-remember`), single command, port/TUN forwards, or `-M/-S/-O/-f` mux control |
+| [`ssh-compat`](#ssh-compat) | — | OpenSSH non-interactive raw transport adapter for `rsync`, `git` (`GIT_SSH_COMMAND`), `sshfs`, and `scp -S` / `sftp -S` wrappers (native `-G`, rejects `--json` and interactive shells; see [Guide](../guide/ssh#_5-openssh-external-tool-transport-xops-ssh-compat)) |
 | [`exec`](#exec) | — | Single-target or batch concurrent commands, `--argv` safe quoting, explicit privilege, `--shell`/`--edit`/`--prompt` scripts, `--repl`, and `--stdin` batch broadcast |
 | [`scp`](#scp-and-sftp) | — | Parallel resumable file/directory transfers (single upload/download, batch multi-target upload, remote-to-remote relay) |
 | [`sftp`](#scp-and-sftp) | — | Persistent interactive SFTP shell (Zsh-style history search, Tab completion, multi-level globs) or 15 single-shot atomic remote file subcommands |
@@ -76,6 +77,22 @@ xops mux start|check|status|info|conninfo|channels|forward|cancel|exit|stop|prox
   # mux start <target> runs in foreground (systemd/containers); mux start -f / --daemon detaches to background; daemon is the internal headless foreground entrypoint
   # Socket path limits: 107 bytes on Linux/Windows, 103 bytes on macOS/FreeBSD
 ```
+
+### `ssh-compat`
+
+```text
+xops ssh-compat [openssh-flags] [--] [user@]host <command [args...]>
+xops ssh-compat [openssh-flags] -s [--] [user@]host <subsystem>
+xops ssh-compat [openssh-flags] -G [--] [user@]host
+  Supported:    -p <port>  -l <user>  -i <file> (repeatable)  -J <hops> (single only)  -o <Key=Val|Key Val> (repeatable, 4-group classifier)
+                -c <ciphers>  -m <macs>  -S <path|none> (passive reuse only)  -F <none|/dev/null|NUL>
+                -s  -G  -T  -4 / -6  -n  -v (-vv/-vvv) / -q  -x  -a  -k  -C
+                --lang <zh|en>  --color <auto|always|never>  --help
+  Fail-closed:  Interactive shell fallback, -t, -A/-X/-Y/-L/-R/-D/-w/-W/-g, -M/-O/-f/-N/-e/-h, other -F <path>, --json, and unknown flags/options write to stderr and exit 255
+  Boundaries:   Stops option parsing at the first positional host; forces raw transport (DialectRaw, no 4 MiB output cap, no PTY/ZMODEM/auto-remember); preserves managed node ProxyJump/ProxyCommand in config.yaml
+```
+
+See [OpenSSH External Tool Transport (`xops ssh-compat`)](../guide/ssh#_5-openssh-external-tool-transport-xops-ssh-compat) for full `rsync`, `GIT_SSH_COMMAND`, and 2-line `scp -S` / `scp -O -S` / `sftp -S` wrapper examples plus the complete 4-group `-o` option list.
 
 ### `exec`
 
@@ -341,11 +358,11 @@ To upgrade from the previous configuration format (`v0.12.0` – `v0.16.0` `xops
 | Code | Meaning |
 | --- | --- |
 | `0` | Command succeeded |
-| `1` | General runtime failure, missing config (`not_configured`), unhealthy doctor report, inventory/vault error, cleanup failure, externally managed non-`--check` `upgrade`, or batch `exec` when any node failed/`not_started`/`unknown` |
+| `1` | General runtime failure, missing config (`not_configured`; `ssh-compat` exits `255` instead), unhealthy doctor report, inventory/vault error, cleanup failure, externally managed non-`--check` `upgrade`, or batch `exec` when any node failed/`not_started`/`unknown` |
 | `2` | Invalid subcommand, flag, or argument syntax (including invalid `upgrade --version` / `--repo` syntax) |
-| `1..254` | Propagated remote non-zero exit code on single-target `ssh` / `exec` |
+| `1..254` | Propagated remote non-zero exit code on single-target `ssh` / `ssh-compat` / `exec` |
 | `128 + N` | Remote process terminated by POSIX signal (e.g. `137` = `SIGKILL`, `143` = `SIGTERM`), or user cancel/interrupt (`130` = `SIGINT`, including `Ctrl-C` in human text mode and pre-execution `--edit`/`--prompt` cancellation even with `--json` (`error_code: "interaction_canceled"`); graceful `0` for `tunnel` / `mux start`) |
-| `255` | SSH dial/auth failure, host-key rejection, policy/approval denial, `not_started`, `unknown`, or post-audit failure |
+| `255` | SSH dial/auth failure, host-key rejection, policy/approval denial, `not_started`, `unknown`, post-audit failure, or `ssh-compat` argument/option rejection and missing config |
 
 ## Canonical `--json` Error Envelope
 

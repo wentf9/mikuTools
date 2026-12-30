@@ -7,6 +7,7 @@ XOps follows OpenSSH `ssh(1)` CLI conventions with 4-layer resolution across all
 | Goal | Recommended Command |
 | --- | --- |
 | Interactive login, single command, config preview (`-G`), or one-off OpenSSH forwards | `xops ssh` |
+| Non-interactive OpenSSH raw transport for `rsync`, `git`, `sshfs`, or `scp -S` / `sftp -S` wrappers | `xops ssh-compat` |
 | Dedicated local/remote/SOCKS5/TUN forwards with clear subcommands and `--json` readiness output | `xops tunnel` (alias `forward`) |
 | Start, inspect, dynamically update forwards on, or stop a ControlMaster multiplexer | `xops mux` (or `xops ssh -O`) |
 
@@ -231,6 +232,74 @@ xops mux exit -S /tmp/xops-mux-web01.sock web-01
 - Defaults to `StrictHostKeyChecking=ask` (interactive confirmation; fails closed with `host_key_unknown` in non-interactive mode or when set to `yes`).
 - Key mismatches and revoked keys fail closed with `host_key_mismatch` and `host_key_revoked` without silently ignoring errors.
 - Local `known_hosts` updates use sidecar locking and atomic replacement to prevent concurrent corruption.
+
+## 5. OpenSSH External Tool Transport (`xops ssh-compat`)
+
+`xops ssh-compat` exposes an OpenSSH `ssh(1)`-compatible non-interactive raw binary transport adapter for external tools, reusing XOps managed inventory, multi-hop `ProxyJump` / managed node `ProxyCommand`, offline Vault / Vault Agent / OS Keychain credentials, local `audit.jsonl`, guardrails/policy, and passive ControlMaster reuse (both XOps mux and Unix native OpenSSH mux).
+
+To keep binary wire protocols clean, it always runs in raw transport mode: no PTY allocation, no remote shell wrapping (forces `DialectRaw` / `InterpreterServer` so node `execution` profiles such as `bash -l` or PowerShell never inject profile/MOTD noise), no inline ZMODEM interception, no auto-remember, and no `4 MiB` default output cap. Option parsing stops immediately at the first positional destination `<host>` (or `--`), passing all subsequent remote command tokens (for example, `rsync --server -e... --json`) through untouched.
+
+### Incremental Delta Sync with `rsync`
+
+```bash
+# Reuse XOps inventory, ProxyJump, Vault/Vault Agent, audit, and passive ControlMaster reuse
+rsync -avz -e "xops ssh-compat" ./dist/ web-01:/srv/app/
+rsync -avz -e "xops ssh-compat -p 2222 -J bastion" ./dist/ deploy@192.0.2.10:/srv/app/
+```
+
+### `git` Transport (`GIT_SSH_COMMAND`)
+
+```bash
+# Native -G config-dump support: ssh://user@host:port/repo.git and GIT_PROTOCOL=version=2 work out of the box (no -c ssh.variant=ssh needed)
+GIT_SSH_COMMAND="xops ssh-compat" git ls-remote ssh://web-01:2222/org/repo.git
+GIT_SSH_COMMAND="xops ssh-compat" git clone ssh://deploy@web-01:2222/org/repo.git
+GIT_SSH_COMMAND="xops ssh-compat" git pull
+GIT_SSH_COMMAND="xops ssh-compat" git push
+```
+
+Because the executable basename is `xops` (not `ssh`), Git's default `ssh.variant=auto` probes `xops ssh-compat -G -o SendEnv=GIT_PROTOCOL ...` first. `xops ssh-compat` implements `-G` natively (no dialing, DNS resolution disabled, TTY prompts blocked, exits `0`), so Git locks onto the `ssh` variant automatically and `ssh://user@host:port/repo.git` plus `GIT_PROTOCOL=version=2` work out of the box without `-c ssh.variant=ssh`. Other external tools that accept a multi-word SSH command (such as `sshfs`) also work directly with `xops ssh-compat`.
+
+### Optional 2-Line Wrapper for `scp -S` / `sftp -S`
+
+OpenSSH `scp -S` and `sftp -S` require a single executable path without space-separated arguments. When you need native `sftp -S`, `scp -S`, or legacy SCP protocol (`scp -O -S`) against minimal/embedded hosts without `sftp-server`, create a 2-line wrapper script:
+
+```bash
+mkdir -p ~/.local/bin
+cat <<'EOF' > ~/.local/bin/xops-ssh && chmod +x ~/.local/bin/xops-ssh
+#!/bin/sh
+exec xops ssh-compat "$@"
+EOF
+
+# Native OpenSSH SFTP client (-s sftp) and default scp -S
+sftp -S ~/.local/bin/xops-ssh web-01
+scp -S ~/.local/bin/xops-ssh ./release.tar.gz web-01:/tmp/
+
+# Legacy SCP protocol: pass -O on OpenSSH >= 9.0 (for minimal/embedded hosts without sftp-server);
+# OpenSSH < 9.0 uses legacy SCP by default — omit -O and run scp -S directly
+scp -O -S ~/.local/bin/xops-ssh ./firmware.bin embedded-01:/tmp/
+```
+
+### Supported vs. Fail-Closed OpenSSH Flags & `-o` Options
+
+OpenSSH flag/option parse errors, security rejections, missing-config failures, and transport errors write **only to `stderr` and fail closed with exit code `255`**, never polluting `stdout` (invalid `--lang`/`--color` values caught during global pre-scan exit `2`):
+
+| Category | Flags / `-o` Options | Behavior |
+| --- | --- | --- |
+| Supported value flags | `-p`, `-l`, `-i` (repeatable), `-J` (single only), `-o` (repeatable; `Key=Val`, `Key Val`, and attached forms), `-c`, `-m`, `-S <path\|none>` | Mapped to XOps OpenSSH options; `-S` is passive master reuse only (or `none` to disable); duplicate `-J` or conflicting `ProxyJump`/`ProxyCommand` fails closed |
+| `-F` config file | `-F none`, `-F /dev/null`, `-F NUL` (ASCII case-insensitive `none`/`NUL`) | Accepted as a benign no-op; **any other `-F <path>` fails closed with exit `255`** and cites `xops config import --format openssh` (preserving XOps's zero-runtime-`~/.ssh/config` contract) |
+| Supported bool/mode flags | `-s`, `-G`, `-T`, `-4`/`-6` (last flag wins and overrides `-o AddressFamily`), `-v` (`-vv`/`-vvv`), `-q`, `-x`, `-a`, `-k`, `-C`, `-n` | `-s` starts a single SSH subsystem (exactly 1 name required); `-G` prints effective config without dialing and exits `0` (conflicts with `-s` or remote commands); `-T` keeps PTY disabled; `-k`/`-C` are benign no-ops |
+| XOps helper flags | `--help`, `--lang <zh\|en>`, `--color <auto\|always\|never>` (before `<host>` only) | `--help` prints help and exits `0` (`-h` fails closed with exit `255`); `--lang`/`--color` apply only to `stderr` and `--help`; pass `--policy` or `--dns-server` as root flags before `ssh-compat` when needed |
+| `-o` Honor group (32) | `HostName`, `Port`, `User`, `ProxyJump`, `AddressFamily`, `ConnectTimeout`, `ServerAliveInterval`, `ServerAliveCountMax`, `TCPKeepAlive`, `Ciphers`, `MACs`, `KexAlgorithms`, `HostKeyAlgorithms`, `IdentityFile`, `CertificateFile`, `IdentityAgent`, `PubkeyAuthentication`, `PasswordAuthentication`, `KbdInteractiveAuthentication`, `ChallengeResponseAuthentication`, `IdentitiesOnly`, `PreferredAuthentications`, `BatchMode`, `StrictHostKeyChecking`, `UserKnownHostsFile`, `GlobalKnownHostsFile`, `HashKnownHosts`, `VerifyHostKeyDNS`, `SendEnv`, `SetEnv`, `ControlPath`, `StdinNull` | Applied left-to-right (first-match-wins), preserving quoted values such as `IdentityFile="/tmp/my key"` |
+| `-o` SafeLock group (14) | `ForwardX11=no\|false`, `ForwardX11Trusted=no\|false`, `ForwardAgent=no\|false`, `PermitLocalCommand=no\|false`, `RequestTTY=no\|false`, `ControlMaster=no\|false`, `Tunnel=no\|false`, `ForkAfterAuthentication=no\|false`, `GatewayPorts=no\|false`, `ClearAllForwardings=yes\|true`, `RemoteCommand=none`, `ProxyCommand=none`, `EscapeChar=none`, `SessionType=default\|subsystem` | Accepts only the listed safe values; any other value exits `255`; every `-o` occurrence is checked independently before composition so an earlier safe value never masks a later unsafe one |
+| `-o` BenignNoOp group (11) | `Protocol=2`, `Compression=yes\|no\|true\|false`, `CheckHostIP=yes\|no\|true\|false`, `UpdateHostKeys=yes\|no\|ask\|true\|false`, `ConnectionAttempts=1..100`, `NumberOfPasswordPrompts=0..100`, `GSSAPIAuthentication=no\|false`, `VisualHostKey=no\|false`, `ControlPersist=no\|false\|0`, `ProxyUseFdpass=no\|false`, `LogLevel=quiet\|fatal\|error\|info\|verbose\|debug\|debug1\|debug2\|debug3` | Strictly validated for syntax and range; first `LogLevel` maps to `stderr` diagnostic verbosity unless `-v`/`-q` was explicitly set |
+| Fail-closed rejections (exit `255`) | `-A` / `-o ForwardAgent=yes` (or any non-`no`/`false` value), `-X`/`-Y` / `-o ForwardX11=yes`, `-o ProxyCommand=<non-none>`, port/stdio/TUN forwards (`-L`/`-R`/`-D`/`-W`/`-w`/`-g`), `-t` (PTY), `-f`/`-M`/`-O` (background/master control), `-N`/`-e`/`-b`/`-B`/`-E`/`-I`/`-P`/`-Q`/`-V`/`-K`/`-y`/`-1`/`-2`/`-h`, `--json` (including root `xops --json ssh-compat`), missing remote command (no interactive shell fallback), target hostnames starting with `-`, and high-risk or unknown `-o` options (such as `LocalCommand`, `*Forward`, `KnownHostsCommand`, `Include`, `Match`, `Canonicalize*`, `PKCS11Provider`, `SecurityKeyProvider`, etc.) | Writes error to `stderr` only and exits `255` |
+
+### Runtime Notes & Platform Boundaries
+
+- **Managed node `ProxyJump` / `ProxyCommand` remain active**: CLI `-o ProxyCommand=<non-none>` fails closed, while the transport lock intentionally leaves managed node/profile `ProxyJump` and `ProxyCommand` in `~/.xops/config.yaml` intact and locks PTY, forwarding, `RemoteCommand`, and `ControlMaster=no` so config entries cannot hijack the binary pipe.
+- **Missing config & exit codes**: Missing `~/.xops/config.yaml` still requires `xops init`, reporting to `stderr` and exiting `255` (matching OpenSSH transport conventions). Remote process exit codes (`0..254`) and POSIX signal terminations (`128+N`) propagate directly; on Unix, non-ignored `SIGHUP` (i.e. outside `nohup`) cancels the session cleanly and exits `255`.
+- **Legacy `scp -O` non-UTF-8 remote path caveat**: XOps validates remote command text as UTF-8 (rejecting invalid UTF-8 byte sequences and NUL bytes). Against hosts with non-UTF-8 filenames, legacy `scp -O -S` rejects the non-UTF-8 remote command; prefer SFTP-based transfer (`xops scp`, `xops sftp`, or default SFTP-mode `scp -S`) or `rsync` over UTF-8 paths.
+- **Windows controlling console (`CONIN$`/`CONOUT$`) unlock vs. `BatchMode=yes`**: When `rsync` or `git` invokes `xops ssh-compat` with piped `stdin`/`stdout`, interactive offline Vault unlock, password entry, and host-key prompts fall back to the controlling TTY (`/dev/tty` on Unix; `CONIN$`/`CONOUT$` on Windows) without polluting the binary pipe. Passing `-o BatchMode=yes`—or running without a controlling console (CI/services)—disables interactive prompts and fails closed with exit `255` (use `xops creds unlock` / Vault Agent or `key_file` unlock for headless automation).
 
 ## Related Documentation
 

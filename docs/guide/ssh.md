@@ -7,6 +7,7 @@ XOps 沿用 OpenSSH `ssh(1)` 的命令行用法，支持 56 项 OpenSSH 选项�
 | 需求 | 推荐命令 |
 | --- | --- |
 | 交互式登录、单条命令、查看生效配置（`-G`）或一次性 OpenSSH 转发 | `xops ssh` |
+| 为 `rsync`、`git`、`sshfs` 或 `scp -S` / `sftp -S` 包装脚本提供非交互 OpenSSH 原始传输层 | `xops ssh-compat` |
 | 长期运行的本地/远端/SOCKS5/TUN 隧道，需要清晰子命令与 `--json` 就绪摘要 | `xops tunnel`（别名 `forward`） |
 | 启动、检查、动态增删转发或关闭后台 ControlMaster 连接复用主控 | `xops mux`（或 `xops ssh -O`） |
 
@@ -231,6 +232,74 @@ xops mux exit -S /tmp/xops-mux-web01.sock web-01
 - 默认使用 `StrictHostKeyChecking=ask`（交互终端核对指纹确认；非交互模式或设为 `yes` 时遇未知主机密钥返回 `host_key_unknown`）。
 - 指纹不匹配或密钥已吊销分别返回 `host_key_mismatch` 与 `host_key_revoked`，直接失败关闭，不会静默忽略。
 - 本地 `known_hosts` 读写通过旁路锁与原子替换保护，避免并发损坏。
+
+## 5. OpenSSH 外部工具传输集成（`xops ssh-compat`）
+
+`xops ssh-compat` 提供面向外部工具的 OpenSSH `ssh(1)` 非交互原始二进制传输接口，直接复用 XOps 的受管主机清单、多跳 `ProxyJump` / 节点 `ProxyCommand`、离线 Vault / Vault Agent / 系统钥匙串凭据、本地 `audit.jsonl` 审计、策略护栏以及被动 ControlMaster 连接复用（同时支持 XOps mux 与 Unix 原生 OpenSSH mux）。
+
+为保障二进制协议流绝对纯净，该命令始终强制原始通道模式：不分配 PTY、绕过托管节点配置的 `execution` 外壳包装（强制 `DialectRaw` / `InterpreterServer`，避免 `bash -l` 或 PowerShell 启动输出污染协议流）、禁用内联 ZMODEM 与自动记忆，且解除默认 `4 MiB` 输出上限。选项解析在首个位置参数 `<host>`（或 `--`）处立即停止，其后全部远端命令参数（例如 `rsync --server -e... --json`）原样透传。
+
+### `rsync` 增量差分同步
+
+```bash
+# 复用 XOps 主机清单、ProxyJump、Vault/Vault Agent、审计与被动 ControlMaster 复用
+rsync -avz -e "xops ssh-compat" ./dist/ web-01:/srv/app/
+rsync -avz -e "xops ssh-compat -p 2222 -J bastion" ./dist/ deploy@192.0.2.10:/srv/app/
+```
+
+### `git` 传输（`GIT_SSH_COMMAND`）
+
+```bash
+# 原生支持 -G 配置探测：自定义端口 ssh://user@host:port/repo.git 与 GIT_PROTOCOL=version=2 开箱即用，无需 -c ssh.variant=ssh
+GIT_SSH_COMMAND="xops ssh-compat" git ls-remote ssh://web-01:2222/org/repo.git
+GIT_SSH_COMMAND="xops ssh-compat" git clone ssh://deploy@web-01:2222/org/repo.git
+GIT_SSH_COMMAND="xops ssh-compat" git pull
+GIT_SSH_COMMAND="xops ssh-compat" git push
+```
+
+由于可执行文件名为 `xops`（而非 `ssh`），Git 默认的 `ssh.variant=auto` 会先发送探测调用 `xops ssh-compat -G -o SendEnv=GIT_PROTOCOL ...`。`xops ssh-compat` 原生处理 `-G`（零拨号、关闭 DNS 解析、禁用 TTY 弹窗并返回退出码 `0`），因此 Git 会自动锁定 `ssh` 变体，无需额外设置 `-c ssh.variant=ssh` 即可原生支持 `ssh://user@host:port/repo.git` 与 `GIT_PROTOCOL=version=2`。支持自定义多词 SSH 命令的工具（如 `sshfs`）同样可直接配置 `xops ssh-compat`。
+
+### `scp -S` / `sftp -S` 可选 2 行包装脚本
+
+系统原生 OpenSSH `scp -S` 与 `sftp -S` 要求传入不带空格参数的单个可执行文件路径。如需使用原生 `sftp -S`、`scp -S`，或针对缺少 `sftp-server` 的极简/嵌入式主机使用传统 SCP 协议（`scp -O -S`），只需创建一个 2 行包装脚本：
+
+```bash
+mkdir -p ~/.local/bin
+cat <<'EOF' > ~/.local/bin/xops-ssh && chmod +x ~/.local/bin/xops-ssh
+#!/bin/sh
+exec xops ssh-compat "$@"
+EOF
+
+# 原生 OpenSSH SFTP 客户端（-s sftp）与默认 scp -S
+sftp -S ~/.local/bin/xops-ssh web-01
+scp -S ~/.local/bin/xops-ssh ./release.tar.gz web-01:/tmp/
+
+# 传统 SCP 协议：OpenSSH 9.0+ 需加 -O（适用于无 sftp-server 的极简/嵌入式设备）；
+# OpenSSH < 9.0 默认即传统 SCP 协议，直接去掉 -O 使用 scp -S 即可
+scp -O -S ~/.local/bin/xops-ssh ./firmware.bin embedded-01:/tmp/
+```
+
+### 支持与失败关闭的 OpenSSH 标志及 `-o` 选项
+
+OpenSSH 标志/选项解析、安全拒绝、缺失配置与运行期传输错误均**仅写入 `stderr` 并以退出码 `255` 失败关闭**，绝不污染 `stdout`（全局预扫描捕获的非法 `--lang`/`--color` 取值返回退出码 `2`）：
+
+| 分类 | 标志 / `-o` 选项 | 行为说明 |
+| --- | --- | --- |
+| 支持的带值标志 | `-p`、`-l`、`-i`（可重复）、`-J`（仅单次）、`-o`（可重复，兼容 `Key=Val` / `Key Val` 与附着写法）、`-c`、`-m`、`-S <path\|none>` | 映射为 XOps OpenSSH 连接选项；`-S` 仅用于被动复用已有主控（或 `none` 禁用）；`-J` 不可重复或与先前的 `ProxyJump`/`ProxyCommand` 冲突 |
+| `-F` 配置文件 | `-F none`、`-F /dev/null`、`-F NUL`（`none`/`NUL` 忽略 ASCII 大小写） | 接受为无害空操作；**其余任何 `-F <path>` 一律退出 `255` 失败关闭**，并提示使用 `xops config import --format openssh`（严守运行期零读取 `~/.ssh/config` 边界） |
+| 支持的布尔/模式标志 | `-s`、`-G`、`-T`、`-4`/`-6`（后者覆盖前者及 `-o AddressFamily`）、`-v`（`-vv`/`-vvv`）、`-q`、`-x`、`-a`、`-k`、`-C`、`-n` | `-s` 启动单个子系统（必须且仅 1 个子系统名）；`-G` 零拨号打印生效配置并退出 `0`（不可与 `-s` 或远端命令同用）；`-T` 保持无 PTY；`-k`/`-C` 为兼容空操作 |
+| XOps 辅助标志 | `--help`、`--lang <zh\|en>`、`--color <auto\|always\|never>`（仅 `<host>` 之前） | `--help` 输出帮助并退出 `0`（`-h` 失败关闭退出 `255`）；`--lang`/`--color` 仅影响 `stderr` 与 `--help`；如需 `--policy` 或 `--dns-server` 请作为根标志置于 `ssh-compat` 之前 |
+| `-o` 生效组（32 项） | `HostName`、`Port`、`User`、`ProxyJump`、`AddressFamily`、`ConnectTimeout`、`ServerAliveInterval`、`ServerAliveCountMax`、`TCPKeepAlive`、`Ciphers`、`MACs`、`KexAlgorithms`、`HostKeyAlgorithms`、`IdentityFile`、`CertificateFile`、`IdentityAgent`、`PubkeyAuthentication`、`PasswordAuthentication`、`KbdInteractiveAuthentication`、`ChallengeResponseAuthentication`、`IdentitiesOnly`、`PreferredAuthentications`、`BatchMode`、`StrictHostKeyChecking`、`UserKnownHostsFile`、`GlobalKnownHostsFile`、`HashKnownHosts`、`VerifyHostKeyDNS`、`SendEnv`、`SetEnv`、`ControlPath`、`StdinNull` | 按左到右首次生效语义合入连接策略，保留原始引号（如 `IdentityFile="/tmp/my key"`） |
+| `-o` 安全锁组（14 项） | `ForwardX11=no\|false`、`ForwardX11Trusted=no\|false`、`ForwardAgent=no\|false`、`PermitLocalCommand=no\|false`、`RequestTTY=no\|false`、`ControlMaster=no\|false`、`Tunnel=no\|false`、`ForkAfterAuthentication=no\|false`、`GatewayPorts=no\|false`、`ClearAllForwardings=yes\|true`、`RemoteCommand=none`、`ProxyCommand=none`、`EscapeChar=none`、`SessionType=default\|subsystem` | 仅接受上述安全取值，其他任何取值均立即退出 `255`；每条 `-o` 独立先检后合入，前置安全项不会遮蔽后置危险项 |
+| `-o` 兼容空操作组（11 项） | `Protocol=2`、`Compression=yes\|no\|true\|false`、`CheckHostIP=yes\|no\|true\|false`、`UpdateHostKeys=yes\|no\|ask\|true\|false`、`ConnectionAttempts=1..100`、`NumberOfPasswordPrompts=0..100`、`GSSAPIAuthentication=no\|false`、`VisualHostKey=no\|false`、`ControlPersist=no\|false\|0`、`ProxyUseFdpass=no\|false`、`LogLevel=quiet\|fatal\|error\|info\|verbose\|debug\|debug1\|debug2\|debug3` | 严格校验语法与取值范围；首个 `LogLevel` 在未指定 `-v`/`-q` 时映射至 `stderr` 诊断级别 |
+| 显式拒绝 / 失败关闭（退出 `255`） | `-A` / `-o ForwardAgent=yes`（及任意非 `no`/`false` 值）、`-X`/`-Y` / `-o ForwardX11=yes`、`-o ProxyCommand=<非 none>`、端口与通道转发（`-L`/`-R`/`-D`/`-W`/`-w`/`-g`）、`-t`（PTY）、`-f`/`-M`/`-O`（后台与主控）、`-N`/`-e`/`-b`/`-B`/`-E`/`-I`/`-P`/`-Q`/`-V`/`-K`/`-y`/`-1`/`-2`/`-h`、`--json`（含全局 `xops --json ssh-compat`）、缺失远端命令（无交互 Shell 回落）、以 `-` 开头的主机名，以及高危或未知 `-o` 选项（如 `LocalCommand`、`*Forward`、`KnownHostsCommand`、`Include`、`Match`、`Canonicalize*`、`PKCS11Provider`、`SecurityKeyProvider` 等） | 统一写 `stderr` 并以退出码 `255` 失败关闭 |
+
+### 运行期注意事项与跨平台边界
+
+- **托管节点 `ProxyJump` / `ProxyCommand` 保持生效**：CLI 侧 `-o ProxyCommand=<非 none>` 会被失败关闭拒绝，但传输安全锁刻意保留 `~/.xops/config.yaml` 中受管节点或模板配置的 `ProxyJump` 与 `ProxyCommand`，同时锁定 PTY、转发、`RemoteCommand` 与 `ControlMaster=no`，防止配置文件意外劫持二进制通道。
+- **未初始化配置与退出码**：缺失 `~/.xops/config.yaml` 时仍需先执行 `xops init`，但错误统一写至 `stderr` 并退出 `255`（符合 OpenSSH 传输约定）。远端进程退出码（`0..254`）与 POSIX 信号终止（`128+N`）原样透传；Unix 收到未被忽略（非 `nohup`）的 `SIGHUP` 时会优雅取消传输上下文并退出 `255`。
+- **传统 `scp -O` 的非 UTF-8 远端路径限制**：XOps 要求远端命令行文本为合法 UTF-8（拒绝非法 UTF-8 字节序列与 NUL 字节）。若远端存在非 UTF-8 编码文件名，传统 `scp -O -S` 会拒绝该远端命令；请改用基于 SFTP 的传输（`xops scp`、`xops sftp` 或默认 SFTP 模式的 `scp -S`），或在 UTF-8 路径下使用 `rsync`。
+- **Windows 控制终端（`CONIN$`/`CONOUT$`）交互解锁与 `BatchMode=yes`**：当 `rsync`/`git` 通过管道重定向 `stdin`/`stdout` 调用 `xops ssh-compat` 时，若需要解锁离线 Vault、输入登录密码或确认未知主机密钥，Unix 会回退至 `/dev/tty`，Windows 会自动打开当前控制终端的 `CONIN$`/`CONOUT$` 进行交互，避免污染管道数据流。若传入 `-o BatchMode=yes` 或运行在无控制终端环境（CI/后台服务），将禁止任何交互弹窗并以退出码 `255` 失败关闭（无头自动化请提前执行 `xops creds unlock` 启用 Vault Agent 或改用 `key_file` 解锁）。
 
 ## 相关文档
 

@@ -1,6 +1,6 @@
 # CLI 命令参考
 
-本页汇总 XOps 全部 21 个顶层命令、别名、核心标志、退出码、`--json` 错误信封与环境变量。当前已安装二进制的精确参数请以 `xops <command> --help` 或 `xops help <command>` 为准。
+本页汇总 XOps 全部 22 个顶层命令、别名、核心标志、退出码、`--json` 错误信封与环境变量。当前已安装二进制的精确参数请以 `xops <command> --help` 或 `xops help <command>` 为准。
 
 ## 全局选项
 
@@ -8,12 +8,12 @@
 
 | 选项 | 说明 |
 | --- | --- |
-| `--lang <en\|zh>` | 指定本次运行的界面语言（前置/后置均可，末次生效，不写入配置，`--help`/`version` 不触盘）；在 `--` 以及 `ssh`/`exec` 首个远端命令词处停止扫描，远端参数原样透传；非法或缺值返回退出码 `2` |
-| `--color <auto\|always\|never>` | 控制本次运行的 ANSI 色彩输出（前置/后置均可，末次生效，不写入配置，`--help`/`version` 不触盘，与 `XOPS_COLOR` 及标准色彩环境变量按优先级共同生效）；在 `--` 以及 `ssh`/`exec` 首个远端命令词处停止扫描，远端 `--color` 等参数原样透传；非法或缺值返回退出码 `2` |
-| `--json[=true\|1\|yes\|false\|0\|no]` | 在 `stdout` 输出规范确定性 JSON；自动禁用 `/dev/tty` 审批弹窗（需审批时立即返回 `approval_required`）；`exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` 自动附带对齐审计日志的 `operation_id`/`trace_id`；交互式 `tui`、交互式 `ssh`、`exec -t`/`--repl`、交互式 `sftp <target>` 以及本机二进制流命令 `rz`/`sz` 拒绝 `--json` |
-| `--policy <profile>` | 安全策略档：`direct_operator`（CLI 默认）\| `strict_operator`（别名 `strict`）\| `strict_agent`（MCP 默认；CLI 下遇 `--json` 或非 TTY `stdin` 绝不打开 `/dev/tty`）；`help`、`version`、`upgrade`、`rz` 与 `sz` 不接受该标志；详见 `xops help policy` |
-| `--dns-server <spec,...>` | 覆写自定义 DNS 服务器（支持 UDP/TCP/`tls://`/`https://`，优先于 `XOPS_DNS_SERVERS` 与 `config.yaml` `dns:`）；`help`、`version`、`upgrade`、`rz` 与 `sz` 不接受该标志 |
-| `-h` / `--help` | 显示根帮助或子命令帮助（不初始化引擎、不触盘）；独立 `-h` 不可与其他短标志混写（如 `-vh`/`-hl` 报退出码 `2`），`--help` 不接受 `=value` |
+| `--lang <en\|zh>` | 指定本次运行的界面语言（前置/后置均可，末次生效，不写入配置，`--help`/`version` 不触盘）；在 `--`、`ssh`/`exec` 首个远端命令词以及 `ssh-compat` 首个位置目标主机处停止扫描，远端参数原样透传；非法或缺值返回退出码 `2` |
+| `--color <auto\|always\|never>` | 控制本次运行的 ANSI 色彩输出（前置/后置均可，末次生效，不写入配置，`--help`/`version` 不触盘，与 `XOPS_COLOR` 及标准色彩环境变量按优先级共同生效）；在 `--`、`ssh`/`exec` 首个远端命令词以及 `ssh-compat` 首个位置目标主机处停止扫描，远端 `--color` 等参数原样透传；非法或缺值返回退出码 `2` |
+| `--json[=true\|1\|yes\|false\|0\|no]` | 在 `stdout` 输出规范确定性 JSON；自动禁用 `/dev/tty` 审批弹窗（需审批时立即返回 `approval_required`）；`exec`/`scp`/`sftp`/`zmodem send\|recv`/`playbook run` 自动附带对齐审计日志的 `operation_id`/`trace_id`；交互式 `tui`、交互式 `ssh`、`exec -t`/`--repl`、交互式 `sftp <target>`、本机二进制流命令 `rz`/`sz` 以及 `ssh-compat`（写 `stderr` 退出 `255`）拒绝 `--json` |
+| `--policy <profile>` | 安全策略档：`direct_operator`（CLI 默认）\| `strict_operator`（别名 `strict`）\| `strict_agent`（MCP 默认；CLI 下遇 `--json` 或非 TTY `stdin` 绝不打开 `/dev/tty`）；`help`、`version`、`upgrade`、`rz`、`sz` 与 `ssh-compat` 子命令参数内不接受该标志（`ssh-compat` 如需指定请作为根标志置于其前）；详见 `xops help policy` |
+| `--dns-server <spec,...>` | 覆写自定义 DNS 服务器（支持 UDP/TCP/`tls://`/`https://`，优先于 `XOPS_DNS_SERVERS` 与 `config.yaml` `dns:`）；`help`、`version`、`upgrade`、`rz`、`sz` 与 `ssh-compat` 子命令参数内不接受该标志（`ssh-compat` 如需指定请作为根标志置于其前） |
+| `-h` / `--help` | 显示根帮助或子命令帮助（不初始化引擎、不触盘）；独立 `-h` 不可与其他短标志混写（如 `-vh`/`-hl` 报退出码 `2`），`--help` 不接受 `=value`（`ssh-compat` 仅接受 `--help`，`-h` 失败关闭退出 `255`） |
 | `-V` / `--version` | 输出构建版本元信息（**仅作为独立根命令选项使用**，可搭配 `--lang`/`--color`/`--json`，不可写在其他子命令前，根级 `--` 之后不触发快捷路由） |
 
 ### 统一参数解析规则
@@ -28,6 +28,7 @@
 | 命令 | 别名 | 说明 |
 | --- | --- | --- |
 | [`ssh`](#ssh、tunnel、mux) | — | 交互式登录（显式提权、`--remember`/`--no-remember`）、执行单条命令、端口/TUN 转发或 `-M/-S/-O/-f` 连接复用 |
+| [`ssh-compat`](#ssh-compat) | — | 面向 `rsync`、`git`（`GIT_SSH_COMMAND`）、`sshfs` 与 `scp -S` / `sftp -S` 包装脚本的 OpenSSH 非交互原始传输适配器（原生支持 `-G`，拒绝 `--json` 与交互式 Shell；见 [使用指南](../guide/ssh#_5-openssh-外部工具传输集成-xops-ssh-compat)） |
 | [`exec`](#exec) | — | 单目标或批量并发命令、`--argv` 安全传参、显式提权、`--shell`/`--edit`/`--prompt` 脚本、`--repl` 交互循环与 `--stdin` 批量广播 |
 | [`scp`](#scp-与-sftp) | — | 并行分片可续传传输（单目标上传/下载、批量多目标上传、双远端流式直转） |
 | [`sftp`](#scp-与-sftp) | — | 常驻交互式 SFTP Shell（含类 Zsh 历史搜索、Tab 补全与多级 Glob）或 15 项单步原子远端文件子命令 |
@@ -76,6 +77,22 @@ xops mux start|check|status|info|conninfo|channels|forward|cancel|exit|stop|prox
   # mux start <target> 前台常驻（适合 systemd/容器）；mux start -f / --daemon 后台脱离；daemon 为内部前台无交互入口
   # 套接字路径上限：Linux/Windows 107 字节，macOS/FreeBSD 103 字节
 ```
+
+### `ssh-compat`
+
+```text
+xops ssh-compat [OpenSSH选项] [--] [user@]host <命令 [参数...]>
+xops ssh-compat [OpenSSH选项] -s [--] [user@]host <子系统名>
+xops ssh-compat [OpenSSH选项] -G [--] [user@]host
+  支持标志: -p <port>  -l <user>  -i <file> (可重复)  -J <hops> (仅单次)  -o <Key=Val|Key Val> (可重复，4 类白名单)
+            -c <ciphers>  -m <macs>  -S <path|none> (仅被动复用)  -F <none|/dev/null|NUL>
+            -s  -G  -T  -4 / -6  -n  -v (-vv/-vvv) / -q  -x  -a  -k  -C
+            --lang <zh|en>  --color <auto|always|never>  --help
+  失败关闭: 交互式 Shell 回落、-t、-A/-X/-Y/-L/-R/-D/-w/-W/-g、-M/-O/-f/-N/-e/-h、其他 -F <path>、--json 及未知标志/选项均写 stderr 并退出 255
+  行为边界: 首个位置目标主机处停止解析选项；强制原始流（DialectRaw、无 4 MiB 输出上限、无 PTY/ZMODEM/自动记忆）；保留 config.yaml 托管节点的 ProxyJump/ProxyCommand
+```
+
+完整示例（`rsync`、`GIT_SSH_COMMAND`、2 行 `scp -S` / `scp -O -S` / `sftp -S` 包装脚本）与 4 类 `-o` 选项明细见 [OpenSSH 外部工具传输集成（`xops ssh-compat`）](../guide/ssh#_5-openssh-外部工具传输集成-xops-ssh-compat)。
 
 ### `exec`
 
@@ -341,11 +358,11 @@ xops self-update ...   # upgrade 别名；仅接受 --lang/--color/--json/-h/--h
 | 退出码 | 含义 |
 | --- | --- |
 | `0` | 成功退出 |
-| `1` | 通用运行期错误、未初始化配置（`not_configured`）、诊断不健康、资产/凭据错误、关闭清理失败、受包管理器托管时的非 `--check` `upgrade`，或批量 `exec` 中有任一节点失败/未启动/未知 |
+| `1` | 通用运行期错误、未初始化配置（`not_configured`；`ssh-compat` 例外，返回 `255`）、诊断不健康、资产/凭据错误、关闭清理失败、受包管理器托管时的非 `--check` `upgrade`，或批量 `exec` 中有任一节点失败/未启动/未知 |
 | `2` | 命令行子命令、标志或参数语法错误（含 `upgrade` 非法 `--version` / `--repo` 语法） |
-| `1..254` | 单目标 `ssh` / `exec` 直接透传的远端进程非零退出码 |
+| `1..254` | 单目标 `ssh` / `ssh-compat` / `exec` 直接透传的远端进程非零退出码 |
 | `128 + N` | 远端进程被 POSIX 信号终止（如 `137` = `SIGKILL`、`143` = `SIGTERM`），或用户取消/中断（`130` = `SIGINT`，含人类文本模式 `Ctrl-C` 以及执行前 `--edit`/`--prompt` 取消（即使开启 `--json`，`error_code: "interaction_canceled"`）；`tunnel` / `mux start` 优雅停机返回 `0`） |
-| `255` | SSH 建连/认证失败、主机密钥拦截、安全策略/审批拒绝、远端未启动（`not_started`）、终态未知（`unknown`）或审计后置写失败 |
+| `255` | SSH 建连/认证失败、主机密钥拦截、安全策略/审批拒绝、远端未启动（`not_started`）、终态未知（`unknown`）、审计后置写失败，以及 `ssh-compat` 参数/选项拒绝与缺失配置错误 |
 
 ## 统一 `--json` 错误信封
 
