@@ -24,6 +24,8 @@ func lookupHelpTopic(loc *i18n.Localizer, topic string) (string, bool) {
 	switch topic {
 	case "ssh":
 		return cmdssh.SSHHelpText(eff), true
+	case "ssh-compat":
+		return cmdssh.SSHCompatHelpText(eff), true
 	case "exec":
 		return cmdssh.ExecHelpText(eff), true
 	case "tunnel", "forward":

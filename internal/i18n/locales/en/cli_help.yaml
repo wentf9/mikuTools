@@ -1,5 +1,5 @@
 # XOps v2 Canonical English Message Catalog (cli_help)
-# Full help documentation for all 21 v2 CLI commands, including --lang <zh|en> and --color <auto|always|never>.
+# Full help documentation for all 22 v2 CLI commands, including --lang <zh|en> and --color <auto|always|never>.
 
 cli.help.root: |
   XOps — Cross-platform SSH operations, file transfer, and safe automation CLI
@@ -9,6 +9,7 @@ cli.help.root: |
 
   Daily Remote Ops:
     ssh           Interactive login, remote command execution, or OpenSSH forwards/mux
+    ssh-compat    OpenSSH non-interactive raw transport adapter (for rsync, git, scp -S / sftp -S)
     exec          Run a command or script across one or more target nodes in parallel
     scp           Parallel resumable file and directory transfer (batch upload & dual-remote relay)
     sftp          Launch interactive SFTP shell or run single-step remote file read/write/patch

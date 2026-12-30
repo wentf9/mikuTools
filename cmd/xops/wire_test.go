@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
+	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
 	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/domain/security"
@@ -27,6 +29,8 @@ import (
 	"github.com/wentf9/xops-cli/internal/host/store"
 	"github.com/wentf9/xops-cli/internal/host/sys"
 	"github.com/wentf9/xops-cli/internal/host/vault/offline"
+	"github.com/wentf9/xops-cli/internal/i18n"
+	"github.com/wentf9/xops-cli/internal/termstyle"
 )
 
 func setupIsolatedRootEnv(t *testing.T) (homeDir, xopsHome pathalg.LocalDir) {
@@ -705,5 +709,119 @@ func assertMixedOfflineKeychainRequiresExplicitStore(t *testing.T, xopsHome path
 	if mixedWired.Control != nil || !mixedWired.RequireExplicitStore {
 		t.Fatalf("offline 为非可控 os_keychain 且旁挂离线库时应置 RequireExplicitStore=true: ctrl=%v reqExplicit=%v",
 			mixedWired.Control != nil, mixedWired.RequireExplicitStore)
+	}
+}
+
+func TestWireRuntime_DisableAutoRememberAndForceTTYBlocked(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	setupInitializedRootEnv(t)
+	ctx := context.Background()
+
+	cat, err := i18n.LoadCatalog()
+	if err != nil {
+		t.Fatalf("LoadCatalog: %v", err)
+	}
+
+	var stderr bytes.Buffer
+	rtDisabled, err := wireRuntimeWith(ctx, cli.EngineInitOptions{
+		DisableAutoRemember: true,
+	}, runtimeModeCLI, strings.NewReader(""), io.Discard, runtimeWireExtra{
+		stderr: &stderr,
+		loc:    cat.For(domi18n.LocaleEn),
+	})
+	if err != nil {
+		t.Fatalf("wireRuntimeWith(DisableAutoRemember): %v", err)
+	}
+	defer func() {
+		if cErr := rtDisabled.Close(ctx); cErr != nil {
+			t.Errorf("rtDisabled.Close: %v", cErr)
+		}
+	}()
+	if rtDisabled.engineCfg.Storage.RememberPrompted != engine.RememberNever {
+		t.Fatalf("DisableAutoRemember=true must set RememberPrompted=RememberNever, got=%v", rtDisabled.engineCfg.Storage.RememberPrompted)
+	}
+	if rtDisabled.engineCfg.Storage.OnRememberNotice != nil {
+		t.Fatal("DisableAutoRemember=true must suppress OnRememberNotice")
+	}
+
+	rtBlocked, err := wireRuntimeWith(ctx, cli.EngineInitOptions{
+		ForceTTYBlocked: true,
+	}, runtimeModeCLI, strings.NewReader(""), io.Discard, runtimeWireExtra{
+		stderr: &stderr,
+		loc:    cat.For(domi18n.LocaleEn),
+	})
+	if err != nil {
+		t.Fatalf("wireRuntimeWith(ForceTTYBlocked): %v", err)
+	}
+	defer func() {
+		if cErr := rtBlocked.Close(ctx); cErr != nil {
+			t.Errorf("rtBlocked.Close: %v", cErr)
+		}
+	}()
+	if rtBlocked.interaction == nil || rtBlocked.interaction.CanInteract() || rtBlocked.interaction.CanApprove() {
+		t.Fatalf("ForceTTYBlocked=true must block TTY interaction and approval: ui=%v", rtBlocked.interaction)
+	}
+	if rtBlocked.engineCfg.Storage.RememberPrompted != engine.RememberNever {
+		t.Fatalf("ForceTTYBlocked=true must set RememberPrompted=RememberNever, got=%v", rtBlocked.engineCfg.Storage.RememberPrompted)
+	}
+
+	h, err := wireEngineWithColor(ctx, cli.EngineInitOptions{
+		DisableAutoRemember: true,
+	}, strings.NewReader(""), io.Discard, &stderr, cat, domi18n.LocaleEn, termstyle.HostCaps{})
+	if err != nil {
+		t.Fatalf("wireEngineWithColor(DisableAutoRemember): %v", err)
+	}
+	defer func() {
+		if cErr := h.Close(ctx); cErr != nil {
+			t.Errorf("h.Close: %v", cErr)
+		}
+	}()
+	if h.InteractiveRememberActive {
+		t.Fatal("wireEngineWithColor(DisableAutoRemember=true) must keep InteractiveRememberActive=false")
+	}
+}
+
+func TestSSHCompat_RealWireDumpConfigAndMissingConfigExit255(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	_, xopsHome := setupIsolatedRootEnv(t)
+	ctx := context.Background()
+
+	// 1. Missing config.yaml must exit 255 (never 1) with stderr-only diagnostic.
+	for _, args := range [][]string{
+		{"ssh-compat", "prod", "id"},
+		{"ssh-compat", "-G", "prod"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := runProcessWithContext(ctx, args, strings.NewReader(""), &stdout, &stderr)
+		if code != 255 || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Fatalf("missing config args=%v expected exit 255 stderr-only: code=%d stdout=%q stderr=%q",
+				args, code, stdout.String(), stderr.String())
+		}
+	}
+
+	// 2. Initialized config.yaml: -G resolves unresolvable private host with AllowDNSResolve=false and exits 0.
+	writeMinimalTestConfigYAML(t, xopsHome)
+	var stdout, stderr bytes.Buffer
+	code := runProcessWithContext(ctx, []string{
+		"ssh-compat", "-G", "-o", "SendEnv=GIT_PROTOCOL", "-p", "2222", "alice@private.internal.invalid",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if code != 0 || stderr.Len() != 0 {
+		t.Fatalf("ssh-compat -G failed: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"hostname private.internal.invalid\n",
+		"port 2222\n",
+		"user alice\n",
+		"sendenv GIT_PROTOCOL\n",
+		"requesttty no\n",
+		"forwardx11 no\n",
+		"forwardagent no\n",
+		"controlmaster no\n",
+		"clearallforwardings yes\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("ssh-compat -G stdout missing %q:\n%s", want, out)
+		}
 	}
 }

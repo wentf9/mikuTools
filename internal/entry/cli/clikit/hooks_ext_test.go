@@ -3,6 +3,7 @@ package clikit_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -68,4 +69,142 @@ func TestRuntime_WithEngine_ScopesLegacyConfigHintPathAndRestores(t *testing.T) 
 	if rt.LegacyConfigHintPath != "/orig/xops_config.yaml" {
 		t.Fatalf("WithEngine 退出后未复原原有 LegacyConfigHintPath: got=%q", rt.LegacyConfigHintPath)
 	}
+}
+
+func TestRuntime_WithEngineExactFailCode_AllFourFailurePaths(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	t.Run("not_configured_returns_exact_fail_code", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		var seenOpts clikit.EngineInitOptions
+		rt := &clikit.Runtime{
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			ShutdownTimeout: time.Second,
+			EngineFactory: func(_ context.Context, opts clikit.EngineInitOptions) (clikit.EngineHandle, error) {
+				seenOpts = opts
+				return clikit.EngineHandle{}, clikit.ErrNotConfigured
+			},
+		}
+		code := rt.WithEngineExactFailCode(context.Background(), clikit.EngineInitOptions{
+			JSONOut:             true,
+			DisableAutoRemember: true,
+			ForceTTYBlocked:     true,
+		}, clikit.ExitSSHError, func(clikit.EngineClients) int {
+			t.Fatal("callback must not execute on ErrNotConfigured")
+			return clikit.ExitOK
+		})
+		if code != clikit.ExitSSHError {
+			t.Fatalf("ErrNotConfigured exit code = %d, want %d", code, clikit.ExitSSHError)
+		}
+		if stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Fatalf("expected stderr-only diagnostic: stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		if seenOpts.JSONOut || !seenOpts.DisableAutoRemember || !seenOpts.ForceTTYBlocked {
+			t.Fatalf("EngineInitOptions mismatch: %+v", seenOpts)
+		}
+	})
+
+	t.Run("empty_clients_returns_exact_fail_code_and_closes_handle", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		closed := false
+		rt := &clikit.Runtime{
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			ShutdownTimeout: time.Second,
+			EngineFactory: func(context.Context, clikit.EngineInitOptions) (clikit.EngineHandle, error) {
+				return clikit.EngineHandle{
+					Close: func(context.Context) error {
+						closed = true
+						return nil
+					},
+				}, nil
+			},
+		}
+		code := rt.WithEngineExactFailCode(context.Background(), clikit.EngineInitOptions{}, clikit.ExitSSHError, func(clikit.EngineClients) int {
+			t.Fatal("callback must not execute when clients are empty")
+			return clikit.ExitOK
+		})
+		if code != clikit.ExitSSHError || !closed || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Fatalf("empty clients path mismatch: code=%d closed=%v stdout=%q stderr=%q", code, closed, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("factory_error_returns_exact_fail_code", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		rt := &clikit.Runtime{
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			ShutdownTimeout: time.Second,
+			EngineFactory: func(context.Context, clikit.EngineInitOptions) (clikit.EngineHandle, error) {
+				return clikit.EngineHandle{}, engine.ErrAuthFailed
+			},
+		}
+		code := rt.WithEngineExactFailCode(context.Background(), clikit.EngineInitOptions{}, clikit.ExitSSHError, func(clikit.EngineClients) int {
+			t.Fatal("callback must not execute on factory error")
+			return clikit.ExitOK
+		})
+		if code != clikit.ExitSSHError || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Fatalf("factory error path mismatch: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("close_error_returns_exact_fail_code_and_preserves_nonzero_cb_code", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		rt := &clikit.Runtime{
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			ShutdownTimeout: time.Second,
+			EngineFactory: func(context.Context, clikit.EngineInitOptions) (clikit.EngineHandle, error) {
+				return clikit.EngineHandle{
+					Session: noopRunner{},
+					Close: func(context.Context) error {
+						return errors.New("close boom")
+					},
+				}, nil
+			},
+		}
+		code := rt.WithEngineExactFailCode(context.Background(), clikit.EngineInitOptions{}, clikit.ExitSSHError, func(clikit.EngineClients) int {
+			return clikit.ExitOK
+		})
+		if code != clikit.ExitSSHError || stdout.Len() != 0 || !strings.Contains(stderr.String(), "close boom") {
+			t.Fatalf("close error on ExitOK mismatch: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		codeNonZero := rt.WithEngineExactFailCode(context.Background(), clikit.EngineInitOptions{}, clikit.ExitSSHError, func(clikit.EngineClients) int {
+			return 42
+		})
+		if codeNonZero != 42 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "close boom") {
+			t.Fatalf("close error on nonzero callback mismatch: code=%d stdout=%q stderr=%q", codeNonZero, stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("canceled_context_returns_exact_fail_code_without_factory_call", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		called := false
+		rt := &clikit.Runtime{
+			Stdin:           strings.NewReader(""),
+			Stdout:          &stdout,
+			Stderr:          &stderr,
+			ShutdownTimeout: time.Second,
+			EngineFactory: func(context.Context, clikit.EngineInitOptions) (clikit.EngineHandle, error) {
+				called = true
+				return clikit.EngineHandle{}, nil
+			},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		code := rt.WithEngineExactFailCode(ctx, clikit.EngineInitOptions{}, clikit.ExitSSHError, func(clikit.EngineClients) int {
+			return clikit.ExitOK
+		})
+		if code != clikit.ExitSSHError || called || stdout.Len() != 0 || stderr.Len() == 0 {
+			t.Fatalf("canceled ctx path mismatch: code=%d called=%v stdout=%q stderr=%q", code, called, stdout.String(), stderr.String())
+		}
+	})
 }

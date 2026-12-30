@@ -10,8 +10,11 @@ import (
 
 	"go.uber.org/goleak"
 
+	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
 	"github.com/wentf9/xops-cli/core/engine"
 	"github.com/wentf9/xops-cli/internal/entry/cli"
+	"github.com/wentf9/xops-cli/internal/i18n"
+	"github.com/wentf9/xops-cli/internal/termstyle"
 )
 
 func TestWireRuntime_TTYBlockingForJSONAndStrictAgentNonTTY(t *testing.T) {
@@ -85,6 +88,13 @@ func TestWireRuntime_TTYBlockingForJSONAndStrictAgentNonTTY(t *testing.T) {
 			stdout:         slave,
 			wantCanApprove: true,
 		},
+		{
+			name:           "force_tty_blocked_on_tty_blocks_tty",
+			opts:           cli.EngineInitOptions{PolicyProfile: engine.PolicyProfileDirectOperator, ForceTTYBlocked: true},
+			stdin:          slave,
+			stdout:         slave,
+			wantCanApprove: false,
+		},
 	}
 
 	ctx := context.Background()
@@ -93,6 +103,51 @@ func TestWireRuntime_TTYBlockingForJSONAndStrictAgentNonTTY(t *testing.T) {
 			assertWireTTYBlockCase(t, ctx, tc.opts, tc.stdin, tc.stdout, tc.wantCanApprove)
 		})
 	}
+
+	t.Run("disable_auto_remember_on_tty_keeps_interaction_but_disables_remember", func(t *testing.T) {
+		cat, cErr := i18n.LoadCatalog()
+		if cErr != nil {
+			t.Fatalf("LoadCatalog: %v", cErr)
+		}
+		rt, wErr := wireRuntimeWith(ctx, cli.EngineInitOptions{
+			PolicyProfile:       engine.PolicyProfileDirectOperator,
+			DisableAutoRemember: true,
+		}, runtimeModeCLI, slave, slave, runtimeWireExtra{
+			stderr: slave,
+			loc:    cat.For(domi18n.LocaleEn),
+		})
+		if wErr != nil {
+			t.Fatalf("wireRuntimeWith: %v", wErr)
+		}
+		defer func() {
+			if cErr := rt.Close(ctx); cErr != nil {
+				t.Errorf("rt.Close: %v", cErr)
+			}
+		}()
+		if !rt.interaction.CanInteract() || !rt.interaction.CanApprove() {
+			t.Fatal("DisableAutoRemember=true alone must keep interactive TTY unlock/approval available")
+		}
+		if rt.engineCfg.Storage.RememberPrompted != engine.RememberNever || rt.engineCfg.Storage.OnRememberNotice != nil {
+			t.Fatalf("DisableAutoRemember=true must suppress remember prompt and notice: mode=%v notice=%v",
+				rt.engineCfg.Storage.RememberPrompted, rt.engineCfg.Storage.OnRememberNotice != nil)
+		}
+
+		h, hErr := wireEngineWithColor(ctx, cli.EngineInitOptions{
+			PolicyProfile:       engine.PolicyProfileDirectOperator,
+			DisableAutoRemember: true,
+		}, slave, slave, slave, cat, domi18n.LocaleEn, termstyle.HostCaps{})
+		if hErr != nil {
+			t.Fatalf("wireEngineWithColor: %v", hErr)
+		}
+		defer func() {
+			if cErr := h.Close(ctx); cErr != nil {
+				t.Errorf("h.Close: %v", cErr)
+			}
+		}()
+		if h.InteractiveRememberActive {
+			t.Fatal("wireEngineWithColor(DisableAutoRemember=true) on real TTY must set InteractiveRememberActive=false")
+		}
+	})
 }
 
 func assertWireTTYBlockCase(

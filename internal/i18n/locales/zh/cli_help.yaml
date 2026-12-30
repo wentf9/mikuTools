@@ -1,5 +1,5 @@
 # XOps v2 简体中文国际化词库（cli_help）
-# 全部 21 个 v2 CLI 命令的完整简体中文帮助文档（含 --lang <zh|en> 与 --color <auto|always|never>）。
+# 全部 22 个 v2 CLI 命令的完整简体中文帮助文档（含 --lang <zh|en> 与 --color <auto|always|never>）。
 
 cli.help.root: |
   XOps — 跨平台 SSH 运维、文件传输与安全自动化命令行工具
@@ -9,6 +9,7 @@ cli.help.root: |
 
   日常远程操作：
     ssh           交互登录远端主机、执行单条命令或建立 OpenSSH 转发/复用
+    ssh-compat    OpenSSH 非交互原始传输适配器（供 rsync、git、scp -S / sftp -S 调用）
     exec          在单台或多台节点上并发执行命令或脚本
     scp           并行断点续传文件与目录（支持批量上传与双远端直转）
     sftp          启动交互式 SFTP Shell 或执行单步远端文件读写/修补

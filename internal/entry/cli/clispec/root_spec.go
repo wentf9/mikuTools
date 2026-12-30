@@ -15,6 +15,7 @@ func Root() cliflag.CommandSpec {
 		Upgrade(),
 		Init(),
 		SSH(),
+		SSHCompat(),
 		Exec(),
 		Tunnel(),
 		Mux(),

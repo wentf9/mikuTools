@@ -14,13 +14,15 @@ import (
 )
 
 type EngineInitOptions struct {
-	DNSServers     []string
-	PolicyProfile  engine.PolicyProfile
-	Locale         domi18n.Locale
-	DiagnosticSink engine.DiagnosticSink
-	Quiet          bool
-	JSONOut        bool
-	ColorMode      termstyle.Mode
+	DNSServers          []string
+	PolicyProfile       engine.PolicyProfile
+	Locale              domi18n.Locale
+	DiagnosticSink      engine.DiagnosticSink
+	Quiet               bool
+	JSONOut             bool
+	ColorMode           termstyle.Mode
+	DisableAutoRemember bool
+	ForceTTYBlocked     bool
 }
 
 type EngineHandle struct {

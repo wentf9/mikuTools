@@ -105,9 +105,10 @@ func wireEngineWithColor(
 ) (cli.EngineHandle, error) {
 	loc := resolveLocalizer(catalog, opts.Locale, defaultLocale)
 	rt, err := wireRuntimeWith(ctx, opts, runtimeModeCLI, stdin, stdout, runtimeWireExtra{
-		stderr:    stderr,
-		loc:       loc,
-		hostColor: hostColor,
+		stderr:              stderr,
+		loc:                 loc,
+		disableAutoRemember: opts.DisableAutoRemember,
+		hostColor:           hostColor,
 	})
 	if err != nil {
 		return cli.EngineHandle{}, err
@@ -116,7 +117,7 @@ func wireEngineWithColor(
 	h.Close = rt.Close
 	h.BindPromptPause = buildPromptPauseBinder(rt.interaction)
 	h.StreamTTYCols = sys.StreamTTYCols
-	h.InteractiveRememberActive = !opts.JSONOut && !opts.Quiet && isInteractiveRememberTTY(stdin, stdout, stderr, rt.interaction)
+	h.InteractiveRememberActive = !opts.DisableAutoRemember && !opts.JSONOut && !opts.Quiet && isInteractiveRememberTTY(stdin, stdout, stderr, rt.interaction)
 	return h, nil
 }
 
@@ -219,8 +220,9 @@ func wireRuntimeWith(
 	if err != nil {
 		return nil, err
 	}
+	disableAutoRemember := extra.disableAutoRemember || opts.DisableAutoRemember
 	if mode == runtimeModeCLI {
-		configureCLIInteractionPolicy(&engCfg, extras.interaction, opts, stdin, stdout, extra.stderr, extra.disableAutoRemember)
+		configureCLIInteractionPolicy(&engCfg, extras.interaction, opts, stdin, stdout, extra.stderr, disableAutoRemember)
 		if extras.interaction != nil {
 			extras.interaction.SetColorPolicy(termstyle.Policy{
 				Mode:    opts.ColorMode,
@@ -242,7 +244,7 @@ func wireRuntimeWith(
 		extra.stderr,
 		noticeLoc,
 		stderrStyle,
-		extra.disableAutoRemember || opts.JSONOut || opts.Quiet || mode != runtimeModeCLI,
+		disableAutoRemember || opts.JSONOut || opts.Quiet || mode != runtimeModeCLI,
 	)
 
 	eng, err := engine.New(engCfg)
@@ -277,7 +279,7 @@ func configureCLIInteractionPolicy(
 	stdout, stderr io.Writer,
 	disableAutoRemember bool,
 ) {
-	ttyBlocked := opts.JSONOut || (cfg.Security.Profile == engine.PolicyProfileStrictAgent && !sys.IsStreamTTY(stdin))
+	ttyBlocked := opts.JSONOut || opts.ForceTTYBlocked || (cfg.Security.Profile == engine.PolicyProfileStrictAgent && !sys.IsStreamTTY(stdin))
 	if ttyBlocked && ui != nil {
 		ui.SetTTYBlocked(true)
 	}

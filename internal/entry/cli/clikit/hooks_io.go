@@ -17,32 +17,70 @@ import (
 
 //xops:syncclosure
 func (r *Runtime) WithEngine(ctx context.Context, opts EngineInitOptions, failCode int, jsonOut bool, fn func(EngineClients) int) (exitCode int) {
+	return r.withEngine(ctx, opts, failCode, jsonOut, false, fn)
+}
+
+//xops:syncclosure
+func (r *Runtime) WithEngineExactFailCode(ctx context.Context, opts EngineInitOptions, failCode int, fn func(EngineClients) int) (exitCode int) {
+	opts.JSONOut = false
+	return r.withEngine(ctx, opts, failCode, false, true, fn)
+}
+
+//xops:syncclosure
+func (r *Runtime) withEngine(ctx context.Context, opts EngineInitOptions, failCode int, jsonOut, exactFailCode bool, fn func(EngineClients) int) (exitCode int) {
+	if r == nil {
+		return resolveExactFailCode(exactFailCode, failCode, ExitGeneral)
+	}
 	if err := ctx.Err(); err != nil {
 		return r.Fail(failCode, jsonOut, err)
+	}
+	if r.EngineFactory == nil {
+		return r.Fail(resolveExactFailCode(exactFailCode, failCode, ExitGeneral), jsonOut, i18n.EF(ErrInvalidConfig, i18n.KeyCLINilEngineFactory))
 	}
 	if jsonOut {
 		opts.JSONOut = true
 	}
 	handle, err := r.EngineFactory(ctx, opts)
 	if err != nil {
-		return r.Fail(EngineFactoryFailCode(err, failCode), jsonOut, err)
+		code := EngineFactoryFailCode(err, failCode)
+		if exactFailCode {
+			code = failCode
+		}
+		return r.Fail(code, jsonOut, err)
 	}
 	clients := handle.Clients()
 	if !clients.HasAny() {
 		if handle.Close != nil {
 			_ = r.closeHandle(ctx, handle)
 		}
-		return r.Fail(ExitGeneral, jsonOut, i18n.EF(ErrInvalidConfig, i18n.KeyCLINilSessionRunner))
+		return r.Fail(resolveExactFailCode(exactFailCode, failCode, ExitGeneral), jsonOut, i18n.EF(ErrInvalidConfig, i18n.KeyCLINilSessionRunner))
 	}
 	defer func() {
-		if closeErr := r.closeHandle(ctx, handle); closeErr != nil {
-			loc := r.Loc()
-			r.writeErrWithJSON(jsonOut, loc.T(i18n.KeyCLIShutdownFailed, i18n.BoundStr("err", loc.RenderError(closeErr))))
-			if exitCode == ExitOK {
-				exitCode = ExitGeneral
-			}
-		}
+		r.finalizeEngineClose(ctx, handle, jsonOut, exactFailCode, failCode, &exitCode)
 	}()
+	restore := r.bindEngineHandleRuntime(handle, opts, jsonOut)
+	defer restore()
+	return fn(clients)
+}
+
+func resolveExactFailCode(exact bool, failCode, fallback int) int {
+	if exact && failCode != ExitOK {
+		return failCode
+	}
+	return fallback
+}
+
+func (r *Runtime) finalizeEngineClose(ctx context.Context, handle EngineHandle, jsonOut, exactFailCode bool, failCode int, exitCode *int) {
+	if closeErr := r.closeHandle(ctx, handle); closeErr != nil {
+		loc := r.Loc()
+		r.writeErrWithJSON(jsonOut, loc.T(i18n.KeyCLIShutdownFailed, i18n.BoundStr("err", loc.RenderError(closeErr))))
+		if *exitCode == ExitOK {
+			*exitCode = resolveExactFailCode(exactFailCode, failCode, ExitGeneral)
+		}
+	}
+}
+
+func (r *Runtime) bindEngineHandleRuntime(handle EngineHandle, opts EngineInitOptions, jsonOut bool) func() {
 	effHint := r.effectiveLegacyConfigHint(handle)
 	if !jsonOut && !opts.Quiet && !r.SuppressLegacyHint && effHint != "" {
 		r.WriteWarn(r.Loc().T(i18n.KeyCLILegacyConfigHint, i18n.BoundStr("path", security.SanitizePromptText(effHint))))
@@ -59,13 +97,12 @@ func (r *Runtime) WithEngine(ctx context.Context, opts EngineInitOptions, failCo
 		r.streamTTYCols = handle.StreamTTYCols
 	}
 	r.interactiveRememberActive = handle.InteractiveRememberActive
-	defer func() {
+	return func() {
 		r.LegacyConfigHintPath = prevHint
 		r.bindPromptPause = prevBind
 		r.streamTTYCols = prevCols
 		r.interactiveRememberActive = prevRemember
-	}()
-	return fn(clients)
+	}
 }
 
 func EngineFactoryFailCode(err error, failCode int) int {

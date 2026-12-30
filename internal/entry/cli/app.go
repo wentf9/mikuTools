@@ -297,6 +297,8 @@ func (a *App) dispatchCommand(ctx context.Context, rt *clikit.Runtime, cmd strin
 		return cmdasset.RunInit(ctx, rt, subArgs)
 	case "ssh":
 		return cmdssh.RunSSH(ctx, rt, subArgs)
+	case "ssh-compat":
+		return cmdssh.RunSSHCompat(ctx, rt, subArgs)
 	case "exec":
 		return cmdssh.RunExec(ctx, rt, subArgs)
 	case "tunnel":

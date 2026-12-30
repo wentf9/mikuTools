@@ -17,6 +17,7 @@ func TestAllSpecsPassValidateSpecAndInvariants(t *testing.T) {
 		clispec.Upgrade(),
 		clispec.Init(),
 		clispec.SSH(),
+		clispec.SSHCompat(),
 		clispec.Exec(),
 		clispec.Tunnel(),
 		clispec.Mux(),
@@ -73,14 +74,14 @@ func assertTreeInvariants(t *testing.T, spec cliflag.CommandSpec, isOptionalChil
 
 func TestTopLevelAndSubcommandClosure(t *testing.T) {
 	root := clispec.Root()
-	if len(root.Subcommands) != 21 {
-		t.Fatalf("顶层规范命令数期望 21，实际=%d", len(root.Subcommands))
+	if len(root.Subcommands) != 22 {
+		t.Fatalf("顶层规范命令数期望 22，实际=%d", len(root.Subcommands))
 	}
 	assertWordMap(t, root, map[string]string{
 		"help": "help", "version": "version",
 		"upgrade": "upgrade", "self-update": "upgrade",
 		"init": "init",
-		"ssh":  "ssh", "exec": "exec",
+		"ssh":  "ssh", "ssh-compat": "ssh-compat", "exec": "exec",
 		"tunnel": "tunnel", "forward": "tunnel", "mux": "mux",
 		"scp": "scp", "sftp": "sftp",
 		"zmodem": "zmodem", "rz": "rz", "sz": "sz",
@@ -359,6 +360,8 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 		}
 	}
 
+	assertSSHCompatFlags(t)
+
 	execSpec := clispec.Exec()
 	if execSpec.StopPolicy != cliflag.StopExecAware {
 		t.Fatalf("Exec StopPolicy=%v", execSpec.StopPolicy)
@@ -411,6 +414,19 @@ func assertSSHExecMuxTransferFlags(t *testing.T) {
 		}
 	}
 	assertZModemTransferFlags(t)
+}
+
+func assertSSHCompatFlags(t *testing.T) {
+	t.Helper()
+	compatSpec := clispec.SSHCompat()
+	if compatSpec.StopPolicy != cliflag.StopAtFirstPositional || compatSpec.CommonFlags != cliflag.CommonFlagsHelpOnly || !compatSpec.DisableHelpShort {
+		t.Fatalf("SSHCompat 契约失配: %+v", compatSpec)
+	}
+	assertFlagContract(t, compatSpec, "dump-config", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, compatSpec, "subsystem", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, compatSpec, "option", cliflag.FlagValue, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, compatSpec, "forward-x11", cliflag.FlagBool, false, cliflag.FlagRoleNone)
+	assertFlagContract(t, compatSpec, "forward-x11-trusted", cliflag.FlagBool, false, cliflag.FlagRoleNone)
 }
 
 func assertExecFlags(t *testing.T, execSpec cliflag.CommandSpec) {

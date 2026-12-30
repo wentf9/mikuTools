@@ -9,6 +9,10 @@ func SSHHelpText(loc *i18n.Localizer) string {
 	return clikit.EnsureLocalizer(loc).T(i18n.KeyCLIHelpSSH)
 }
 
+func SSHCompatHelpText(loc *i18n.Localizer) string {
+	return clikit.EnsureLocalizer(loc).T(i18n.KeyCLIHelpSSHCompat)
+}
+
 func ExecHelpText(loc *i18n.Localizer) string {
 	return clikit.EnsureLocalizer(loc).T(i18n.KeyCLIHelpExec)
 }

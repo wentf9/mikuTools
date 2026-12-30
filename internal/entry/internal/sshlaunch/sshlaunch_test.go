@@ -300,3 +300,115 @@ func TestRunExplicitSessionAndTakeover_ThreadsZModemOverride(t *testing.T) {
 		t.Fatalf("RunInteractiveTakeover with invalid ZModemOverride expected ErrInvalidConfig, got %v", err)
 	}
 }
+
+func TestRunExplicitSession_ThreadsUnboundedOutputAndExecutionOverrideFailClosed(t *testing.T) {
+	rawProfile, err := execution.NewLaunchProfile(execution.LaunchProfileSpec{
+		Dialect:     algebraic.Some(execution.DialectRaw),
+		Interpreter: execution.InterpreterServer,
+		Login:       execution.LoginModeInherit,
+	})
+	if err != nil {
+		t.Fatalf("NewLaunchProfile(raw): %v", err)
+	}
+	rc := engine.RemoteCall{
+		TargetInput: engine.TargetInput{
+			TargetSpec: "prod",
+			CLIOptions: option.UnsetOptionLayer(),
+		},
+	}
+
+	// 1. ExplicitSessionClient receives UnboundedOutput and ExecutionOverride verbatim.
+	explicitStub := &stubExplicitAndInteractive{}
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), explicitStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:        rc,
+		CommandArgs:       []string{"rsync --server . /tmp/dst"},
+		RequestTTY:        engine.RequestTTYNo,
+		UnboundedOutput:   true,
+		ExecutionOverride: algebraic.Some(rawProfile),
+	}); err != nil {
+		t.Fatalf("RunExplicitSession(ExplicitSessionClient): %v", err)
+	}
+	if !explicitStub.lastExplicit.UnboundedOutput {
+		t.Fatal("ExplicitSSHSessionRequest.UnboundedOutput expected true")
+	}
+	gotProf, ok := explicitStub.lastExplicit.ExecutionOverride.Get()
+	if !ok || !gotProf.Equal(rawProfile) {
+		t.Fatalf("ExplicitSSHSessionRequest.ExecutionOverride mismatch: ok=%v got=%+v want=%+v", ok, gotProf, rawProfile)
+	}
+
+	// 1b. Invalid zero ExecutionOverride fails closed immediately.
+	if _, err := sshlaunch.RunExplicitSession(context.Background(), explicitStub, sshlaunch.ExplicitSessionInput{
+		RemoteCall:        rc,
+		CommandArgs:       []string{"id"},
+		ExecutionOverride: algebraic.Some(algebraic.Zero[execution.LaunchProfile]()),
+	}); !errors.Is(err, execution.ErrInvalidLaunchProfile) {
+		t.Fatalf("invalid zero ExecutionOverride expected ErrInvalidLaunchProfile, got %v", err)
+	}
+
+	// 2. Non-ExplicitSessionClient runners must fail closed with ErrUnsupported (never silently fall back).
+	failCases := []struct {
+		name string
+		in   sshlaunch.ExplicitSessionInput
+	}{
+		{
+			name: "unbounded_exec",
+			in: sshlaunch.ExplicitSessionInput{
+				RemoteCall:      rc,
+				CommandArgs:     []string{"id"},
+				UnboundedOutput: true,
+			},
+		},
+		{
+			name: "unbounded_subsystem",
+			in: sshlaunch.ExplicitSessionInput{
+				RemoteCall:      rc,
+				Subsystem:       "sftp",
+				UnboundedOutput: true,
+			},
+		},
+		{
+			name: "exec_override_exec",
+			in: sshlaunch.ExplicitSessionInput{
+				RemoteCall:        rc,
+				CommandArgs:       []string{"id"},
+				ExecutionOverride: algebraic.Some(rawProfile),
+			},
+		},
+		{
+			name: "exec_override_subsystem",
+			in: sshlaunch.ExplicitSessionInput{
+				RemoteCall:        rc,
+				Subsystem:         "sftp",
+				ExecutionOverride: algebraic.Some(rawProfile),
+			},
+		},
+		{
+			name: "both_unbounded_and_override",
+			in: sshlaunch.ExplicitSessionInput{
+				RemoteCall:        rc,
+				CommandArgs:       []string{"git-upload-pack '/repo.git'"},
+				UnboundedOutput:   true,
+				ExecutionOverride: algebraic.Some(rawProfile),
+			},
+		},
+	}
+	for _, tc := range failCases {
+		t.Run(tc.name, func(t *testing.T) {
+			runSSHStub := &stubRunSSHOnly{}
+			if _, err := sshlaunch.RunExplicitSession(context.Background(), runSSHStub, tc.in); !errors.Is(err, engine.ErrUnsupported) {
+				t.Fatalf("stubRunSSHOnly expected ErrUnsupported, got %v", err)
+			}
+			if runSSHStub.lastRunSSH.TargetSpec != "" || runSSHStub.lastSubsystem.Subsystem != "" {
+				t.Fatalf("fallback runner must not be invoked: ssh=%+v sub=%+v", runSSHStub.lastRunSSH, runSSHStub.lastSubsystem)
+			}
+
+			interStub := &stubInteractiveOnly{}
+			if _, err := sshlaunch.RunExplicitSession(context.Background(), interStub, tc.in); !errors.Is(err, engine.ErrUnsupported) {
+				t.Fatalf("stubInteractiveOnly expected ErrUnsupported, got %v", err)
+			}
+			if interStub.lastInteractive.TargetSpec != "" {
+				t.Fatalf("interactive fallback must not be invoked: %+v", interStub.lastInteractive)
+			}
+		})
+	}
+}

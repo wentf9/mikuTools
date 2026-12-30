@@ -36,6 +36,8 @@ type ExplicitSessionInput struct {
 	PromptMode                  engine.PrivilegePromptMode
 	PrivilegeTimeout            algebraic.Option[algebraic.Duration]
 	ZModemOverride              algebraic.Option[domzmodem.SessionOverride]
+	UnboundedOutput             bool
+	ExecutionOverride           algebraic.Option[execution.LaunchProfile]
 	Localizer                   *i18n.Localizer
 }
 
@@ -86,9 +88,15 @@ func RunExplicitSession(ctx context.Context, runner any, in ExplicitSessionInput
 	if ov, ok := in.ZModemOverride.Get(); ok && !ov.IsValid() {
 		return nil, domzmodem.ErrInvalidConfig
 	}
+	if prof, ok := in.ExecutionOverride.Get(); ok && !prof.IsValid() {
+		return nil, execution.ErrInvalidLaunchProfile
+	}
 	escHelp := ResolveEscapeHelpText(in.Localizer, in.EffectiveEscapeChar, in.RemoteCall.CLIOptions)
 	if ec, ok := runner.(ExplicitSessionClient); ok {
 		return ec.RunExplicitSSHSession(ctx, buildExplicitSessionRequest(in, escHelp))
+	}
+	if in.UnboundedOutput || in.ExecutionOverride.IsSome() {
+		return nil, engine.ErrUnsupported
 	}
 	if in.Subsystem != "" {
 		sc, ok := runner.(SubsystemClient)
@@ -164,6 +172,7 @@ func RunExplicitSession(ctx context.Context, runner any, in ExplicitSessionInput
 func buildExplicitSessionRequest(in ExplicitSessionInput, escHelp string) engine.ExplicitSSHSessionRequest {
 	return engine.ExplicitSSHSessionRequest{
 		ExplicitCLI:                 true,
+		UnboundedOutput:             in.UnboundedOutput,
 		Target:                      in.RemoteCall.Target,
 		TargetSpec:                  in.RemoteCall.TargetSpec,
 		CLIOptions:                  in.RemoteCall.CLIOptions,
@@ -172,6 +181,7 @@ func buildExplicitSessionRequest(in ExplicitSessionInput, escHelp string) engine
 		Policy:                      in.Policy,
 		Subsystem:                   in.Subsystem,
 		CommandArgs:                 in.CommandArgs,
+		ExecutionOverride:           in.ExecutionOverride,
 		Stdin:                       in.Stdin,
 		Stdout:                      in.Stdout,
 		Stderr:                      in.Stderr,
