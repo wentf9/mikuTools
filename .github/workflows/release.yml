@@ -244,14 +244,6 @@ jobs:
             xops-linux-amd64.tar.gz
             xops-windows-amd64.zip
             xops-windows-arm64.zip
-            xops-migrate-darwin-amd64.tar.gz
-            xops-migrate-darwin-arm64.tar.gz
-            xops-migrate-freebsd-amd64.tar.gz
-            xops-migrate-freebsd-arm64.tar.gz
-            xops-migrate-linux-aarch64.tar.gz
-            xops-migrate-linux-amd64.tar.gz
-            xops-migrate-windows-amd64.zip
-            xops-migrate-windows-arm64.zip
             checksums.txt
           )
           for f in "${expected[@]}"; do
@@ -268,10 +260,8 @@ jobs:
           fi
           for f in "${expected[@]}"; do
             case "$f" in
-              xops-migrate-*.tar.gz) want="xops-migrate" ;;
-              xops-*.tar.gz)         want="xops" ;;
-              xops-migrate-*.zip)    want="xops-migrate.exe" ;;
-              xops-*.zip)            want="xops.exe" ;;
+              xops-*.tar.gz) want="xops" ;;
+              xops-*.zip)    want="xops.exe" ;;
               *) continue ;;
             esac
             case "$f" in
@@ -288,8 +278,8 @@ jobs:
             fi
           done
           checksum_lines=$(wc -l < dist/checksums.txt | tr -d '[:space:]')
-          if [ "$checksum_lines" -ne 16 ]; then
-            echo "ERROR: unexpected checksums.txt line count (got $checksum_lines, want 16)" >&2
+          if [ "$checksum_lines" -ne 8 ]; then
+            echo "ERROR: unexpected checksums.txt line count (got $checksum_lines, want 8)" >&2
             exit 1
           fi
           (cd dist && sha256sum -c checksums.txt)
@@ -319,7 +309,7 @@ jobs:
             echo "::error::Published checksums.txt for ${TAG} is empty after normalization" >&2
             exit 1
           fi
-          # 校验已发布的 checksums.txt 覆盖全部 16 个核心归档、格式合法且无重复或 xopsvet 条目
+          # 校验已发布的 checksums.txt 覆盖全部 8 个核心归档、格式合法且无重复或 xopsvet 条目
           go run ./scripts/release/distgen.go render \
             --version="$VERSION" \
             --checksums=dist/checksums.txt \
@@ -591,7 +581,7 @@ jobs:
         shell: bash
         run: rm -rf "$RUNNER_TEMP/nfpm-keys"
 
-      - name: Merge unified 22-artifact checksums.txt
+      - name: Merge unified 14-artifact checksums.txt
         if: needs.build-release.outputs.run_github == 'true' || needs.build-release.outputs.dry_run == 'true'
         shell: bash
         run: |
@@ -615,8 +605,8 @@ jobs:
             --out=dist-pkg/checksums.txt
           rm -rf dist-pkg-gh
           lines=$(wc -l < dist-pkg/checksums.txt | tr -d '[:space:]')
-          if [ "$lines" -ne 22 ]; then
-            echo "ERROR: expected 22 lines in merged checksums.txt, got $lines" >&2
+          if [ "$lines" -ne 14 ]; then
+            echo "ERROR: expected 14 lines in merged checksums.txt, got $lines" >&2
             exit 1
           fi
           if grep -q '~' dist-pkg/checksums.txt; then
@@ -661,7 +651,7 @@ jobs:
           name: release-linux-packages
           path: dist-pkg
 
-      - name: Assemble and verify 22 release artifacts + checksums.txt
+      - name: Assemble and verify 14 release artifacts + checksums.txt
         shell: bash
         run: |
           set -euo pipefail
@@ -681,8 +671,8 @@ jobs:
           cp dist-pkg/checksums.txt release-assets/checksums.txt
 
           total=$(find release-assets -maxdepth 1 -type f | wc -l | tr -d '[:space:]')
-          if [ "$total" -ne 23 ]; then
-            echo "ERROR: expected 23 files in release-assets/ (22 artifacts + checksums.txt), got $total" >&2
+          if [ "$total" -ne 15 ]; then
+            echo "ERROR: expected 15 files in release-assets/ (14 artifacts + checksums.txt), got $total" >&2
             ls -la release-assets
             exit 1
           fi
@@ -741,7 +731,7 @@ jobs:
       - name: Dry-run notice
         if: needs.build-release.outputs.dry_run == 'true'
         shell: bash
-        run: echo "::notice::Dry run enabled — verified 22 release artifacts + checksums.txt without publishing GitHub Release."
+        run: echo "::notice::Dry run enabled — verified 14 release artifacts + checksums.txt without publishing GitHub Release."
 
   publish-homebrew:
     name: Publish Homebrew Tap (wentf9/homebrew-tap)

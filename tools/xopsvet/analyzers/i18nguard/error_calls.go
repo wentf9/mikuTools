@@ -8,8 +8,6 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-const migrateWizardPkgPrefix = vetutil.ModulePrefix + "/internal/migrate/wizard"
-
 func checkRawErrorConstructions(pass *analysis.Pass, pkgInfo vetutil.PkgInfo) {
 	if !isRule2EnforcedPkg(pkgInfo) {
 		return
@@ -23,10 +21,8 @@ func isRule2EnforcedPkg(pkgInfo vetutil.PkgInfo) bool {
 		return false
 	}
 	switch pkgInfo.Layer {
-	case vetutil.LayerEntry, vetutil.LayerCmdXops, vetutil.LayerCmdMigrate, vetutil.LayerCoreEngine:
+	case vetutil.LayerEntry, vetutil.LayerCmdXops, vetutil.LayerCoreEngine:
 		return true
-	case vetutil.LayerMigrate:
-		return matchPkgPrefix(pkgInfo.BasePath, migrateWizardPkgPrefix)
 	default:
 		return false
 	}

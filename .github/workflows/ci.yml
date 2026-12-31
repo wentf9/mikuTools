@@ -75,7 +75,7 @@ jobs:
           if [ -f core/go.mod ] && [ -n "$(find core -name '*.go' -print -quit)" ]; then
             has_core=true
           fi
-          if { [ -d cmd/xops ] && [ -n "$(find cmd/xops -name '*.go' -print -quit)" ]; } || { [ -d cmd/xops-migrate ] && [ -n "$(find cmd/xops-migrate -name '*.go' -print -quit)" ]; } || { [ -d internal ] && [ -n "$(find internal -name '*.go' -print -quit)" ]; }; then
+          if { [ -d cmd/xops ] && [ -n "$(find cmd/xops -name '*.go' -print -quit)" ]; } || { [ -d internal ] && [ -n "$(find internal -name '*.go' -print -quit)" ]; }; then
             has_root=true
           fi
           if [ -d core/internal/pool ] && [ -n "$(find core/internal/pool -name '*_test.go' -print -quit)" ]; then

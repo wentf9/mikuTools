@@ -76,12 +76,6 @@ func isAllowedRootOrToolsExternalImport(src vetutil.PkgInfo, isTest bool, impPat
 		return isAllowedEntryExternal(src.BasePath, impPath)
 	case vetutil.LayerCmdXops:
 		return isTest && (impPath == "charm.land/bubbletea/v2" || impPath == "golang.org/x/crypto/ssh")
-	case vetutil.LayerMigrateVault:
-		return impPath == "golang.org/x/crypto/argon2" || impPath == "golang.org/x/crypto/ssh"
-	case vetutil.LayerMigrate:
-		return isAllowedMigrateExternal(src.BasePath, impPath)
-	case vetutil.LayerCmdMigrate:
-		return isTest && (impPath == "go.yaml.in/yaml/v3" || impPath == "golang.org/x/crypto/ssh")
 	case vetutil.LayerToolsXopsvet:
 		return strings.HasPrefix(impPath, "golang.org/x/tools/")
 	default:
@@ -117,17 +111,6 @@ func isAllowedHostVaultExternal(basePath, impPath string) bool {
 	default:
 		return false
 	}
-}
-
-func isAllowedMigrateExternal(basePath, impPath string) bool {
-	if impPath == "golang.org/x/crypto/ssh" {
-		return true
-	}
-	if impPath != "go.yaml.in/yaml/v3" {
-		return false
-	}
-	return matchBasePrefix(basePath, vetutil.ModulePrefix+"/internal/migrate/legacyschema") ||
-		matchBasePrefix(basePath, vetutil.ModulePrefix+"/internal/migrate/transform/internal/xformutil")
 }
 
 func isAllowedEntryExternal(basePath, impPath string) bool {

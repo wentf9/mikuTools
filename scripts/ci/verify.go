@@ -414,12 +414,12 @@ func (r *verifyRunner) runRootStage(pkg string) error {
 		label = "root (GOWORK=off)"
 	}
 	binTargets := rootBinaryTargets(r.repoRoot)
-	return r.runModuleStage(r.repoRoot, label, pkg, r.opts.goworkOff, hasRootGoFiles(r.repoRoot), len(binTargets) > 0, "根 CLI 模块（cmd/xops、cmd/xops-migrate 与 internal/）尚无 Go 源码", binTargets)
+	return r.runModuleStage(r.repoRoot, label, pkg, r.opts.goworkOff, hasRootGoFiles(r.repoRoot), len(binTargets) > 0, "根 CLI 模块（cmd/xops 与 internal/）尚无 Go 源码", binTargets)
 }
 
 func (r *verifyRunner) runE2EStage(pkg string) error {
 	if !hasRootGoFiles(r.repoRoot) {
-		fmt.Println("[verify] skip e2e: 根 CLI 模块（cmd/xops、cmd/xops-migrate 与 internal/）尚无 Go 源码")
+		fmt.Println("[verify] skip e2e: 根 CLI 模块（cmd/xops 与 internal/）尚无 Go 源码")
 		return nil
 	}
 	vettool, hasVet, err := r.ensureVettool()
@@ -669,7 +669,7 @@ func captureCmd(dir string, env []string, name string, args ...string) (string, 
 
 func rootBinaryTargets(root string) []string {
 	var targets []string
-	for _, pkg := range []string{"./cmd/xops", "./cmd/xops-migrate"} {
+	for _, pkg := range []string{"./cmd/xops"} {
 		if hasGoFiles(filepath.Join(root, pkgDirRel(pkg))) {
 			targets = append(targets, pkg)
 		}
@@ -725,8 +725,8 @@ func runInternalSelfTest(repoRoot string) error {
 	_, _, trErr := resolveAllStagePkgs(repoRoot, "../outside")
 	c1, r1, e1 := resolveAllStagePkgs(repoRoot, "./core/conc/...")
 	c2, r2, e2 := resolveAllStagePkgs(repoRoot, "conc")
-	c3, r3, e3 := resolveAllStagePkgs(repoRoot, "./cmd/xops-migrate")
-	winBins := binaryBuildSteps("/tmp/out", "windows", []string{"./cmd/xops", "./cmd/xops-migrate"})
+	c3, r3, e3 := resolveAllStagePkgs(repoRoot, "./cmd/xops")
+	winBins := binaryBuildSteps("/tmp/out", "windows", []string{"./cmd/xops"})
 	e2eStep, e2eBin := e2ePrebuildStep("/tmp/e2e", "windows")
 	xsFull, xsNoLint, xsBuildOnly := crossTargetSteps("/tmp/xopsvet", true, true, true, winBins), crossTargetSteps("/tmp/xopsvet", true, false, false, nil), crossTargetSteps("/tmp/xopsvet", false, false, false, nil)
 	pm, pv := parseGoModHeader("module github.com/wentf9/xops-cli/core\n\ngo 1.27.4\n")
@@ -746,16 +746,15 @@ func runInternalSelfTest(repoRoot string) error {
 		dmErr == nil && slices.Equal(dmOpt.crossOS, []string{"darwin", "freebsd"}),
 		badOS != nil && emptyOS != nil && trailingOS != nil, trErr != nil,
 		e1 == nil && c1 == "./conc/..." && r1 == "", e2 == nil && c2 == "./conc" && r2 == "",
-		e3 == nil && c3 == "" && r3 == "./cmd/xops-migrate" && slices.Equal(rootBinaryTargets(repoRoot), []string{"./cmd/xops", "./cmd/xops-migrate"}),
-		len(winBins) == 2 &&
-			slices.Equal(winBins[0].args, []string{"build", "-o", filepath.Join("/tmp/out", "xops.exe"), "./cmd/xops"}) &&
-			slices.Equal(winBins[1].args, []string{"build", "-o", filepath.Join("/tmp/out", "xops-migrate.exe"), "./cmd/xops-migrate"}),
+		e3 == nil && c3 == "" && r3 == "./cmd/xops" && slices.Equal(rootBinaryTargets(repoRoot), []string{"./cmd/xops"}),
+		len(winBins) == 1 &&
+			slices.Equal(winBins[0].args, []string{"build", "-o", filepath.Join("/tmp/out", "xops.exe"), "./cmd/xops"}),
 		e2eBin == filepath.Join("/tmp/e2e", "xops.exe") &&
 			e2eStep.name == "go" && slices.Equal(e2eStep.args, []string{"build", "-o", e2eBin, "./cmd/xops"}),
-		len(xsFull) == 6 &&
-			slices.Equal(xsFull[3].args, []string{"vet", "-vettool=/tmp/xopsvet", "./..."}) &&
-			slices.Equal(xsFull[4].args, []string{"vet", "-tags=e2e", "-vettool=/tmp/xopsvet", "./cmd/..."}) &&
-			xsFull[5].name == "golangci-lint",
+		len(xsFull) == 5 &&
+			slices.Equal(xsFull[2].args, []string{"vet", "-vettool=/tmp/xopsvet", "./..."}) &&
+			slices.Equal(xsFull[3].args, []string{"vet", "-tags=e2e", "-vettool=/tmp/xopsvet", "./cmd/..."}) &&
+			xsFull[4].name == "golangci-lint",
 		len(xsNoLint) == 2 && slices.Equal(xsNoLint[1].args, []string{"vet", "-vettool=/tmp/xopsvet", "./..."}),
 		len(xsBuildOnly) == 1 && slices.Equal(xsBuildOnly[0].args, []string{"build", "./..."}),
 	} {

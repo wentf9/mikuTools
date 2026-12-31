@@ -41,14 +41,6 @@ var coreArchiveNames = []string{
 	"xops-freebsd-arm64.tar.gz",
 	"xops-linux-aarch64.tar.gz",
 	"xops-linux-amd64.tar.gz",
-	"xops-migrate-darwin-amd64.tar.gz",
-	"xops-migrate-darwin-arm64.tar.gz",
-	"xops-migrate-freebsd-amd64.tar.gz",
-	"xops-migrate-freebsd-arm64.tar.gz",
-	"xops-migrate-linux-aarch64.tar.gz",
-	"xops-migrate-linux-amd64.tar.gz",
-	"xops-migrate-windows-amd64.zip",
-	"xops-migrate-windows-arm64.zip",
 	"xops-windows-amd64.zip",
 	"xops-windows-arm64.zip",
 }
@@ -817,7 +809,7 @@ apk update &amp;&amp; apk add xops</code></pre>
 func runMergeChecksums(args []string) error {
 	fs := flag.NewFlagSet("merge-checksums", flag.ContinueOnError)
 	var distDir, pkgDir, outPath string
-	fs.StringVar(&distDir, "dist", "dist", "包含 16 个核心归档的目录")
+	fs.StringVar(&distDir, "dist", "dist", "包含 8 个核心归档的目录")
 	fs.StringVar(&pkgDir, "pkg-dir", "dist-pkg", "包含 6 个 Linux 原生包（.deb/.rpm/.apk）的目录")
 	fs.StringVar(&outPath, "out", "dist-pkg/checksums.txt", "合并后的统一 checksums.txt 输出路径")
 	if err := fs.Parse(args); err != nil {
@@ -946,8 +938,8 @@ func mergeChecksums(distDir, pkgDir, outPath string) error {
 		return fmt.Errorf("incomplete or duplicate Linux package set in %s (deb amd64=%d arm64=%d, rpm x86_64=%d aarch64=%d, apk x86_64=%d aarch64=%d; expected 1 each)",
 			pkgDir, debAMD64, debARM64, rpmX8664, rpmAARCH64, apkX8664, apkAARCH64)
 	}
-	if len(allFiles) != 22 {
-		return fmt.Errorf("expected 22 merged artifacts, got %d", len(allFiles))
+	if len(allFiles) != 14 {
+		return fmt.Errorf("expected 14 merged artifacts, got %d", len(allFiles))
 	}
 
 	names := make([]string, 0, len(allFiles))
@@ -1368,10 +1360,10 @@ func verifyCoreArchiveSyncWithPackageGo() error {
 	if err != nil {
 		return err
 	}
-	if !slices.IsSorted(coreArchiveNames) || len(coreArchiveNames) != 16 {
-		return fmt.Errorf("coreArchiveNames must have 16 sorted entries, got %d", len(coreArchiveNames))
+	if !slices.IsSorted(coreArchiveNames) || len(coreArchiveNames) != 8 {
+		return fmt.Errorf("coreArchiveNames must have 8 sorted entries, got %d", len(coreArchiveNames))
 	}
-	re := regexp.MustCompile(`(?:cliArchive|migArchive):\s*"([^"]+)"`)
+	re := regexp.MustCompile(`cliArchive:\s*"([^"]+)"`)
 	matches := re.FindAllStringSubmatch(string(raw), -1)
 	pkgArchives := make([]string, 0, len(matches))
 	for _, m := range matches {
@@ -1922,8 +1914,8 @@ func verifyMergeChecksumsSelfTest(tmpDir string) error {
 		return err
 	}
 	lines := strings.Split(strings.TrimSuffix(string(mergedRaw), "\n"), "\n")
-	if len(lines) != 22 {
-		return fmt.Errorf("expected 22 merged checksum lines, got %d", len(lines))
+	if len(lines) != 14 {
+		return fmt.Errorf("expected 14 merged checksum lines, got %d", len(lines))
 	}
 	var prev string
 	for _, line := range lines {
@@ -1966,8 +1958,8 @@ func verifyMergeChecksumsSelfTest(tmpDir string) error {
 		return errors.New("normalized prerelease checksums.txt must not contain '~'")
 	}
 	preLines := strings.Split(strings.TrimSuffix(string(preMergedRaw), "\n"), "\n")
-	if len(preLines) != 22 {
-		return fmt.Errorf("expected 22 normalized prerelease checksum lines, got %d", len(preLines))
+	if len(preLines) != 14 {
+		return fmt.Errorf("expected 14 normalized prerelease checksum lines, got %d", len(preLines))
 	}
 
 	tildePkgDir := filepath.Join(tmpDir, "merge-pkg-tilde")

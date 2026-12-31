@@ -47,7 +47,6 @@ func checkStdlibImport(src vetutil.PkgInfo, isTest bool, impPath string) (string
 		return checkCoreRuntimeStdlibImport(src, isTest, impPath)
 	case vetutil.LayerHostSys, vetutil.LayerHostVault, vetutil.LayerHostPathWire, vetutil.LayerHostOther,
 		vetutil.LayerEntry, vetutil.LayerCmdXops,
-		vetutil.LayerMigrateVault, vetutil.LayerMigrate, vetutil.LayerCmdMigrate,
 		vetutil.LayerToolsXopsvet:
 		return checkRootAndToolsStdlibImport(src, isTest, impPath)
 	default:
@@ -73,10 +72,6 @@ func isNetFamily(impPath string) bool {
 
 func isHTTPFamily(impPath string) bool {
 	return impPath == "net/http" || strings.HasPrefix(impPath, "net/http/")
-}
-
-func isLogFamily(impPath string) bool {
-	return impPath == "log" || strings.HasPrefix(impPath, "log/")
 }
 
 func checkDomainStdlibImport(src vetutil.PkgInfo, isTest bool, impPath string) (string, bool) {
@@ -216,12 +211,8 @@ func checkRootAndToolsStdlibImport(src vetutil.PkgInfo, isTest bool, impPath str
 		return checkHostOtherStdlibImport(isTest, impPath)
 	case vetutil.LayerEntry:
 		return checkEntryStdlibImport(impPath)
-	case vetutil.LayerCmdXops, vetutil.LayerCmdMigrate:
+	case vetutil.LayerCmdXops:
 		return checkCmdStdlibImport(isTest, impPath)
-	case vetutil.LayerMigrateVault:
-		return checkMigrateVaultStdlibImport(isTest, impPath)
-	case vetutil.LayerMigrate:
-		return checkMigrateStdlibImport(isTest, impPath)
 	case vetutil.LayerToolsXopsvet:
 		if impPath == "unsafe" || impPath == "os/exec" || impPath == "syscall" || isNetFamily(impPath) || impPath == "crypto/tls" {
 			return fmt.Sprintf("tools/xopsvet 禁止导入系统或网络标准库 %q", impPath), false
@@ -270,26 +261,6 @@ func checkCmdStdlibImport(isTest bool, impPath string) (string, bool) {
 	}
 	if !isTest && (impPath == "os/exec" || isNetFamily(impPath)) {
 		return fmt.Sprintf("组合根命令包生产代码禁止导入进程执行或网络标准库 %q", impPath), false
-	}
-	return "", true
-}
-
-func checkMigrateVaultStdlibImport(isTest bool, impPath string) (string, bool) {
-	if impPath == "unsafe" || impPath == "syscall" || impPath == "os/exec" || isNetFamily(impPath) || impPath == "crypto/tls" {
-		return fmt.Sprintf("internal/migrate/legacyvault 禁止导入系统、网络或高危标准库 %q", impPath), false
-	}
-	if !isTest && (isOSFamily(impPath) || isLogFamily(impPath) || impPath == "path/filepath") {
-		return fmt.Sprintf("internal/migrate/legacyvault 生产代码禁止导入 OS、日志或路径标准库 %q", impPath), false
-	}
-	return "", true
-}
-
-func checkMigrateStdlibImport(isTest bool, impPath string) (string, bool) {
-	if impPath == "unsafe" || impPath == "syscall" || impPath == "os/exec" || impPath == "crypto/tls" {
-		return fmt.Sprintf("internal/migrate 禁止导入底层系统或高危标准库 %q", impPath), false
-	}
-	if !isTest && isNetFamily(impPath) {
-		return fmt.Sprintf("internal/migrate 生产代码禁止导入网络标准库 %q", impPath), false
 	}
 	return "", true
 }

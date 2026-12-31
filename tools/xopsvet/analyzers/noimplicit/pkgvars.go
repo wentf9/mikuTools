@@ -13,10 +13,9 @@ import (
 )
 
 const (
-	cmdXopsPkgPath        = vetutil.ModulePrefix + "/cmd/xops"
-	cmdXopsMigratePkgPath = vetutil.ModulePrefix + "/cmd/xops-migrate"
-	coreDomainI18nPath    = vetutil.ModulePrefix + "/core/domain/i18n"
-	internalI18nPkgPath   = vetutil.ModulePrefix + "/internal/i18n"
+	cmdXopsPkgPath      = vetutil.ModulePrefix + "/cmd/xops"
+	coreDomainI18nPath  = vetutil.ModulePrefix + "/core/domain/i18n"
+	internalI18nPkgPath = vetutil.ModulePrefix + "/internal/i18n"
 )
 
 type immutablePkgVars struct {
@@ -56,7 +55,7 @@ func collectBuildVars(pass *analysis.Pass, pkgInfo vetutil.PkgInfo) map[*types.V
 }
 
 func isBuildVarAllowedPkg(basePath string) bool {
-	return basePath == cmdXopsPkgPath || basePath == cmdXopsMigratePkgPath
+	return basePath == cmdXopsPkgPath
 }
 
 func validBuildVar(info *types.Info, gen *ast.GenDecl, vs *ast.ValueSpec) *types.Var {
@@ -96,7 +95,7 @@ func checkPkgVarDecl(pass *analysis.Pass, gen *ast.GenDecl, vars immutablePkgVar
 			isRecordedVarSpec(pass.TypesInfo, vs, vars.buildVars) {
 			continue
 		}
-		pass.ReportRangef(vs, "noimplicit: 禁止声明可变包级 var（仅允许编译期接口断言 var _ I = (*T)(nil)、不可变哨兵错误及 cmd/xops 与 cmd/xops-migrate 只读 //xops:buildvar）")
+		pass.ReportRangef(vs, "noimplicit: 禁止声明可变包级 var（仅允许编译期接口断言 var _ I = (*T)(nil)、不可变哨兵错误及 cmd/xops 只读 //xops:buildvar）")
 	}
 }
 

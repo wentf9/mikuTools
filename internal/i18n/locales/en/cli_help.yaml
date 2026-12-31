@@ -131,7 +131,7 @@ cli.help.upgrade: |
     xops upgrade --version v0.17.0
     xops self-update --json
 
-  Note: To migrate legacy (<= v0.16.0) configs/credentials, run the standalone 'xops-migrate' binary.
+  Note: To migrate legacy (<= v0.16.0) configs/credentials, download the historical standalone 'xops-migrate' binary from GitHub Releases (v0.18.0).
 
 cli.help.ssh: |
   Usage:

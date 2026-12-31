@@ -59,15 +59,6 @@ func TestArchBound(t *testing.T) {
 		"github.com/wentf9/xops-cli/internal/entry/cli",
 		"github.com/wentf9/xops-cli/internal/entry/cli/cmdops",
 		"github.com/wentf9/xops-cli/internal/entry/badentry",
-		"github.com/wentf9/xops-cli/internal/migrate/legacyschema",
-		"github.com/wentf9/xops-cli/internal/migrate/legacyvault",
-		"github.com/wentf9/xops-cli/internal/migrate/legacyvault/badrev",
-		"github.com/wentf9/xops-cli/internal/migrate/transform",
-		"github.com/wentf9/xops-cli/internal/migrate/wizard",
-		"github.com/wentf9/xops-cli/internal/migrate/apply",
-		"github.com/wentf9/xops-cli/internal/migrate/badmig",
 		"github.com/wentf9/xops-cli/cmd/xops",
-		"github.com/wentf9/xops-cli/cmd/xops/badmigrate",
-		"github.com/wentf9/xops-cli/cmd/xops-migrate",
 	)
 }

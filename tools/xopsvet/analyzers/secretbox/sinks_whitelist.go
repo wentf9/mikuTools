@@ -15,7 +15,7 @@ import (
 
 const (
 	whitelistViolationMsg = "secretbox: 禁止在白名单（core/domain/secret、internal/host/vault、core/internal/sshnet/dial、" +
-		"core/internal/sshnet/priv、core/internal/sim、internal/migrate/legacyvault）外调用或引用 SecretBox.Use / //xops:secretuse"
+		"core/internal/sshnet/priv、core/internal/sim）外调用或引用 SecretBox.Use / //xops:secretuse"
 	restrictedStoreMsg = "secretbox: 禁止将 secret.SecretBox 存入 Event/Audit/Plan/Error/序列化结构体字段"
 )
 

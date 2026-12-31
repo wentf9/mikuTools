@@ -349,9 +349,9 @@ xops self-update ...   # upgrade 别名；仅接受 --lang/--color/--json/-h/--h
 | `release_url` | `string` | 目标 GitHub Release 页面 URL |
 | `package_manager_command` | `string` | 受包管理器托管时建议执行的升级命令（非托管时省略） |
 
-### 独立迁移二进制（`xops-migrate`）
+### 历史独立迁移二进制（`xops-migrate`，已于 `v0.19.0` 移出）
 
-从上一版配置（`v0.12.0` – `v0.16.0` 的 `xops_config.yaml`，标注 `schema_version: 2`）升级至 `v0.17.0+` 新版 `version: 2` 配置（`~/.xops/config.yaml`）时，可从 [GitHub Releases](https://github.com/wentf9/xops-cli/releases) 下载（或通过 `make build-migrate` 构建）独立发布的 **`xops-migrate`** 二进制（子命令：`plan`、`apply`、`playbook`、`version`、`help`；计划在两个版本后即 `v0.19.0` 移除）。`v0.12.0` 之前的最早配置须先经旧版升至上一版格式。完整标志、版本演进与安全边界见 [从旧版升级迁移](../guide/migration)。
+从上一版配置（`v0.12.0` – `v0.16.0` 的 `xops_config.yaml`，标注 `schema_version: 2`）升级至 `v0.17.0+` 新版 `version: 2` 配置（`~/.xops/config.yaml`）时，可从 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)（`v0.17.0` / [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)）下载预编译的独立 **`xops-migrate`** 二进制（子命令：`plan`、`apply`、`playbook`、`version`、`help`；已按计划于 `v0.19.0` 从主仓库及后续发行包移出）。`v0.12.0` 之前的最早配置须先经旧版升至上一版格式。完整标志、版本演进与安全边界见 [从旧版升级迁移](../guide/migration)。
 
 ## 退出码规范
 

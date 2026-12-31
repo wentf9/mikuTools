@@ -173,22 +173,6 @@ func assertMCPSandboxParityCase(
 	}
 }
 
-func TestMCPSandboxParity_MigrateApplyAndTransformDelegateToPathwire(t *testing.T) {
-	applyFile := parseRepoGoFile(t, "internal", "migrate", "apply", "dryload_checks.go")
-	if !fileCallsQualifiedSymbol(applyFile, "pathwire", "ValidateMCPSandboxExclusion") {
-		t.Fatal("internal/migrate/apply/dryload_checks.go 未委托 pathwire.ValidateMCPSandboxExclusion")
-	}
-
-	transformPolicy := parseRepoGoFile(t, "internal", "migrate", "transform", "policy_mcp_transform.go")
-	transformPaths := parseRepoGoFile(t, "internal", "migrate", "transform", "internal", "xformutil", "paths.go")
-	usesPathwireSandbox := fileCallsQualifiedSymbol(transformPolicy, "pathwire", "ValidateMCPSandboxExclusion") ||
-		fileCallsQualifiedSymbol(transformPaths, "pathwire", "ValidateMCPSandboxExclusion") ||
-		fileCallsQualifiedSymbol(transformPaths, "pathwire", "ResolveDefaultMCPSandboxRoots")
-	if !usesPathwireSandbox {
-		t.Fatal("internal/migrate/transform 未委托 pathwire.ValidateMCPSandboxExclusion / ResolveDefaultMCPSandboxRoots（仍遗留仅检查显式 transfer_root、漏检默认 transfers/artifacts 的平行实现 #8 H5）")
-	}
-}
-
 func fileCallsQualifiedSymbol(file *ast.File, pkgIdent, sym string) bool {
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {

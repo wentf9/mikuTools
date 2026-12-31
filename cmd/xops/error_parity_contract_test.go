@@ -205,11 +205,6 @@ func TestErrorParityContract_DelegationASTInvariants(t *testing.T) {
 	if funcRefsAnyPkgSymbolWithPrefix(findFuncDecl(t, cliJSON, "cliErrorCodeRules"), "engine", "Err") {
 		t.Fatal("clikit.cliErrorCodeRules 禁止手写复制 engine.Err* 映射规则（必须委托 engine.ClassifyErrorCode）")
 	}
-
-	migrateMain := parseRepoGoFile(t, "cmd", "xops-migrate", "main.go")
-	if !funcCallsQualifiedSymbol(findFuncDecl(t, migrateMain, "classifyCLIErrorCode"), "ports", "ClassifyErrorCode") {
-		t.Fatal("cmd/xops-migrate/main.go 的 classifyCLIErrorCode 未委托 ports.ClassifyErrorCode")
-	}
 }
 
 func funcCallsQualifiedSymbol(fn *ast.FuncDecl, pkgIdent, sym string) bool {

@@ -44,9 +44,6 @@ const (
 	LayerHostOther
 	LayerEntry
 	LayerCmdXops
-	LayerMigrateVault
-	LayerMigrate
-	LayerCmdMigrate
 	LayerToolsXopsvet
 )
 
@@ -140,9 +137,6 @@ func classifyRelPath(rel string) Layer {
 		{"internal/host/pathwire", LayerHostPathWire},
 		{"internal/host", LayerHostOther},
 		{"internal/entry", LayerEntry},
-		{"internal/migrate/legacyvault", LayerMigrateVault},
-		{"internal/migrate", LayerMigrate},
-		{"cmd/xops-migrate", LayerCmdMigrate},
 		{"cmd/xops", LayerCmdXops},
 		{"tools/xopsvet", LayerToolsXopsvet},
 	}
@@ -185,7 +179,7 @@ func AllowSecretPlaintext(info PkgInfo) bool {
 		return false
 	}
 	return info.Layer == LayerHostVault || info.Layer == LayerCoreSSHNetDial || info.Layer == LayerCoreSSHNetPriv ||
-		info.Layer == LayerCoreSim || info.Layer == LayerMigrateVault ||
+		info.Layer == LayerCoreSim ||
 		(info.Layer == LayerCoreDomain && matchPkgPrefix(info.BasePath, ModulePrefix+"/core/domain/secret"))
 }
 
@@ -193,7 +187,7 @@ func AllowNolint(info PkgInfo) bool {
 	if info.IsExternalTest {
 		return false
 	}
-	return (AllowSecretPlaintext(info) && info.Layer != LayerCoreSim && info.Layer != LayerMigrateVault) ||
+	return (AllowSecretPlaintext(info) && info.Layer != LayerCoreSim) ||
 		info.BasePath == ModulePrefix+"/core/osfs" || info.Layer == LayerCoreConc ||
 		info.Layer == LayerCoreFoundationTrace || info.Layer == LayerHostSys
 }

@@ -199,24 +199,11 @@ func isHostOrEntryLayerAllowed(src, dst vetutil.Layer) bool {
 			vetutil.LayerCoreOSFS, vetutil.LayerCoreConc, vetutil.LayerCoreEngine,
 			vetutil.LayerEntry, vetutil.LayerInternalI18n, vetutil.LayerTermStyle, vetutil.LayerSharedLeaf, vetutil.LayerCmdXops,
 		}, dst)
-	case vetutil.LayerMigrateVault:
-		return isMigrateBaseAllowed(dst) || dst == vetutil.LayerMigrateVault
-	case vetutil.LayerMigrate:
-		return isMigrateBaseAllowed(dst) || dst == vetutil.LayerMigrate || dst == vetutil.LayerMigrateVault
-	case vetutil.LayerCmdMigrate:
-		return isMigrateBaseAllowed(dst) || dst == vetutil.LayerMigrate || dst == vetutil.LayerMigrateVault || dst == vetutil.LayerCmdMigrate
 	case vetutil.LayerToolsXopsvet:
 		return dst == vetutil.LayerToolsXopsvet
 	default:
 		return false
 	}
-}
-
-func isMigrateBaseAllowed(dst vetutil.Layer) bool {
-	return isHostLayer(dst) || slices.Contains([]vetutil.Layer{
-		vetutil.LayerCoreDomain, vetutil.LayerCorePorts, vetutil.LayerCoreOSFS, vetutil.LayerCoreConc,
-		vetutil.LayerInternalI18n, vetutil.LayerTermStyle, vetutil.LayerSharedLeaf,
-	}, dst)
 }
 
 func sameSharedLeafRoot(srcBase, dstBase string) bool {

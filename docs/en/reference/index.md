@@ -349,9 +349,9 @@ xops self-update ...   # Alias for upgrade; accepts only --lang/--color/--json/-
 | `release_url` | `string` | GitHub Release HTML URL |
 | `package_manager_command` | `string` | Package-manager upgrade command (present when externally managed; omitted otherwise) |
 
-### Standalone Migration Binary (`xops-migrate`)
+### Historical Standalone Migration Binary (`xops-migrate`, Removed in `v0.19.0`)
 
-To upgrade from the previous configuration format (`v0.12.0` – `v0.16.0` `xops_config.yaml` with `schema_version: 2`) to the `v0.17.0+` `version: 2` format (`~/.xops/config.yaml`), download the standalone **`xops-migrate`** binary from [GitHub Releases](https://github.com/wentf9/xops-cli/releases) (or build via `make build-migrate`; subcommands: `plan`, `apply`, `playbook`, `version`, `help`; scheduled for removal after two releases in `v0.19.0`). Earlier `< v0.12.0` configs must upgrade to the `v0.12.0` – `v0.16.0` format first. See [Upgrading from ≤ v0.16.0](../guide/migration) for full flags, version history, and guarantees.
+To upgrade from the previous configuration format (`v0.12.0` – `v0.16.0` `xops_config.yaml` with `schema_version: 2`) to the `v0.17.0+` `version: 2` format (`~/.xops/config.yaml`), download the prebuilt standalone **`xops-migrate`** binary from [GitHub Releases](https://github.com/wentf9/xops-cli/releases) (`v0.17.0` / [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0); subcommands: `plan`, `apply`, `playbook`, `version`, `help`; removed from the repository and release packages in `v0.19.0` as planned). Earlier `< v0.12.0` configs must upgrade to the `v0.12.0` – `v0.16.0` format first. See [Upgrading from ≤ v0.16.0](../guide/migration) for full flags, version history, and guarantees.
 
 ## Exit Codes
 

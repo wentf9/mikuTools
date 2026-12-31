@@ -1,5 +1,4 @@
 BINARY_NAME=xops
-MIGRATE_BINARY_NAME=xops-migrate
 MODULE=github.com/wentf9/xops-cli
 BIN_DIR=bin
 DIST_DIR=dist
@@ -12,15 +11,7 @@ RELEASE_ARCHIVES := \
 	$(BINARY_NAME)-linux-aarch64.tar.gz \
 	$(BINARY_NAME)-linux-amd64.tar.gz \
 	$(BINARY_NAME)-windows-amd64.zip \
-	$(BINARY_NAME)-windows-arm64.zip \
-	$(MIGRATE_BINARY_NAME)-darwin-amd64.tar.gz \
-	$(MIGRATE_BINARY_NAME)-darwin-arm64.tar.gz \
-	$(MIGRATE_BINARY_NAME)-freebsd-amd64.tar.gz \
-	$(MIGRATE_BINARY_NAME)-freebsd-arm64.tar.gz \
-	$(MIGRATE_BINARY_NAME)-linux-aarch64.tar.gz \
-	$(MIGRATE_BINARY_NAME)-linux-amd64.tar.gz \
-	$(MIGRATE_BINARY_NAME)-windows-amd64.zip \
-	$(MIGRATE_BINARY_NAME)-windows-arm64.zip
+	$(BINARY_NAME)-windows-arm64.zip
 
 # Apple Make spawns bare recipe commands using the parent PATH; POSIX shells prefix `exec` so our exported PATH applies, while native Windows shells must not. Explicit GOPATH_BIN (even empty) disables Go path discovery.
 RUN_TOOL :=
@@ -106,7 +97,7 @@ GCFLAGS_ARG = $(if $(strip $(GCFLAGS)),-gcflags "$(GCFLAGS)",)
 BUILD_FLAGS := -trimpath $(GCFLAGS_ARG) -ldflags "$(LDFLAGS)"
 PACKAGE_BUILD_ARGS := --dist="$(DIST_DIR)" --version="$(VERSION)" --commit="$(COMMIT)" --date="$(DATE)" --gcflags="$(GCFLAGS)"
 
-.PHONY: default all clean help build build-cli build-migrate build-all release
+.PHONY: default all clean help build build-cli build-all release
 .PHONY: windows windows-arm64 linux linux-arm64 darwin darwin-amd64 darwin-arm64 freebsd freebsd-amd64 freebsd-arm64
 .PHONY: xopsvet core cross dst e2e vet lint test test-race test-cover verify verify-e2e verify-cross verify-dst verify-release docs-check ci
 
@@ -120,11 +111,6 @@ build-cli: export CGO_ENABLED := 0
 build-cli:
 	@echo "Building xops CLI ($(VERSION)) for current OS..."
 	$(RUN_TOOL) go build $(BUILD_FLAGS) -o $(BIN_DIR)/$(BINARY_NAME)$(SHELL_EXT) ./cmd/xops
-
-build-migrate: export CGO_ENABLED := 0
-build-migrate:
-	@echo "Building xops-migrate ($(VERSION)) for current OS..."
-	$(RUN_TOOL) go build $(BUILD_FLAGS) -o $(BIN_DIR)/$(MIGRATE_BINARY_NAME)$(SHELL_EXT) ./cmd/xops-migrate
 
 windows:
 	$(PACKAGE_CMD) build --target=windows-amd64 $(PACKAGE_BUILD_ARGS)
@@ -226,23 +212,22 @@ help:
 	@$(ECHO_BLANK)
 	@echo "Build Targets (CGO_ENABLED=0 -> $(BIN_DIR)/):"
 	@echo "  all             默认目标，清理并编译当前系统主程序 (xops)"
-	@echo "  build           编译当前系统主程序 (build-cli；旧版迁移工具请显式运行 build-migrate)"
+	@echo "  build           编译当前系统主程序 (build-cli)"
 	@echo "  build-cli       编译当前系统主程序 (./cmd/xops，含 buildVersion/Commit/Time)"
-	@echo "  build-migrate   编译当前系统独立迁移工具 (./cmd/xops-migrate，已冻结维护，计划两个版本后于 v0.19.0 移除)"
 	@$(ECHO_BLANK)
 	@echo "Release & Cross-Platform Targets (CGO_ENABLED=0 -> $(DIST_DIR)/, .tar.gz / .zip):"
-	@echo "  release         交叉编译并打包全部支持平台双压缩归档并生成 $(DIST_DIR)/checksums.txt（不含 xopsvet）"
+	@echo "  release         交叉编译并打包全部支持平台压缩归档并生成 $(DIST_DIR)/checksums.txt（不含 xopsvet）"
 	@echo "  build-all       同 release"
-	@echo "  windows         交叉编译并打包 Windows (amd64) 双归档 (xops-windows-amd64.zip + xops-migrate-windows-amd64.zip)"
-	@echo "  windows-arm64   交叉编译并打包 Windows (arm64) 双归档 (.zip)"
-	@echo "  linux           交叉编译并打包 Linux (amd64) 双归档 (.tar.gz)"
-	@echo "  linux-arm64     交叉编译并打包 Linux (arm64/aarch64) 双归档 (.tar.gz)"
-	@echo "  darwin          交叉编译并打包 macOS (amd64 & arm64) 双归档 (.tar.gz)"
-	@echo "  darwin-amd64    交叉编译并打包 macOS (amd64) 双归档 (.tar.gz)"
-	@echo "  darwin-arm64    交叉编译并打包 macOS (arm64) 双归档 (.tar.gz)"
-	@echo "  freebsd         交叉编译并打包 FreeBSD (amd64 & arm64) 双归档 (.tar.gz)"
-	@echo "  freebsd-amd64   交叉编译并打包 FreeBSD (amd64) 双归档 (.tar.gz)"
-	@echo "  freebsd-arm64   交叉编译并打包 FreeBSD (arm64) 双归档 (.tar.gz)"
+	@echo "  windows         交叉编译并打包 Windows (amd64) 归档 (xops-windows-amd64.zip)"
+	@echo "  windows-arm64   交叉编译并打包 Windows (arm64) 归档 (.zip)"
+	@echo "  linux           交叉编译并打包 Linux (amd64) 归档 (.tar.gz)"
+	@echo "  linux-arm64     交叉编译并打包 Linux (arm64/aarch64) 归档 (.tar.gz)"
+	@echo "  darwin          交叉编译并打包 macOS (amd64 & arm64) 归档 (.tar.gz)"
+	@echo "  darwin-amd64    交叉编译并打包 macOS (amd64) 归档 (.tar.gz)"
+	@echo "  darwin-arm64    交叉编译并打包 macOS (arm64) 归档 (.tar.gz)"
+	@echo "  freebsd         交叉编译并打包 FreeBSD (amd64 & arm64) 归档 (.tar.gz)"
+	@echo "  freebsd-amd64   交叉编译并打包 FreeBSD (amd64) 归档 (.tar.gz)"
+	@echo "  freebsd-arm64   交叉编译并打包 FreeBSD (arm64) 归档 (.tar.gz)"
 	@echo "  clean           清理 $(BIN_DIR)/、$(DIST_DIR)/ 与 coverage.out 及 Go 构建缓存产物"
 	@$(ECHO_BLANK)
 	@echo "Verification & Guardrails (via scripts/ci/verify.go):"

@@ -1,9 +1,9 @@
 # 从旧版（≤ v0.16.0）升级迁移指南
 
-自 **`v0.17.0`** 起，`xops` 使用 `version: 2` 配置格式（`~/.xops/config.yaml`），不直接读取 `v0.16.0` 及更早版本的 `xops_config.yaml`。为了提供安全、可回滚的升级路径，发行包附带独立的迁移程序 **`xops-migrate`**，用于迁移上一版配置、离线加密凭据库、三平台系统钥匙串和旧版 Playbook。
+自 **`v0.17.0`** 起，`xops` 使用 `version: 2` 配置格式（`~/.xops/config.yaml`），不直接读取 `v0.16.0` 及更早版本的 `xops_config.yaml`。为了提供安全、可回滚的升级路径，历史版本 **`v0.17.0` 与 `v0.18.0`** 发布了独立的预编译迁移程序 **`xops-migrate`**，用于迁移上一版配置、离线加密凭据库、三平台系统钥匙串和旧版 Playbook。
 
-> **生命周期与下线计划（冻结维护 · 下线时间表）**：
-> `xops-migrate` 仅作为上一版配置（`v0.12.0` – `v0.16.0`）升级至 **`v0.17.0+`** 的一次性桥接工具，自 **`v0.17.0`** 起进入**冻结维护状态**：不再新增特性，仅修复阻断升级的缺陷。该工具保留在 `v0.17.x` 与 `v0.18.x` 两个版本周期内，计划于 **`v0.19.0`** 从主仓库及后续发行包中移除。移除后，包含 `xops-migrate` 的历史静态归档仍会保留在 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)，供尚未迁移的环境下载使用。
+> **生命周期说明（已于 `v0.19.0` 下线移出）**：
+> `xops-migrate` 作为上一版配置（`v0.12.0` – `v0.16.0`）升级至 **`v0.17.0+`** 的一次性桥接工具，已完成 `v0.17.0` 与 `v0.18.0` 两个版本周期的过渡维护，并于 **`v0.19.0`** 从主仓库及后续发行包中移除。包含 `xops-migrate` 预编译二进制的历史静态归档（推荐下载 [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)）仍永久保留在 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)，供尚未迁移的环境下载使用。
 
 > **旧配置共存提示**：当 `~/.xops/config.yaml` 尚未创建，但 `XOPS_HOME` 或 `XOPS_CONFIG_DIR` 中存在旧版 `xops_config.yaml` 时，`xops` 主程序会拦截业务命令并返回 `not_configured`。此时仅做只读文件名检查（不打开旧文件、不创建锁），并提示运行 `xops init` 初始化或运行 `xops-migrate` 迁移旧配置。创建 `config.yaml` 后，只要旧文件仍留在目录中，`xops doctor` 会持续报告 `legacy_config_detected` 提醒归档清理。
 
@@ -21,7 +21,7 @@ XOps 历史上经历过三代配置文件格式（各版本的完整变更记录
 - **拒绝早期配置与内联明文机密**：
   - 若旧配置文件来自 `v0.12.0` 之前（缺少 `schema_version` 或 `schema_version < 2`，如 `schema_version: 1`），或旧目录中仍残留 `secret.key`、`xops_passwords.json`，`xops-migrate` 会以错误码 `legacy_schema_v1_unsupported` 拒绝迁移。请先从 [GitHub Releases](https://github.com/wentf9/xops-cli/releases) 获取 `v0.12.0` – `v0.16.0` 版本（推荐 `v0.16.0`），运行 `xops credential migrate --to <store>` 升至 `schema_version: 2`，验证连接后运行 `xops credential finalize-migration` 清理早期文件，再执行 `xops-migrate`。
   - 若 `schema_version: 2` 文件中仍残留内联明文机密，`xops-migrate` 会以错误码 `invalid_legacy_config` 拒绝迁移。
-- **获取 `xops-migrate`**：从 [GitHub Releases](https://github.com/wentf9/xops-cli/releases) 下载对应平台静态归档，或在源码仓库显式执行 `make build-migrate` 编译。
+- **获取 `xops-migrate`**：从 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)（`v0.17.0` / [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)）下载对应平台的 `xops-migrate-*` 预编译静态归档。
 
 ## 2. 迁移流程
 

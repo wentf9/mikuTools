@@ -19,8 +19,6 @@ func TestPermanentSkipAndRule2BoundaryMatrix(t *testing.T) {
 		{pkg: vetutil.ModulePrefix + "/internal/host/sys_test", wantSkipAll: true, wantRule2Enforced: false},
 		{pkg: vetutil.ModulePrefix + "/internal/entry/cli_test", wantSkipAll: true, wantRule2Enforced: false},
 		{pkg: vetutil.ModulePrefix + "/cmd/xops_test", wantSkipAll: true, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/cmd/xops-migrate_test", wantSkipAll: true, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/wizard_test", wantSkipAll: true, wantRule2Enforced: false},
 
 		// 用户边界层：强制执行规则 2（禁止裸 errors.New / fmt.Errorf / 非 LocalizableView 自定义错误）。
 		{pkg: vetutil.ModulePrefix + "/core/engine", wantSkipAll: false, wantRule2Enforced: true},
@@ -32,9 +30,6 @@ func TestPermanentSkipAndRule2BoundaryMatrix(t *testing.T) {
 		{pkg: vetutil.ModulePrefix + "/internal/entry/mcpcmd", wantSkipAll: false, wantRule2Enforced: true},
 		{pkg: vetutil.ModulePrefix + "/cmd/xops", wantSkipAll: false, wantRule2Enforced: true},
 		{pkg: vetutil.ModulePrefix + "/cmd/xops/internal/cmdwire", wantSkipAll: false, wantRule2Enforced: true},
-		{pkg: vetutil.ModulePrefix + "/cmd/xops-migrate", wantSkipAll: false, wantRule2Enforced: true},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/wizard", wantSkipAll: false, wantRule2Enforced: true},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/wizard/sub", wantSkipAll: false, wantRule2Enforced: true},
 
 		// 非用户边界层：仅跳过规则 2，规则 1/3/4/5 仍全仓生效。
 		{pkg: vetutil.ModulePrefix + "/core/domain/i18n", wantSkipAll: false, wantRule2Enforced: false},
@@ -67,11 +62,6 @@ func TestPermanentSkipAndRule2BoundaryMatrix(t *testing.T) {
 		{pkg: vetutil.ModulePrefix + "/internal/host/store", wantSkipAll: false, wantRule2Enforced: false},
 		{pkg: vetutil.ModulePrefix + "/internal/host/vault/offline", wantSkipAll: false, wantRule2Enforced: false},
 		{pkg: vetutil.ModulePrefix + "/internal/host/audit", wantSkipAll: false, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/apply", wantSkipAll: false, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/transform", wantSkipAll: false, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/legacyschema", wantSkipAll: false, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/legacyvault", wantSkipAll: false, wantRule2Enforced: false},
-		{pkg: vetutil.ModulePrefix + "/internal/migrate/wizardx", wantSkipAll: false, wantRule2Enforced: false},
 	}
 	for _, tc := range cases {
 		info := vetutil.ClassifyPackage(tc.pkg)

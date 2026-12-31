@@ -101,13 +101,13 @@ func ruleSG04PathWireBypass() SeamRule {
 		ID:          "SG-04",
 		Active:      true,
 		Kind:        RuleKindCall,
-		CallerScope: []string{"cmd/xops", "cmd/xops-migrate", "internal/migrate"},
+		CallerScope: []string{"cmd/xops"},
 		AllowPkgs:   []string{"internal/host/pathwire"},
 		Targets: []SymbolTarget{
 			{PkgPath: xopsMod + "core/osfs", Names: []string{"IsPathWithinRoot"}},
 		},
 		CanonicalAPI:  "internal/host/pathwire.ValidateMCPSandboxExclusion",
-		Diagnostic:    "禁止在 cmd/xops、cmd/xops-migrate 与 internal/migrate 中直接拼接 osfs.IsPathWithinRoot 复写沙箱校验；请调用 internal/host/pathwire 规范接缝",
+		Diagnostic:    "禁止在 cmd/xops 中直接拼接 osfs.IsPathWithinRoot 复写沙箱校验；请调用 internal/host/pathwire 规范接缝",
 		ActivationRef: "Phase 3A (active)",
 	}
 }
@@ -190,7 +190,7 @@ func ruleSG15aRawANSISGR() SeamRule {
 		ID:            "SG-15a",
 		Active:        true,
 		Kind:          RuleKindRawANSISGR,
-		CallerScope:   []string{"cmd", "internal/entry", "internal/host", "internal/migrate"},
+		CallerScope:   []string{"cmd", "internal/entry", "internal/host"},
 		AllowPkgs:     []string{"internal/termstyle"},
 		CanonicalAPI:  "internal/termstyle.Styler",
 		Diagnostic:    "禁止在 internal/termstyle 之外的生产代码中硬编码裸 ANSI SGR 色彩转义序列；请统一经由 internal/termstyle.Styler 语义化渲染",

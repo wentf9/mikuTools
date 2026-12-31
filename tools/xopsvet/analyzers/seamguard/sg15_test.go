@@ -144,11 +144,6 @@ func TestSG15aRawANSISGR(t *testing.T) {
 			`func Bad() string { return "\x1b[33m" } // want ` + "`seamguard\\[SG-15a\\]: .*internal/termstyle\\.Styler`",
 			"",
 		}, "\n"),
-		"github.com/wentf9/xops-cli/internal/migrate/badmig/badmig.go": strings.Join([]string{
-			"package badmig",
-			`func Bad() string { return "\x1b[36m" } // want ` + "`seamguard\\[SG-15a\\]: .*internal/termstyle\\.Styler`",
-			"",
-		}, "\n"),
 	}
 
 	dir, cleanup, err := analysistest.WriteFiles(files)
@@ -165,7 +160,6 @@ func TestSG15aRawANSISGR(t *testing.T) {
 		"github.com/wentf9/xops-cli/internal/entry/badstyle",
 		"github.com/wentf9/xops-cli/cmd/xops",
 		"github.com/wentf9/xops-cli/internal/host/badhost",
-		"github.com/wentf9/xops-cli/internal/migrate/badmig",
 	)
 }
 
@@ -281,15 +275,6 @@ func TestSG15bAdHocColorEnv(t *testing.T) {
 			"}",
 			"",
 		}, "\n"),
-		"github.com/wentf9/xops-cli/internal/migrate/badmig/badmig.go": strings.Join([]string{
-			"package badmig",
-			`import "github.com/wentf9/xops-cli/core/ports"`,
-			"func Read(env ports.EnvPort) {",
-			"\t_, _ = env.LookupEnv(\"XOPS_COLOR\") // want `seamguard\\[SG-15b\\]: .*internal/host/sys\\.DetectColorEnv / PrepareConsoleColor`",
-			"\t_, _ = env.LookupEnv(\"XOPS_HOME\")",
-			"}",
-			"",
-		}, "\n"),
 		"github.com/wentf9/xops-cli/core/internal/usecase/badcoloruc/badcoloruc.go": strings.Join([]string{
 			"package badcoloruc",
 			`import "github.com/wentf9/xops-cli/core/ports"`,
@@ -315,7 +300,6 @@ func TestSG15bAdHocColorEnv(t *testing.T) {
 		"github.com/wentf9/xops-cli/cmd/xops",
 		"github.com/wentf9/xops-cli/internal/entry/badenv",
 		"github.com/wentf9/xops-cli/internal/host/vault/badvault",
-		"github.com/wentf9/xops-cli/internal/migrate/badmig",
 		"github.com/wentf9/xops-cli/core/internal/usecase/badcoloruc",
 	)
 }

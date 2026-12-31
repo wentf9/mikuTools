@@ -17,7 +17,7 @@ const (
 func NewAnalyzer() *analysis.Analyzer {
 	return &analysis.Analyzer{
 		Name:     "i18nguard",
-		Doc:      "全仓检查 i18n MessageID 强类型完整性、禁硬编码 CJK/全角标点、哨兵防吞噬与参数散文拦截，并在用户边界层（internal/entry/**、cmd/xops、cmd/xops-migrate、core/engine、internal/migrate/wizard）禁止裸错误构造绕过",
+		Doc:      "全仓检查 i18n MessageID 强类型完整性、禁硬编码 CJK/全角标点、哨兵防吞噬与参数散文拦截，并在用户边界层（internal/entry/**、cmd/xops、core/engine）禁止裸错误构造绕过",
 		Requires: []*analysis.Analyzer{inspect.Analyzer},
 		Run:      run,
 	}

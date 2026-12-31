@@ -29,20 +29,18 @@ type releaseTarget struct {
 	goos       string
 	goarch     string
 	cliArchive string
-	migArchive string
 	cliEntry   string
-	migEntry   string
 }
 
 var allTargets = []releaseTarget{
-	{id: "windows-amd64", goos: "windows", goarch: "amd64", cliArchive: "xops-windows-amd64.zip", migArchive: "xops-migrate-windows-amd64.zip", cliEntry: "xops.exe", migEntry: "xops-migrate.exe"},
-	{id: "windows-arm64", goos: "windows", goarch: "arm64", cliArchive: "xops-windows-arm64.zip", migArchive: "xops-migrate-windows-arm64.zip", cliEntry: "xops.exe", migEntry: "xops-migrate.exe"},
-	{id: "linux-amd64", goos: "linux", goarch: "amd64", cliArchive: "xops-linux-amd64.tar.gz", migArchive: "xops-migrate-linux-amd64.tar.gz", cliEntry: "xops", migEntry: "xops-migrate"},
-	{id: "linux-arm64", goos: "linux", goarch: "arm64", cliArchive: "xops-linux-aarch64.tar.gz", migArchive: "xops-migrate-linux-aarch64.tar.gz", cliEntry: "xops", migEntry: "xops-migrate"},
-	{id: "darwin-amd64", goos: "darwin", goarch: "amd64", cliArchive: "xops-darwin-amd64.tar.gz", migArchive: "xops-migrate-darwin-amd64.tar.gz", cliEntry: "xops", migEntry: "xops-migrate"},
-	{id: "darwin-arm64", goos: "darwin", goarch: "arm64", cliArchive: "xops-darwin-arm64.tar.gz", migArchive: "xops-migrate-darwin-arm64.tar.gz", cliEntry: "xops", migEntry: "xops-migrate"},
-	{id: "freebsd-amd64", goos: "freebsd", goarch: "amd64", cliArchive: "xops-freebsd-amd64.tar.gz", migArchive: "xops-migrate-freebsd-amd64.tar.gz", cliEntry: "xops", migEntry: "xops-migrate"},
-	{id: "freebsd-arm64", goos: "freebsd", goarch: "arm64", cliArchive: "xops-freebsd-arm64.tar.gz", migArchive: "xops-migrate-freebsd-arm64.tar.gz", cliEntry: "xops", migEntry: "xops-migrate"},
+	{id: "windows-amd64", goos: "windows", goarch: "amd64", cliArchive: "xops-windows-amd64.zip", cliEntry: "xops.exe"},
+	{id: "windows-arm64", goos: "windows", goarch: "arm64", cliArchive: "xops-windows-arm64.zip", cliEntry: "xops.exe"},
+	{id: "linux-amd64", goos: "linux", goarch: "amd64", cliArchive: "xops-linux-amd64.tar.gz", cliEntry: "xops"},
+	{id: "linux-arm64", goos: "linux", goarch: "arm64", cliArchive: "xops-linux-aarch64.tar.gz", cliEntry: "xops"},
+	{id: "darwin-amd64", goos: "darwin", goarch: "amd64", cliArchive: "xops-darwin-amd64.tar.gz", cliEntry: "xops"},
+	{id: "darwin-arm64", goos: "darwin", goarch: "arm64", cliArchive: "xops-darwin-arm64.tar.gz", cliEntry: "xops"},
+	{id: "freebsd-amd64", goos: "freebsd", goarch: "amd64", cliArchive: "xops-freebsd-amd64.tar.gz", cliEntry: "xops"},
+	{id: "freebsd-arm64", goos: "freebsd", goarch: "arm64", cliArchive: "xops-freebsd-arm64.tar.gz", cliEntry: "xops"},
 }
 
 func main() {
@@ -166,8 +164,8 @@ func runBuild(args []string) error {
 	ldflags := buildLDFlags(version, commit, date)
 	modTime := resolveArchiveModTime(date, os.Getenv("SOURCE_DATE_EPOCH"), time.Now())
 	for _, tgt := range targets {
-		fmt.Printf("Compiling & packaging xops & xops-migrate for %s (%s)...\n", tgt.goos, tgt.goarch)
-		if err := buildAndPackPair(tgt, distDir, gcflags, ldflags, modTime); err != nil {
+		fmt.Printf("Compiling & packaging xops for %s (%s)...\n", tgt.goos, tgt.goarch)
+		if err := buildAndPackTarget(tgt, distDir, gcflags, ldflags, modTime); err != nil {
 			return err
 		}
 	}
@@ -200,38 +198,28 @@ func selectTargets(id string) ([]releaseTarget, error) {
 }
 
 func expectedArchiveNames() []string {
-	names := make([]string, 0, len(allTargets)*2)
+	names := make([]string, 0, len(allTargets))
 	for _, t := range allTargets {
-		names = append(names, t.cliArchive, t.migArchive)
+		names = append(names, t.cliArchive)
 	}
 	slices.Sort(names)
 	return names
 }
 
-func buildAndPackPair(tgt releaseTarget, distDir, gcflags, ldflags string, modTime time.Time) error {
+func buildAndPackTarget(tgt releaseTarget, distDir, gcflags, ldflags string, modTime time.Time) error {
 	stageDir, err := os.MkdirTemp("", "xops-release-stage-*")
 	if err != nil {
 		return fmt.Errorf("create temp stage dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(stageDir) }()
 
-	pairs := []struct {
-		pkg     string
-		entry   string
-		archive string
-	}{
-		{pkg: "./cmd/xops", entry: tgt.cliEntry, archive: tgt.cliArchive},
-		{pkg: "./cmd/xops-migrate", entry: tgt.migEntry, archive: tgt.migArchive},
+	binPath := filepath.Join(stageDir, tgt.cliEntry)
+	if err := runGoBuild(tgt.goos, tgt.goarch, gcflags, ldflags, binPath, "./cmd/xops"); err != nil {
+		return err
 	}
-	for _, item := range pairs {
-		binPath := filepath.Join(stageDir, item.entry)
-		if err := runGoBuild(tgt.goos, tgt.goarch, gcflags, ldflags, binPath, item.pkg); err != nil {
-			return err
-		}
-		outPath := filepath.Join(distDir, item.archive)
-		if err := packArchive(binPath, outPath, item.entry, modTime); err != nil {
-			return fmt.Errorf("pack %s: %w", item.archive, err)
-		}
+	outPath := filepath.Join(distDir, tgt.cliArchive)
+	if err := packArchive(binPath, outPath, tgt.cliEntry, modTime); err != nil {
+		return fmt.Errorf("pack %s: %w", tgt.cliArchive, err)
 	}
 	return nil
 }
@@ -565,9 +553,8 @@ func locateRepoMakefile() (string, error) {
 func verifyMakefileSyncContent(content string) error {
 	vars := parseMakefileVars(content)
 	binName := strings.TrimSpace(vars["BINARY_NAME"])
-	migName := strings.TrimSpace(vars["MIGRATE_BINARY_NAME"])
-	if binName == "" || migName == "" {
-		return fmt.Errorf("Makefile missing BINARY_NAME (%q) or MIGRATE_BINARY_NAME (%q)", binName, migName)
+	if binName == "" {
+		return fmt.Errorf("Makefile missing BINARY_NAME (%q)", binName)
 	}
 	rawArchives, ok := vars["RELEASE_ARCHIVES"]
 	if !ok {
@@ -575,7 +562,6 @@ func verifyMakefileSyncContent(content string) error {
 	}
 	expanded := strings.NewReplacer(
 		"$(BINARY_NAME)", binName,
-		"$(MIGRATE_BINARY_NAME)", migName,
 	).Replace(rawArchives)
 	gotArchives := strings.Fields(expanded)
 	slices.Sort(gotArchives)
@@ -671,7 +657,7 @@ func normalizeWhitespace(s string) string {
 
 func verifyMakefileSyncSelfChecks() error {
 	baseArchives := strings.Join(expectedArchiveNames(), " \\\n\t")
-	valid := fmt.Sprintf("BINARY_NAME=xops\nMIGRATE_BINARY_NAME=xops-migrate\nRELEASE_ARCHIVES := \\\n\t%s\nGCFLAGS := %s\nLDFLAGS := %s\n",
+	valid := fmt.Sprintf("BINARY_NAME=xops\nRELEASE_ARCHIVES := \\\n\t%s\nGCFLAGS := %s\nLDFLAGS := %s\n",
 		baseArchives, defaultGCFlags, buildLDFlags("$(VERSION)", "$(COMMIT)", "$(DATE)"))
 	if err := verifyMakefileSyncContent(valid); err != nil {
 		return fmt.Errorf("Makefile sync self-check failed on valid sample: %w", err)

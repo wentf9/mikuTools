@@ -12,10 +12,10 @@
 
 ```mermaid
 flowchart TD
-    Tag["git tag vX.Y.Z / workflow_dispatch"] --> Build["Job 1: build-release\npackage.go 构建 16 归档 + checksums.txt"]
+    Tag["git tag vX.Y.Z / workflow_dispatch"] --> Build["Job 1: build-release\npackage.go 构建 8 归档 + checksums.txt"]
     Build --> DistGen["distgen.go 确定性渲染 xops 单二进制清单与 nFPM 配置"]
     DistGen --> NFPM["Job 2: build-linux-packages\nnFPM 生成 6 个仅含 xops 的 .deb/.rpm/.apk\n+ Debian/Rocky/Alpine 容器冒烟验证"]
-    NFPM --> GHRel["Job 3: github-release\n合并 22 产物 + 统一 checksums.txt\n上传 GitHub Release + SLSA Build Provenance"]
+    NFPM --> GHRel["Job 3: github-release\n合并 14 产物 + 统一 checksums.txt\n上传 GitHub Release + SLSA Build Provenance"]
 
     GHRel -->|"仅稳定 SemVer vX.Y.Z"| Brew["Job 4: publish-homebrew\nwentf9/homebrew-tap (Formula/xops.rb)"]
     GHRel -->|"仅稳定 SemVer vX.Y.Z"| Scoop["Job 5: publish-scoop\nwentf9/scoop-bucket (bucket/xops.json)"]
@@ -24,12 +24,12 @@ flowchart TD
 
 ### 核心设计不变量
 
-1. **产物清单（22 产物 + 1 份统一校验和）**：
-   - `scripts/release/package.go` 与 GitHub Releases 在迁移过渡期内继续产出 8 目标（`linux/darwin/windows/freebsd` × `amd64/arm64`）× 双二进制（`xops` 与 `xops-migrate`）共 **16 个压缩归档**（POSIX `.tar.gz`，Windows `.zip`，严格单条目、无 `xopsvet` 污染），确保需要从上一版配置（`v0.12.0` – `v0.16.0`）升级至 `v0.17.0+` 的用户仍可直接下载 `xops-migrate-*` 归档（或通过 `make build-migrate` 从源码构建；该工具计划在两个版本后即 `v0.19.0` 移除），同时不给系统包仓库与日常自升级增加额外负担。
+1. **产物清单（14 产物 + 1 份统一校验和）**：
+   - `scripts/release/package.go` 与 GitHub Releases 产出 8 目标（`linux/darwin/windows/freebsd` × `amd64/arm64`）单二进制 `xops` 共 **8 个压缩归档**（POSIX `.tar.gz`，Windows `.zip`，严格单条目、无 `xopsvet` 污染；旧版一次性迁移工具 `xops-migrate` 已按计划于 `v0.19.0` 移出，历史预编译归档保留在 GitHub Releases `v0.17.0` / `v0.18.0`）。
    - `build-linux-packages` 通过 nFPM 产出 **6 个仅安装 `/usr/bin/xops` 的 Linux 原生包**（`amd64` / `arm64` × `.deb` / `.rpm` / `.apk`），并在 `debian:bookworm-slim`、`rockylinux:9`、`alpine:3.21` 容器内执行真实安装冒烟测试（校验 `xops version --json` 并确认系统包未安装 `xops-migrate`）。
-   - `distgen.go merge-checksums` 将 16 个核心归档与 6 个 Linux 原生包合并为按文件名排序的 22 行 `checksums.txt`，连同全部 22 个产物一起上传至 GitHub Release，并通过 `actions/attest@v4`（Node 24 运行时；其余工作流节点同步锁定 `actions/checkout@v7`、`actions/setup-go@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8` 与 `softprops/action-gh-release@v3`）签发 SLSA Build Provenance 证明。
+   - `distgen.go merge-checksums` 将 8 个核心归档与 6 个 Linux 原生包合并为按文件名排序的 14 行 `checksums.txt`，连同全部 14 个产物一起上传至 GitHub Release，并通过 `actions/attest@v4`（Node 24 运行时；其余工作流节点同步锁定 `actions/checkout@v7`、`actions/setup-go@v7`、`actions/upload-artifact@v7`、`actions/download-artifact@v8` 与 `softprops/action-gh-release@v3`）签发 SLSA Build Provenance 证明。
 2. **`xops` 单二进制分发与包管理器护栏标记**：
-   - 所有官方系统包（Homebrew、Scoop、APT、RPM、APK）、一键安装脚本（`install.sh` / `install.ps1`）与自升级命令（`xops upgrade`）均**仅分发与管理主程序 `xops`**（Windows 官方渠道为 Scoop Bucket、PowerShell `install.ps1` 与 `xops upgrade`）；`xops-migrate` 仅作为 `v0.12.0` – `v0.16.0` -> `v0.17.0+` 一次性迁移工具在 GitHub Releases 与 `make build-migrate` 中提供（计划在两个版本后即 `v0.19.0` 移除），不随系统包或自升级打包。
+   - 所有官方分发渠道（GitHub Releases、Homebrew、Scoop、APT、RPM、APK）、一键安装脚本（`install.sh` / `install.ps1`）与自升级命令（`xops upgrade`）均**仅分发与管理主程序 `xops`**（Windows 官方渠道为 Scoop Bucket、PowerShell `install.ps1` 与 `xops upgrade`）。
    - Linux 原生包（`.deb`/`.rpm`/`.apk`）统一仅写入 `/usr/bin/xops`（`0755`，不含 `/usr/bin/xops-migrate`）、许可文件（`0644`：`.deb` 安装至 `/usr/share/doc/xops/copyright` 满足 Debian Policy §12.5，`.rpm` 安装至 `/usr/share/licenses/xops/LICENSE` 并标记 `%license`，`.apk` 安装至 `/usr/share/licenses/xops/LICENSE` 且通过独立配置显式声明顶层 `release: "0"` 生成 `-r0` 版本）以及只读来源标记文件 `/usr/share/xops/install-channel`（内容分别为 `apt`、`rpm`、`apk`），供 `xops upgrade` 在运行时精确识别包管理器来源并拒绝原地覆盖。
    - 一键脚本 `install.sh` / `install.ps1` 仅安装主程序 `xops`，并原子写入权限为 `0600` 的 `~/.xops/install-receipt.json`（遵循 `XOPS_HOME`，固定 7 字段：`schema_version`、`install_method`、`repo`、`install_dir`、`binary_path`、`installed_version`、`installed_at`）。
 3. **零外部 SaaS 成本与站点隔离**：
@@ -223,8 +223,8 @@ rm -rf "$WORK_DIR"
 
 | Tag 类型 | 示例 | `github-release` 行为 | 外部包管理仓库（Homebrew / Scoop / APT-RPM-APK） |
 | --- | --- | --- | --- |
-| **稳定版（不含 `-`）** | `v0.17.0`、`v0.17.1` | 创建正式 GitHub Release（`prerelease: false`），上传 22 产物 + `checksums.txt` + SLSA Build Provenance | **自动全渠道发布**（未配置 Secret 的渠道安全跳过） |
-| **预发布版（含 `-`）** | `v0.17.0-rc.1`、`v0.18.0-beta.1` | 创建预发布 GitHub Release（`prerelease: true`），上传 22 产物 + `checksums.txt` + SLSA Build Provenance | **默认全部跳过**，严防 RC / Beta 版本流入生产稳定通道 |
+| **稳定版（不含 `-`）** | `v0.17.0`、`v0.17.1` | 创建正式 GitHub Release（`prerelease: false`），上传 14 产物 + `checksums.txt` + SLSA Build Provenance | **自动全渠道发布**（未配置 Secret 的渠道安全跳过） |
+| **预发布版（含 `-`）** | `v0.17.0-rc.1`、`v0.18.0-beta.1` | 创建预发布 GitHub Release（`prerelease: true`），上传 14 产物 + `checksums.txt` + SLSA Build Provenance | **默认全部跳过**，严防 RC / Beta 版本流入生产稳定通道 |
 
 - 测试人员与早期试用者仍可通过以下方式显式安装或升级到预发布版本：
   ```bash
@@ -256,7 +256,7 @@ gh workflow run release.yml -R wentf9/xops-cli \
 ```
 
 观察工作流执行日志（`gh run watch -R wentf9/xops-cli`），重点核验：
-- `build-release`：`package.go self-test`、`distgen.go self-test` 与 16 归档严格验收通过；
+- `build-release`：`package.go self-test`、`distgen.go self-test` 与 8 归档严格验收通过；
 - `build-linux-packages`：`debian:bookworm-slim`、`rockylinux:9`、`alpine:3.21` 容器内安装包并运行 `xops version --json` 通过，同时确认系统包未安装 `xops-migrate`；
 - `publish-linux-repos`：本地构建 APT/RPM/APK 索引并在容器内完成验签解析。
 
@@ -302,7 +302,7 @@ npm run docs:check
 
 正式发版完成后，按以下清单抽检各目标平台：
 
-1. **GitHub Release**：确认 22 个归档/包文件（含 `xops-*`、供旧版迁移使用的 `xops-migrate-*` 归档与 6 个 Linux 原生包）、`checksums.txt` 与 SLSA Build Provenance 证明齐全，且无 `xopsvet` 残留。
+1. **GitHub Release**：确认 14 个归档/包文件（8 个 `xops-*` 归档与 6 个 Linux 原生包）、`checksums.txt` 与 SLSA Build Provenance 证明齐全，且无 `xopsvet` 残留。
 2. **Homebrew（macOS / Linux）**：`brew install wentf9/tap/xops` -> `xops version --json` -> 执行 `xops upgrade` 确认拒绝原地覆盖并提示 `brew upgrade wentf9/tap/xops`。
 3. **Windows（Scoop / 脚本）**：先添加 Bucket 再安装并验证 `xops` 与自升级护栏：
    ```powershell

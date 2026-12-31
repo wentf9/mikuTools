@@ -645,7 +645,6 @@ func isRootErrorTemplateKey(key string) bool {
 		"cli.err.", "cli.field.", "cli.exit.",
 		"interact.err.", "mcpcmd.err.", "muxdaemon.err.",
 		"sftpshell.err.", "tui.err.",
-		"migrate.schema.", "migrate.vault.", "migrate.transform.", "migrate.apply.",
 	} {
 		if strings.HasPrefix(key, prefix) {
 			return true

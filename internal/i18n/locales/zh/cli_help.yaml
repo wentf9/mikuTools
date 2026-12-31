@@ -131,7 +131,7 @@ cli.help.upgrade: |
     xops upgrade --version v0.17.0
     xops self-update --json
 
-  提示：若需迁移旧版（≤ v0.16.0）配置或凭据，请运行独立工具 'xops-migrate'。
+  提示：若需迁移旧版（≤ v0.16.0）配置或凭据，请从 GitHub Releases（v0.18.0 历史版本）下载独立工具 'xops-migrate'。
 
 cli.help.ssh: |
   用法：

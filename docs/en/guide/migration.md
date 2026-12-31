@@ -1,9 +1,9 @@
 # Upgrading from ≤ v0.16.0 (Migration Guide)
 
-Starting with **`v0.17.0`**, `xops` uses the `version: 2` configuration format (`~/.xops/config.yaml`) and does not read `xops_config.yaml` from `v0.16.0` or earlier directly. To provide a safe, rollback-capable upgrade path, XOps ships a standalone **`xops-migrate`** binary that migrates previous-format configs, offline encrypted vaults, OS keychains on Linux, macOS, and Windows, and legacy playbooks.
+Starting with **`v0.17.0`**, `xops` uses the `version: 2` configuration format (`~/.xops/config.yaml`) and does not read `xops_config.yaml` from `v0.16.0` or earlier directly. To provide a safe, rollback-capable upgrade path, the historical **`v0.17.0` and `v0.18.0`** releases shipped a prebuilt standalone **`xops-migrate`** binary that migrates previous-format configs, offline encrypted vaults, OS keychains on Linux, macOS, and Windows, and legacy playbooks.
 
-> **Sunset Lifecycle Notice (Frozen / Maintenance-Only)**:
-> `xops-migrate` is a one-time upgrade bridge from the previous configuration format (`v0.12.0` – `v0.16.0`) to **`v0.17.0+`** and is **frozen in maintenance-only mode starting in `v0.17.0`**: no new features will be added, and only blocking upgrade bugs will be fixed. It stays in the `v0.17.x` and `v0.18.x` release cycles and is planned for removal from the repository and future release packages in **`v0.19.0`**. Historical static archives containing `xops-migrate` will remain downloadable on [GitHub Releases](https://github.com/wentf9/xops-cli/releases) for deferred migrations.
+> **Lifecycle Notice (Removed in `v0.19.0`)**:
+> `xops-migrate` served as a one-time upgrade bridge from the previous configuration format (`v0.12.0` – `v0.16.0`) to **`v0.17.0+`** across the `v0.17.0` and `v0.18.0` release cycles and has been **removed from the repository and release packages starting in `v0.19.0`**. Prebuilt static archives containing `xops-migrate` (recommended: [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)) remain permanently downloadable on [GitHub Releases](https://github.com/wentf9/xops-cli/releases) for deferred migrations.
 
 > **Legacy Coexistence Hint**: When `~/.xops/config.yaml` does not exist yet while a legacy `xops_config.yaml` is present under `XOPS_HOME` or `XOPS_CONFIG_DIR`, `xops` blocks operational commands with `not_configured`. It performs only a read-only filename check (never opening the file or creating lock files) and prompts you to run `xops init` or migrate via `xops-migrate`. Once `config.yaml` exists, `xops doctor` continues reporting `legacy_config_detected` until you archive or remove the old file.
 
@@ -21,7 +21,7 @@ XOps has gone through three configuration generations (full changelogs and upgra
 - **Pre-`v0.12.0` configs and inline secrets are rejected**:
   - If a legacy config predates `v0.12.0` (`schema_version` is missing or `< 2`, such as `schema_version: 1`), or if `secret.key` or `xops_passwords.json` still exists in the source directory, `xops-migrate` fails closed with `legacy_schema_v1_unsupported`. Download a `v0.12.0` – `v0.16.0` release (recommended: `v0.16.0`) from [GitHub Releases](https://github.com/wentf9/xops-cli/releases), run `xops credential migrate --to <store>` to upgrade to `schema_version: 2`, verify connections, run `xops credential finalize-migration` to remove old artifacts, and then run `xops-migrate`.
   - Any `schema_version: 2` config containing inline plaintext secrets fails closed with `invalid_legacy_config`.
-- **Obtaining `xops-migrate`**: Download the static platform archive from [GitHub Releases](https://github.com/wentf9/xops-cli/releases), or build it explicitly from source with `make build-migrate`.
+- **Obtaining `xops-migrate`**: Download the prebuilt `xops-migrate-*` static platform archive from [GitHub Releases](https://github.com/wentf9/xops-cli/releases) (`v0.17.0` / [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)).
 
 ## 2. Migration Workflow
 

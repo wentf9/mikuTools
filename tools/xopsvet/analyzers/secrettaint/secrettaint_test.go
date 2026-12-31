@@ -29,6 +29,5 @@ func TestSecretTaint(t *testing.T) {
 		"github.com/wentf9/xops-cli/core/internal/sshnet/dial/chanconn",
 		"github.com/wentf9/xops-cli/core/internal/sshnet/priv",
 		"github.com/wentf9/xops-cli/core/internal/sim",
-		"github.com/wentf9/xops-cli/internal/migrate/legacyvault",
 	)
 }
