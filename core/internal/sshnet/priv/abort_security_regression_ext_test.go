@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.uber.org/goleak"
@@ -31,8 +33,13 @@ func TestEscalator_AbortSecurityAndProtocolRegressions(t *testing.T) {
 
 func testPostReadyCancelAndTimeout(t *testing.T) {
 	defer goleak.VerifyNone(t)
+	synctest.Test(t, runPostReadyCancelCase)
+	synctest.Test(t, runPostReadyTimeoutCase)
+}
 
+func runPostReadyCancelCase(t *testing.T) {
 	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	neverEnd := make(chan struct{})
 	sessCancel := newScriptedSession(0, func(cmd string, closedCh <-chan struct{}) (io.Reader, io.Reader) {
 		readyTok := extractBracketToken(cmd, `[xops-priv-ready-`)
@@ -65,7 +72,10 @@ func testPostReadyCancelAndTimeout(t *testing.T) {
 		t.Fatalf("就绪后取消须返回 context.Canceled，实际 %v", err)
 	}
 	assertOutcomeUnknownNoRetry(t, out)
+}
 
+func runPostReadyTimeoutCase(t *testing.T) {
+	neverEnd := make(chan struct{})
 	sessTimeout := newScriptedSession(0, func(cmd string, closedCh <-chan struct{}) (io.Reader, io.Reader) {
 		readyTok := extractBracketToken(cmd, `[xops-priv-ready-`)
 		outR := &gatedStepReader{closedCh: closedCh, steps: []readStep{{waitCh: neverEnd, err: io.EOF}}}
@@ -80,12 +90,20 @@ func testPostReadyCancelAndTimeout(t *testing.T) {
 	})
 	sessTimeout.blackhole = true
 	defer sessTimeout.releaseBlackhole()
+
+	esc, _ := priv.NewEscalator(priv.Config{Entropy: tck.NewDeterministicEntropy(81)})
 	reqTO, _ := ports.NewPrivilegeRequest(ports.PrivilegeRequestSpec{
 		Method:  ports.PrivilegeMethodSudo,
 		Command: tck.MustCommandPlan(t, "sleep 3600"),
 		Timeout: algebraic.Some(algebraic.FromStdDuration(30 * time.Millisecond)),
 	})
-	outTO, errTO := esc.RunPrivileged(context.Background(), &scriptedOpener{session: sessTimeout}, reqTO, nil, ports.ExecStreams{})
+	var readyCalled atomic.Bool
+	outTO, errTO := esc.RunPrivileged(context.Background(), &scriptedOpener{session: sessTimeout}, reqTO, nil, ports.ExecStreams{
+		OnPrivilegeReady: func(bool) { readyCalled.Store(true) },
+	})
+	if !readyCalled.Load() {
+		t.Fatal("req.Timeout 到期前必须已触发 OnPrivilegeReady")
+	}
 	if !errors.Is(errTO, context.DeadlineExceeded) {
 		t.Fatalf("就绪后 req.Timeout 到期须返回 DeadlineExceeded，实际 %v", errTO)
 	}
@@ -102,27 +120,29 @@ func assertOutcomeUnknownNoRetry(t *testing.T, out execution.ExecutionOutcome) {
 
 func testBlackholeHandshakeTimeout(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	neverEnd := make(chan struct{})
-	sess := newScriptedSession(1, func(_ string, closedCh <-chan struct{}) (io.Reader, io.Reader) {
-		out := &gatedStepReader{closedCh: closedCh, steps: []readStep{{waitCh: neverEnd, err: io.EOF}}}
-		errR := &gatedStepReader{closedCh: closedCh, steps: []readStep{{waitCh: neverEnd, err: io.EOF}}}
-		return out, errR
-	})
-	sess.blackhole = true
-	defer sess.releaseBlackhole()
+	synctest.Test(t, func(t *testing.T) {
+		neverEnd := make(chan struct{})
+		sess := newScriptedSession(1, func(_ string, closedCh <-chan struct{}) (io.Reader, io.Reader) {
+			out := &gatedStepReader{closedCh: closedCh, steps: []readStep{{waitCh: neverEnd, err: io.EOF}}}
+			errR := &gatedStepReader{closedCh: closedCh, steps: []readStep{{waitCh: neverEnd, err: io.EOF}}}
+			return out, errR
+		})
+		sess.blackhole = true
+		defer sess.releaseBlackhole()
 
-	esc, _ := priv.NewEscalator(priv.Config{
-		Entropy:          tck.NewDeterministicEntropy(82),
-		HandshakeTimeout: 30 * time.Millisecond,
+		esc, _ := priv.NewEscalator(priv.Config{
+			Entropy:          tck.NewDeterministicEntropy(82),
+			HandshakeTimeout: 30 * time.Millisecond,
+		})
+		req, _ := ports.NewPrivilegeRequest(ports.PrivilegeRequestSpec{
+			Method:  ports.PrivilegeMethodSudo,
+			Command: tck.MustCommandPlan(t, "id"),
+		})
+		out, err := esc.RunPrivileged(context.Background(), &scriptedOpener{session: sess}, req, nil, ports.ExecStreams{})
+		if !errors.Is(err, context.DeadlineExceeded) || out != nil {
+			t.Fatalf("黑洞对端握手超时须 O(1) 返回 (nil, DeadlineExceeded)，实际 out=%#v err=%v", out, err)
+		}
 	})
-	req, _ := ports.NewPrivilegeRequest(ports.PrivilegeRequestSpec{
-		Method:  ports.PrivilegeMethodSudo,
-		Command: tck.MustCommandPlan(t, "id"),
-	})
-	out, err := esc.RunPrivileged(context.Background(), &scriptedOpener{session: sess}, req, nil, ports.ExecStreams{})
-	if !errors.Is(err, context.DeadlineExceeded) || out != nil {
-		t.Fatalf("黑洞对端握手超时须 O(1) 返回 (nil, DeadlineExceeded)，实际 out=%#v err=%v", out, err)
-	}
 }
 
 func testNonPTYStdoutNoConfusedDeputy(t *testing.T) {
