@@ -146,11 +146,11 @@ func TestForwarder_StreamLocalBindUnlinkAndMask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("默认 0177 掩码接管失败: %v", err)
 	}
+	defer func() { _ = hOwner.Close() }()
 	if runtime.GOOS != "windows" {
 		assertSocketPerm(t, sockPath, 0o600)
 	}
 	if err := roundTripUnixForward(ctx, hOwner.BoundAddr(), "owner-only-ok"); err != nil {
-		_ = hOwner.Close()
 		t.Fatalf("默认 0600 OwnerOnly 往返失败: %v", err)
 	}
 	_ = hOwner.Close()

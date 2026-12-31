@@ -94,6 +94,7 @@ func TestForwarder_StartupCtxDecoupledUpstreamAutoCloseAndNoZombieTUN(t *testing
 		cancelStart()
 		t.Fatalf("StartForward(-L): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 	cancelStart()
 	if !h.IsValid() {
 		_ = h.Close()
@@ -139,6 +140,7 @@ func verifyNoZombieTUNBridge(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("StartForward(TUN): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 	_ = remoteW.Close()
 	select {
 	case <-h.Done():

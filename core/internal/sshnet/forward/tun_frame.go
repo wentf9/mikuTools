@@ -83,14 +83,17 @@ func runBidirectionalTUN(
 		}
 		shutdown()
 	}
-	runErr := conc.RunWait(ctx, func(wCtx context.Context, cn *conc.Nursery) error {
-		if err := cn.Go(func(tCtx context.Context) error {
-			record(pumpLocalToRemoteTUN(tCtx, remoteTUN, localDev, onTXDrop))
+	// 传给双泵的必须是与 bridgeTUNFrames 看门狗同一层的 ctx：
+	// Go cancelCtx.cancel 先 close(c.done) 再递归取消子 context，
+	// 若泵检查子 context，看门狗可能在子 context 尚未标记已取消前先 closeBoth()，导致帧中关停误报 RX desync。
+	runErr := conc.RunWait(ctx, func(_ context.Context, cn *conc.Nursery) error {
+		if err := cn.Go(func(context.Context) error {
+			record(pumpLocalToRemoteTUN(ctx, remoteTUN, localDev, onTXDrop))
 			return nil
 		}); err != nil {
 			return err
 		}
-		record(pumpRemoteToLocalTUN(wCtx, localDev, remoteTUN, onRXDesync))
+		record(pumpRemoteToLocalTUN(ctx, localDev, remoteTUN, onRXDesync))
 		return nil
 	})
 	if firstErr != nil {

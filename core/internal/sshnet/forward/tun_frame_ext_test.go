@@ -249,6 +249,7 @@ func TestForwarder_TUNL3RoundTripIPv4AndIPv6(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartForward(TUN L3): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 
 	v4Pkt := makeTestIPv4(6, []byte("hello-ipv4-tun"))
 	v6Pkt := makeTestIPv6([]byte("hello-ipv6-tun"))
@@ -419,6 +420,7 @@ func TestForwarder_TUNRXMalformedImmediateTeardown(t *testing.T) {
 			if err != nil {
 				t.Fatalf("StartForward(TUN): %v", err)
 			}
+			defer func() { _ = h.Close() }()
 			remote.pushRX(tc.wire)
 			remote.closeRX()
 

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +24,10 @@ import (
 
 type activeConnCounter interface {
 	ActiveConns() uint32
+}
+
+type closeWriteConn interface {
+	CloseWrite() error
 }
 
 type midFrameBlockingRemoteTUN struct {
@@ -125,10 +128,10 @@ func verifyTUNCleanShutdownMode(
 	if err != nil {
 		t.Fatalf("StartForward(TUN): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 	select {
 	case <-remote.midFrameBlocked:
 	case <-time.After(2 * time.Second):
-		_ = h.Close()
 		t.Fatalf("%s: 等待 RX 进入帧中阻塞超时", name)
 	}
 
@@ -136,7 +139,6 @@ func verifyTUNCleanShutdownMode(
 	select {
 	case <-h.Done():
 	case <-time.After(2 * time.Second):
-		_ = h.Close()
 		t.Fatalf("%s: 等待 Handle.Done 超时", name)
 	}
 	_ = h.Close()
@@ -158,9 +160,28 @@ func waitForActiveConns(t *testing.T, cnt activeConnCounter, want uint32) {
 		if cnt.ActiveConns() == want {
 			return
 		}
-		runtime.Gosched()
+		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("等待 ActiveConns()=%d 超时，实际=%d", want, cnt.ActiveConns())
+}
+
+func verifySOCKS5MethodGreeting(t *testing.T, conn net.Conn) {
+	t.Helper()
+	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		t.Fatalf("Write SOCKS5 greeting: %v", err)
+	}
+	var mRep [2]byte
+	if _, err := io.ReadFull(conn, mRep[:]); err != nil || mRep != [2]byte{0x05, 0x00} {
+		t.Fatalf("Read SOCKS5 method reply = (%x, %v), want 0500", mRep, err)
+	}
+}
+
+func closeWriteOrClose(conn net.Conn) {
+	if hc, ok := conn.(closeWriteConn); ok {
+		_ = hc.CloseWrite()
+		return
+	}
+	_ = conn.Close()
 }
 
 func TestHandle_ActiveConnsTracking(t *testing.T) {
@@ -188,6 +209,7 @@ func verifyLocalAndDynamicTCPActiveConns(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("StartForward(-L TCP): %v", err)
 	}
+	defer func() { _ = lh.Close() }()
 	lCnt := lh.(activeConnCounter)
 	if lCnt.ActiveConns() != 0 {
 		t.Fatalf("-L TCP 初始 ActiveConns 期望 0，实际 %d", lCnt.ActiveConns())
@@ -195,12 +217,17 @@ func verifyLocalAndDynamicTCPActiveConns(t *testing.T, ctx context.Context) {
 	var dialer net.Dialer
 	c1, err := dialer.DialContext(ctx, "tcp", lh.BoundAddr())
 	if err != nil {
-		_ = lh.Close()
 		t.Fatalf("Dial -L TCP: %v", err)
 	}
+	defer func() { _ = c1.Close() }()
+	_ = c1.SetDeadline(time.Now().Add(3 * time.Second))
 	waitForActiveConns(t, lCnt, 1)
-	_ = c1.Close()
+	if err := verifyPipeEcho(c1, "ping", "TCP:10.0.0.1:80|ping"); err != nil {
+		t.Fatalf("-L TCP 回显失败: %v", err)
+	}
+	closeWriteOrClose(c1)
 	waitForActiveConns(t, lCnt, 0)
+	_ = c1.Close()
 	_ = lh.Close()
 
 	dSpec, _ := ports.NewForwardSpec(ports.ForwardDynamic, "127.0.0.1:0", "")
@@ -208,15 +235,19 @@ func verifyLocalAndDynamicTCPActiveConns(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("StartForward(-D TCP): %v", err)
 	}
+	defer func() { _ = dh.Close() }()
 	dCnt := dh.(activeConnCounter)
 	dc, err := dialer.DialContext(ctx, "tcp", dh.BoundAddr())
 	if err != nil {
-		_ = dh.Close()
 		t.Fatalf("Dial -D TCP: %v", err)
 	}
+	defer func() { _ = dc.Close() }()
+	_ = dc.SetDeadline(time.Now().Add(3 * time.Second))
 	waitForActiveConns(t, dCnt, 1)
-	_ = dc.Close()
+	verifySOCKS5MethodGreeting(t, dc)
+	closeWriteOrClose(dc)
 	waitForActiveConns(t, dCnt, 0)
+	_ = dc.Close()
 	_ = dh.Close()
 }
 
@@ -232,16 +263,22 @@ func verifyUnixActiveConns(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("StartForward(-L Unix): %v", err)
 	}
+	defer func() { _ = lh.Close() }()
 	lCnt := lh.(activeConnCounter)
 	cpL, _ := osfs.ValidateControlSocketPath(lh.BoundAddr())
 	ucL, _, err := osfs.DialUnixVerified(ctx, cpL)
 	if err != nil {
-		_ = lh.Close()
 		t.Fatalf("Dial -L Unix: %v", err)
 	}
+	defer func() { _ = ucL.Close() }()
+	_ = ucL.SetDeadline(time.Now().Add(3 * time.Second))
 	waitForActiveConns(t, lCnt, 1)
-	_ = ucL.Close()
+	if err := verifyPipeEcho(ucL, "ping", "TCP:10.0.0.2:80|ping"); err != nil {
+		t.Fatalf("-L Unix 回显失败: %v", err)
+	}
+	_ = ucL.CloseWrite()
 	waitForActiveConns(t, lCnt, 0)
+	_ = ucL.Close()
 	_ = lh.Close()
 
 	dSock := filepath.Join(sockDir, "act-d.sock")
@@ -250,16 +287,20 @@ func verifyUnixActiveConns(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("StartForward(-D Unix): %v", err)
 	}
+	defer func() { _ = dh.Close() }()
 	dCnt := dh.(activeConnCounter)
 	cpD, _ := osfs.ValidateControlSocketPath(dh.BoundAddr())
 	ucD, _, err := osfs.DialUnixVerified(ctx, cpD)
 	if err != nil {
-		_ = dh.Close()
 		t.Fatalf("Dial -D Unix: %v", err)
 	}
+	defer func() { _ = ucD.Close() }()
+	_ = ucD.SetDeadline(time.Now().Add(3 * time.Second))
 	waitForActiveConns(t, dCnt, 1)
-	_ = ucD.Close()
+	verifySOCKS5MethodGreeting(t, ucD)
+	_ = ucD.CloseWrite()
 	waitForActiveConns(t, dCnt, 0)
+	_ = ucD.Close()
 	_ = dh.Close()
 }
 
@@ -276,8 +317,10 @@ func verifyRemoteAndReverseDynamicActiveConns(t *testing.T, ctx context.Context)
 	if err != nil {
 		t.Fatalf("StartForward(-R TCP): %v", err)
 	}
+	defer func() { _ = rh.Close() }()
 	rCnt := rh.(activeConnCounter)
 	cliR, srvR := net.Pipe()
+	defer func() { _ = cliR.Close() }()
 	trR.remoteLn.push(srvR)
 	waitForActiveConns(t, rCnt, 1)
 	_ = cliR.Close()
@@ -298,8 +341,10 @@ func verifyRemoteAndReverseDynamicActiveConns(t *testing.T, ctx context.Context)
 	if err != nil {
 		t.Fatalf("StartForward(-R reverse dynamic): %v", err)
 	}
+	defer func() { _ = rdh.Close() }()
 	rdCnt := rdh.(activeConnCounter)
 	cRD := openReverseSOCKS5Session(t, trRD.remoteLn, "svc.example", 443)
+	defer func() { _ = cRD.Close() }()
 	waitForActiveConns(t, rdCnt, 1)
 	_ = cRD.Close()
 	waitForActiveConns(t, rdCnt, 0)
@@ -321,9 +366,9 @@ func verifyTUNActiveConns(t *testing.T, ctx context.Context) {
 	if err != nil {
 		t.Fatalf("StartForward(TUN): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 	cnt := h.(activeConnCounter)
 	if cnt.ActiveConns() != 1 {
-		_ = h.Close()
 		t.Fatalf("活跃 TUN Handle ActiveConns() 期望 1，实际 %d", cnt.ActiveConns())
 	}
 	_ = h.Close()
@@ -493,6 +538,7 @@ func verifyReverseSOCKS5ErrorReplyAbortsOnClose(t *testing.T, ctx context.Contex
 	if err != nil {
 		t.Fatalf("StartForward(-R): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 
 	cli, srv := net.Pipe()
 	tr.remoteLn.push(srv)

@@ -233,6 +233,7 @@ func TestForwarder_ReverseSOCKS5_AddressFamilyEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartForward(-4): %v", err)
 	}
+	defer func() { _ = h4.Close() }()
 	if rep := runReverseSOCKS5Handshake(t, tr4, buildSOCKS5IPReq("2001:db8::5", 80)); rep != 0x08 {
 		t.Fatalf("-4 拒绝 IPv6 字面量期望 0x08，实际 %#x", rep)
 	}
@@ -257,6 +258,7 @@ func TestForwarder_ReverseSOCKS5_AddressFamilyEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartForward(-6): %v", err)
 	}
+	defer func() { _ = h6.Close() }()
 	if rep := runReverseSOCKS5Handshake(t, tr6, buildSOCKS5IPReq("203.0.113.5", 443)); rep != 0x08 {
 		t.Fatalf("-6 拒绝 IPv4 字面量期望 0x08，实际 %#x", rep)
 	}
@@ -438,11 +440,11 @@ func TestForwarder_DynamicUnixSOCKS5_EndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartForward(-D unix): %v", err)
 	}
+	defer func() { _ = h.Close() }()
 	if runtime.GOOS != "windows" {
 		assertSocketPerm(t, sockPath, 0o600)
 	}
 	if err := roundTripUnixSOCKS5(ctx, h.BoundAddr(), "unix-zero-dns.invalid", 8443, "unix-socks-ok"); err != nil {
-		_ = h.Close()
 		t.Fatalf("-D Unix SOCKS5 往返失败: %v", err)
 	}
 	if err := h.Close(); err != nil {
@@ -472,9 +474,9 @@ func verifyDynamicUnixMask0117(t *testing.T, ctx context.Context, fwd *forward.F
 	if err != nil {
 		t.Fatalf("Unix -D mask=0117 绑定失败: %v", err)
 	}
+	defer func() { _ = hMask.Close() }()
 	assertSocketPerm(t, sockPath, 0o660)
 	if err := roundTripUnixSOCKS5(ctx, hMask.BoundAddr(), "unix-mask-0117.invalid", 443, "mask-ok"); err != nil {
-		_ = hMask.Close()
 		t.Fatalf("-D Unix 0660 SOCKS5 往返失败: %v", err)
 	}
 	_ = hMask.Close()
