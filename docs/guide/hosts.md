@@ -220,7 +220,7 @@ xops doctor --fix --yes --class orphan_prune
 
 ## 5. 离线配置导入与幂等同步（`xops config import`）
 
-XOps 内置 **`openssh`**、**`csv`** 与 **`xlsx`** 三种离线导入与幂等同步格式（`.xlsx` 纯标准库零依赖解析，拒绝旧版 `.xls` OLE2 文件；从旧版 `xops_config.yaml` 升级请使用独立的 [`xops-migrate`](./migration)）：
+XOps 内置 **`openssh`**、**`csv`** 与 **`xlsx`** 三种离线导入与幂等同步格式（`.xlsx` 纯标准库零依赖解析，拒绝旧版 `.xls` OLE2 文件；从旧版 `xops_config.yaml` 升级请使用历史 `v0.18.0` 独立工具 [`xops-migrate`](./migration)，已于 `v0.19.0` 移出）：
 
 ```bash
 # 查看可用格式与 CSV / XLSX / OpenSSH 列规范

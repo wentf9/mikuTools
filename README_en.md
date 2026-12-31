@@ -25,8 +25,8 @@
 
 **XOps** is a pure-Go, single-binary SSH/SFTP tool for Linux, macOS, Windows, and FreeBSD. Nothing needs to be installed on remote hosts.
 
-- Compatible with common OpenSSH flags (`-p`, `-i`, `-J`, `-X`/`-Y`, `-o`, and all 56 OpenSSH options) and ControlMaster multiplexing; imports and syncs existing `~/.ssh/config`, CSV, or XLSX inventories offline.
-- Covers interactive SSH, concurrent batch execution (including Windows PowerShell), parallel resumable SCP, an interactive SFTP shell, built-in pure-Go ZMODEM transfers (inline SSH/TUI and init-free standalone `rz`/`sz`), port/SOCKS5/TUN tunnels, declarative Playbooks, and a terminal workbench (`xops tui`).
+- Compatible with common OpenSSH flags (`-p`, `-i`, `-J`, `-X`/`-Y`, `-o`, and all 56 OpenSSH options), ControlMaster multiplexing, and `xops ssh-compat` external tool transport (`rsync`, `git`, `sshfs`, `scp -S`/`sftp -S`); imports and syncs existing `~/.ssh/config`, CSV, or XLSX inventories offline.
+- Covers interactive SSH, concurrent batch execution (including Windows PowerShell, safe `--argv` quoting, interactive `--edit`/`--prompt`/`--repl` modes, and batch `--stdin` broadcast), sliding-window pipelined resumable SFTP/SCP, an interactive SFTP shell, built-in pure-Go ZMODEM transfers (inline SSH/TUI and init-free standalone `rz`/`sz`), port/SOCKS5/TUN tunnels, declarative Playbooks, and a terminal workbench (`xops tui`).
 - Disallows plaintext passwords in config files and CLI flags; uses your OS keychain on desktops (macOS Keychain, Windows Credential Manager, Linux Secret Service), falls back to a built-in offline AEAD vault on headless hosts, and supports external credential helpers.
 - Includes a sandboxed MCP server (`stdio` and Streamable HTTP) with directory confinement, read-only vault access, human approval for risky actions (fail-closed when unsupported), and local audit logging.
 
@@ -137,9 +137,15 @@ See [Terminal Workbench (TUI)](docs/en/guide/tui.md).
 Supports standard OpenSSH short flags alongside long aliases (`--port`, `--jump`, `--identity`). Privilege escalation is always explicit (`--priv`, `--sudo`, `--su`, `--doas`) and never triggered implicitly:
 
 ```bash
-# Explicit privilege escalation and Windows PowerShell execution
+# Explicit privilege escalation, Windows PowerShell, and interactive/safe exec (--argv / --edit / --prompt / --repl / batch --stdin)
 xops exec --sudo web-01 -- systemctl status nginx
 xops exec --dialect powershell --interpreter pwsh win-01 -- 'Get-Process | Select-Object -First 5'
+xops exec --argv web-01 -- grep -E 'overlay|br_netfilter' /proc/modules
+xops exec --repl --tags web --stream              # also supports --edit / --prompt scripts and batch --stdin broadcast
+
+# OpenSSH external tool transport (reuses XOps inventory, jump chains, credentials, and audit; also works with sshfs and scp -S / sftp -S)
+rsync -avz -e "xops ssh-compat" ./dist/ web-01:/srv/app/
+GIT_SSH_COMMAND="xops ssh-compat" git clone ssh://deploy@web-01:2222/org/repo.git
 
 # Local forwarding, dynamic SOCKS5 proxy, and background ControlMaster multiplexing
 xops tunnel local web-01 127.0.0.1:18080:127.0.0.1:80
@@ -147,7 +153,7 @@ xops tunnel dynamic web-01 127.0.0.1:1080
 xops mux start -f -S /tmp/xops-mux-web01.sock -o ControlPersist=10m web-01
 xops mux check -S /tmp/xops-mux-web01.sock web-01
 
-# Parallel resumable SCP, single-shot atomic file patch, and interactive SFTP shell
+# Sliding-window pipelined resumable SCP, single-shot atomic file patch, and interactive SFTP shell
 xops scp -r --resume --concurrency 4 ./dist web-01:/srv/app/
 xops sftp patch --old "debug=true" --new "debug=false" web-01 /srv/app/app.ini
 xops sftp web-01
@@ -314,6 +320,6 @@ Under `--policy strict_agent --json`, read-only queries return canonical English
 
 ## Upgrading & License
 
-- **Upgrading to `v0.17.0+` from `v0.16.0` or earlier**: See the [Upgrade & Migration Guide](docs/en/guide/migration.md) (covers `xops-migrate`; release notes are on [GitHub Releases](https://github.com/wentf9/xops-cli/releases)).
+- **Upgrading to `v0.17.0+` from `v0.16.0` or earlier**: See the [Upgrade & Migration Guide](docs/en/guide/migration.md) (the standalone `xops-migrate` binary was removed in `v0.19.0`, with historical prebuilt archives remaining on [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0); release notes are on [GitHub Releases](https://github.com/wentf9/xops-cli/releases)).
 - **Legacy Agent Skill**: `v0.17.0` removed `skills/xops-agent/`; if you previously installed the legacy `xops-agent` skill, uninstall or delete it after upgrading (see [AI Integration & Safety Overview](docs/en/guide/agent-skill.md)).
 - **License**: [MIT License](LICENSE).

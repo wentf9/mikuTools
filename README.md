@@ -25,8 +25,8 @@
 
 **XOps** 是纯 Go 构建的单二进制 SSH/SFTP 运维工具，支持 Linux、macOS、Windows 和 FreeBSD，不需要在远端服务器安装任何 Agent。
 
-- 兼容常用 OpenSSH 参数（`-p`、`-i`、`-J`、`-X`/`-Y`、`-o` 等 56 项选项）和 ControlMaster 连接复用，支持从 `~/.ssh/config`、CSV 或 XLSX 离线同步主机列表。
-- 包含交互式 SSH、批量并发执行（支持 Linux / macOS / Windows PowerShell）、并行断点续传 SCP、交互式 SFTP Shell、纯 Go ZMODEM 传输（交互式 SSH/TUI 内联与独立免配置 `rz`/`sz`）、端口/SOCKS5/TUN 隧道、Playbook 编排和终端工作台（`xops tui`）。
+- 兼容常用 OpenSSH 参数（`-p`、`-i`、`-J`、`-X`/`-Y`、`-o` 等 56 项选项）、ControlMaster 连接复用与 `xops ssh-compat` 外部工具传输（直接配合 `rsync`、`git`、`sshfs`、`scp -S`/`sftp -S`），支持从 `~/.ssh/config`、CSV 或 XLSX 离线同步主机列表。
+- 包含交互式 SSH、批量并发执行（支持 Linux / macOS / Windows PowerShell、`--argv` 安全传参、`--edit`/`--prompt`/`--repl` 交互模式与批量 `--stdin` 广播）、滑动窗口流水线断点续传 SFTP/SCP、交互式 SFTP Shell、纯 Go ZMODEM 传输（交互式 SSH/TUI 内联与独立免配置 `rz`/`sz`）、端口/SOCKS5/TUN 隧道、Playbook 编排和终端工作台（`xops tui`）。
 - 配置文件与命令行禁止明文密码；桌面默认使用系统钥匙串（macOS Keychain / Windows Credential Manager / Linux Secret Service），无头环境回退内置离线 AEAD 加密库，并支持外部凭据助手。
 - 内置沙箱化 MCP 服务端（`stdio` / Streamable HTTP），默认在目录沙箱、只读凭据库、人工审批（无审批通道直接拒绝）和本地审计约束下运行。
 
@@ -137,9 +137,15 @@ xops tui
 支持 OpenSSH 常用短参数与可读长别名（如 `--port`、`--jump`、`--identity`）。提权必须显式传入 `--priv` / `--sudo` / `--su` / `--doas`，不会隐式触发：
 
 ```bash
-# 显式提权与 Windows PowerShell 执行
+# 显式提权、Windows PowerShell 与交互/安全执行（--argv / --edit / --prompt / --repl / 批量 --stdin）
 xops exec --sudo web-01 -- systemctl status nginx
 xops exec --dialect powershell --interpreter pwsh win-01 -- 'Get-Process | Select-Object -First 5'
+xops exec --argv web-01 -- grep -E 'overlay|br_netfilter' /proc/modules
+xops exec --repl --tags web --stream              # 亦支持 --edit / --prompt 编写脚本与批量 --stdin 广播
+
+# 外部 OpenSSH 工具传输（复用 XOps 清单、跳板链、凭据与审计；亦支持 sshfs 与 scp -S / sftp -S）
+rsync -avz -e "xops ssh-compat" ./dist/ web-01:/srv/app/
+GIT_SSH_COMMAND="xops ssh-compat" git clone ssh://deploy@web-01:2222/org/repo.git
 
 # 本地端口转发、动态 SOCKS5 代理与后台 ControlMaster 复用
 xops tunnel local web-01 127.0.0.1:18080:127.0.0.1:80
@@ -147,7 +153,7 @@ xops tunnel dynamic web-01 127.0.0.1:1080
 xops mux start -f -S /tmp/xops-mux-web01.sock -o ControlPersist=10m web-01
 xops mux check -S /tmp/xops-mux-web01.sock web-01
 
-# 并行断点续传 SCP、远端文件原子修补与交互式 SFTP Shell
+# 滑动窗口流水线断点续传 SCP、远端文件原子修补与交互式 SFTP Shell
 xops scp -r --resume --concurrency 4 ./dist web-01:/srv/app/
 xops sftp patch --old "debug=true" --new "debug=false" web-01 /srv/app/app.ini
 xops sftp web-01
@@ -314,6 +320,6 @@ xops sftp stat --policy strict_agent --json web-01 /etc/hostname
 
 ## 升级与开源协议
 
-- **从 `v0.16.0` 及更早版本升级至 `v0.17.0+`**：见 [旧版升级迁移指南](docs/guide/migration.md)（含 `xops-migrate` 迁移步骤，各版本变更见 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)）。
+- **从 `v0.16.0` 及更早版本升级至 `v0.17.0+`**：见 [旧版升级迁移指南](docs/guide/migration.md)（独立工具 `xops-migrate` 已于 `v0.19.0` 移出，历史预编译归档保留在 [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)；各版本变更见 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)）。
 - **清理旧版 Agent Skill**：`v0.17.0` 已移除仓库内置的 `skills/xops-agent/`，若此前安装过旧版 `xops-agent` Skill，升级后请卸载或删除（详见 [AI 集成与安全边界概览](docs/guide/agent-skill.md)）。
 - **开源协议**：[MIT License](LICENSE)。

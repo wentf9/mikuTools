@@ -154,7 +154,7 @@ xops init --store offline --unlock key_file
 xops init --store offline --key-file ~/.xops/vault.key --json
 ```
 
-- **Missing-config check (`not_configured`)**: Before `~/.xops/config.yaml` exists, only initialization, standalone local ZMODEM (`rz`/`sz` and `zmodem rz`/`sz`), and offline meta commands (`init`, `config init`/`formats`/`schema`, `help`, `version`, `upgrade`, and `--help`) can run. Every operational command (`ssh`, `exec`, `scp`, `sftp`, `zmodem send`/`recv`, `tunnel`, `mux`, `hosts`, `creds`, `playbook`, `doctor`, `audit`, `mcp`, `tui`, `config import`) fails closed with exit code `1` (JSON `error_code: "not_configured"`) and directs you to run `xops init`.
+- **Missing-config check (`not_configured`)**: Before `~/.xops/config.yaml` exists, only initialization, standalone local ZMODEM (`rz`/`sz` and `zmodem rz`/`sz`), and offline meta commands (`init`, `config init`/`formats`/`schema`, `help`, `version`, `upgrade`, and `--help`) can run. Every operational command (`ssh`, `ssh-compat`, `exec`, `scp`, `sftp`, `zmodem send`/`recv`, `tunnel`, `mux`, `hosts`, `creds`, `playbook`, `doctor`, `audit`, `mcp`, `tui`, `config import`) fails closed and directs you to run `xops init`, normally exiting `1` (JSON `error_code: "not_configured"`; `ssh-compat` instead writes to `stderr` and fails closed with exit code `255`).
 - **Offline vault unlock modes**: When falling back to `offline` or passing `--store offline` on an interactive TTY, `xops init` compares the security trade-offs of both unlock modes, then initializes `vault.meta.json` and writes `config.yaml` atomically (no separate `xops creds init` step is required):
   - **`[1] passphrase`**: Derives the KEK with Argon2id so no secret key is stored on disk. Once initialized or unlocked, the DEK stays cached in the local same-UID unlock agent for `unlock_idle_ttl` (default `15m`) across CLI commands; persistent MCP supports startup-only unlock. **Risk**: losing the master passphrase permanently prevents recovering stored secrets.
   - **`[2] key_file`**: Generates a 32-byte owner-only (`0600` on Unix / current-user ACL on Windows) key file (default `~/.xops/vault.key`) for headless servers, cron jobs, and unattended MCP. **Risk**: the plaintext key stays on local disk, so protection relies on OS account isolation and full-disk encryption; compromising the local user account or leaking the key file exposes vault ciphertexts.
@@ -237,9 +237,9 @@ Common global flags work before or after the subcommand:
 
 - `--lang <en|zh>`: Override the display language for this invocation (`en` English or `zh` Simplified Chinese). Never persisted; last flag wins.
 - `--color <auto|always|never>`: Control ANSI color output for this invocation. `auto` detects `stdout`/`stderr` TTY capabilities independently and honors standard env vars such as `NO_COLOR`; `always`/`never` force or disable color, overriding env vars. Never persisted, last-wins, takes precedence over `XOPS_COLOR`, and `--json` always stays ANSI-free.
-- `--json[=true|1|yes|false|0|no]`: Emit deterministic structured JSON on `stdout`, including unified error envelopes on failure. Rejected by interactive `tui`, interactive `ssh`, interactive `sftp <target>`, `exec -t`, and binary wire-stream `rz`/`sz`.
-- `--policy <profile>`: Select the security policy profile: `direct_operator` (CLI default), `strict_operator` (alias `strict`), or `strict_agent` (MCP default). Not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`.
-- `--dns-server <spec,...>`: Override custom DNS servers (UDP/TCP/`tls://`/`https://`), taking precedence over `XOPS_DNS_SERVERS` and `config.yaml` `dns:`. Not accepted on `help`, `version`, `upgrade`, `rz`, or `sz`.
+- `--json[=true|1|yes|false|0|no]`: Emit deterministic structured JSON on `stdout`, including unified error envelopes on failure. Rejected by interactive `tui`, interactive `ssh`, `exec -t`/`--repl`, interactive `sftp <target>`, binary wire-stream `rz`/`sz`, and `ssh-compat` (writes `stderr` and exits `255`).
+- `--policy <profile>`: Select the security policy profile: `direct_operator` (CLI default), `strict_operator` (alias `strict`), or `strict_agent` (MCP default). Not accepted on `help`, `version`, `upgrade`, `rz`, `sz`, or inside `ssh-compat` arguments (pass before `ssh-compat` as a root flag if needed).
+- `--dns-server <spec,...>`: Override custom DNS servers (UDP/TCP/`tls://`/`https://`), taking precedence over `XOPS_DNS_SERVERS` and `config.yaml` `dns:`. Not accepted on `help`, `version`, `upgrade`, `rz`, `sz`, or inside `ssh-compat` arguments (pass before `ssh-compat` as a root flag if needed).
 - `-h` / `--help`, `xops help <command> [subcommand...]`: Display help for any command or subcommand with no disk I/O. Standalone `-h` cannot be combined in short flag clusters.
 - `-V` / `--version`: Standalone root flag (optionally paired with `--lang`/`--color`/`--json`); cannot precede another subcommand.
 
@@ -268,7 +268,7 @@ xops --lang en doctor
 
 ## Next Steps
 
-- [Upgrading from ≤ v0.16.0](./migration): Upgrade `v0.12.0` – `v0.16.0` configs, vaults, keychains, and playbooks to `v0.17.0+` with `xops-migrate` (including the two-step upgrade path for `< v0.12.0` configs).
+- [Upgrading from ≤ v0.16.0](./migration): Upgrade `v0.12.0` – `v0.16.0` configs, vaults, keychains, and playbooks to `v0.17.0+` with the historical `v0.17.0` / `v0.18.0` standalone `xops-migrate` binary (removed in `v0.19.0`, prebuilt archives remain on GitHub Releases; includes the two-step upgrade path for `< v0.12.0` configs).
 - [Hosts, Profiles, and Offline Sync](./hosts): Use the Host / Identity / Profile / Node inventory model, offline sync, and ad-hoc routing rules.
 - [Credential Routing and Vault](./credentials) / [Offline Encrypted Vault (AEAD)](./offline-store): Store passwords, encrypted key passphrases, TOTP secrets, and privilege credentials.
 - [SSH, Tunnels, and Multiplexing](./ssh): Configure jump hosts, port forwarding, SOCKS5, TUN, and ControlMaster multiplexing.

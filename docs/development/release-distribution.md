@@ -8,7 +8,7 @@
 
 ## 1. 架构总览
 
-整条发布流水线以现有的 `scripts/release/package.go`（与 `Makefile` 强同步校验）作为唯一的二进制交叉编译与归档事实源，配合零外部依赖的纯 Go 清单生成器 `scripts/release/distgen.go` 与 Linux 仓库索引构建脚本 `scripts/release/build-linux-repos.sh`，在 `.github/workflows/release.yml` 中编排为 6 个受控作业：
+整条发布流水线以现有的 `scripts/release/package.go`（与 `Makefile` 强同步校验）作为唯一的二进制交叉编译与归档事实源，配合零外部依赖的纯 Go 清单生成器 `scripts/release/distgen.go` 与 Linux 仓库索引构建脚本 `scripts/release/build-linux-repos.sh`，在 `.github/workflows/release.yml` 中编排为 **6 个活跃分发作业**（另保留 1 个休眠作业 `publish-aur`，工作流共 7 个作业；未配置 `AUR_SSH_PRIVATE_KEY` 时在 Tag 发布中自动安全跳过，仅在显式启用或 `dry_run=true` 且 `channels=all` 时运行 `PKGBUILD`/`.SRCINFO` 校验）：
 
 ```mermaid
 flowchart TD
@@ -284,18 +284,42 @@ gh workflow run release.yml -R wentf9/xops-cli \
   -f dry_run=false
 ```
 
-### 6.3 发版前本地门禁检查
+### 6.3 发版前本地门禁检查与多模块固定
 
-推送 Tag 前，在仓库根目录确认全量验证通过：
+推送主版本 Tag 前，在仓库根目录确认全量工作区与形式化验证通过：
 
 ```bash
 go run ./scripts/release/package.go self-test
 go run ./scripts/release/distgen.go self-test
 go run ./scripts/ci/verify.go --stage=all
+go run ./scripts/ci/verify.go --stage=e2e
 go run ./scripts/ci/verify.go --stage=cross
+go run ./scripts/ci/verify.go --stage=dst
+go run ./scripts/ci/verify.go --stage=formal --require-tlc
+for f in specs/lean/*.lean; do lean "$f" || exit 1; done
 python3 -m unittest discover -s scripts -p test_ci_changes.py -v
 python3 -m unittest discover -s scripts -p test_install_sh.py -v
 npm run docs:check
+```
+
+若本次发布包含被根 CLI 模块依赖的 `core/` 子模块改动，因仓库提交了 `go.work` 而外部 `go install ...@vX.Y.Z` 会在 `GOWORK=off` 下解析根 `go.mod`，推送 `vX.Y.Z` 前须先发布并固定 `core/v0.x.y`：
+
+```bash
+# 1. 推送前置 master 并先打 core 子模块注解 Tag
+git push origin master
+git tag -a core/v0.x.y -m "Release core/v0.x.y"
+git push origin core/v0.x.y
+
+# 2. 在 GOWORK=off 下将根 go.mod / go.sum 固定到新 core 版本（若代理尚未同步可前置 GOPROXY=direct）
+GOWORK=off go get github.com/wentf9/xops-cli/core@v0.x.y
+GOWORK=off go mod tidy
+
+# 3. 执行强制 GOWORK=off 发布门禁（含 --stage=all --gowork-off 与 --stage=e2e --gowork-off）
+make verify-release
+
+# 4. 提交并推送 go.mod/go.sum 固定提交，待 CI 全绿后再在该提交上打 vX.Y.Z Tag
+git commit -am "build(deps): bump github.com/wentf9/xops-cli/core to v0.x.y"
+git push origin master
 ```
 
 ### 6.4 发版后端到端验收清单

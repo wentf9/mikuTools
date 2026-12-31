@@ -5,7 +5,7 @@
 > **生命周期说明（已于 `v0.19.0` 下线移出）**：
 > `xops-migrate` 作为上一版配置（`v0.12.0` – `v0.16.0`）升级至 **`v0.17.0+`** 的一次性桥接工具，已完成 `v0.17.0` 与 `v0.18.0` 两个版本周期的过渡维护，并于 **`v0.19.0`** 从主仓库及后续发行包中移除。包含 `xops-migrate` 预编译二进制的历史静态归档（推荐下载 [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)）仍永久保留在 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)，供尚未迁移的环境下载使用。
 
-> **旧配置共存提示**：当 `~/.xops/config.yaml` 尚未创建，但 `XOPS_HOME` 或 `XOPS_CONFIG_DIR` 中存在旧版 `xops_config.yaml` 时，`xops` 主程序会拦截业务命令并返回 `not_configured`。此时仅做只读文件名检查（不打开旧文件、不创建锁），并提示运行 `xops init` 初始化或运行 `xops-migrate` 迁移旧配置。创建 `config.yaml` 后，只要旧文件仍留在目录中，`xops doctor` 会持续报告 `legacy_config_detected` 提醒归档清理。
+> **旧配置共存提示**：当 `~/.xops/config.yaml` 尚未创建，但 `XOPS_HOME` 或 `XOPS_CONFIG_DIR` 中存在旧版 `xops_config.yaml` 时，`xops` 主程序会拦截业务命令并返回 `not_configured`。此时仅做只读文件名检查（不打开旧文件、不创建锁），并提示运行 `xops init` 全新初始化，或从 GitHub Releases（`v0.18.0` 历史归档）下载独立工具 `xops-migrate` 迁移旧配置。创建 `config.yaml` 后，只要旧文件仍留在目录中，`xops doctor` 会持续报告 `legacy_config_detected`（同样提示历史 `v0.18.0` `xops-migrate` 归档）提醒迁移或归档清理。
 
 ## 1. 版本配置演进与前置条件
 

@@ -220,7 +220,7 @@ xops doctor --fix --yes --class orphan_prune
 
 ## 5. Offline Config Import and Idempotent Sync (`xops config import`)
 
-XOps includes built-in offline **`openssh`**, **`csv`**, and **`xlsx`** importers with idempotent sync (`.xlsx` is parsed with zero external dependencies using the Go standard library; legacy `.xls` OLE2 files are rejected; to upgrade legacy `xops_config.yaml`, use standalone [`xops-migrate`](./migration)):
+XOps includes built-in offline **`openssh`**, **`csv`**, and **`xlsx`** importers with idempotent sync (`.xlsx` is parsed with zero external dependencies using the Go standard library; legacy `.xls` OLE2 files are rejected; to upgrade legacy `xops_config.yaml`, use the historical `v0.18.0` standalone [`xops-migrate`](./migration) binary, removed in `v0.19.0`):
 
 ```bash
 # List available formats and inspect CSV / XLSX / OpenSSH column schemas offline

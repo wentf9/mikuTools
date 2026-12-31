@@ -4,7 +4,7 @@ XOps offers three complementary file-transfer interfaces with strict local sandb
 
 | Use Case | Recommended Command | Highlights |
 | --- | --- | --- |
-| Upload/download files or directories, batch fleet distribution, or remote-to-remote relay | `xops scp` | Parallel chunks, resume, pre-write overwrite prompts, IEC units & progress bar |
+| Upload/download files or directories, batch fleet distribution, or remote-to-remote relay | `xops scp` | Sliding-window SFTP pipelining & single-handle streaming fast path, parallel chunk fallback, resume, pre-write overwrite prompts, IEC units & progress bar |
 | Scriptable single-shot atomic remote file operations | `xops sftp <subcmd>` | 15 atomic operations (including anchored `patch` and `--json`), no remote shell needed |
 | Interactive browsing, multi-file transfers, and exploration | `xops sftp <target>` | Persistent-session pure-Go shell with Tab completion, Zsh-style history search & multi-level globs |
 | Hosts without `sftp-server` (jump boxes, containers, minimal embedded devices) | `xops zmodem send`/`recv`, inline `rz`/`sz`, standalone `xops rz`/`sz` | Nothing to install locally; use remote `lrzsz` or drop the single `xops` binary to run init-free `xops rz`/`xops sz` with resumable transfers; see [ZMODEM and `rz`/`sz` File Transfers](./zmodem) |
@@ -13,7 +13,7 @@ XOps offers three complementary file-transfer interfaces with strict local sandb
 
 ## 1. Parallel Resumable Transfers (`xops scp`)
 
-`xops scp` supports single uploads, single downloads, batch multi-target uploads, and remote-to-remote streaming relay without local temporary files. Human output formats sizes in IEC units (`B`, `KiB`, `MiB`, `GiB`), while `--json` keeps exact integer byte fields and optional `files_skipped`. A dynamic-width progress bar renders only on `stderr` (colored via `--color`, `XOPS_COLOR`, and `NO_COLOR`, and disabled automatically on `--json`, `-q`/`--quiet`, `--no-progress`, `TERM=dumb`, or non-TTY):
+`xops scp` supports single uploads, single downloads, batch multi-target uploads, and remote-to-remote streaming relay without local temporary files. Under the hood, it prefers a sliding-window SFTP pipelining and single-handle streaming fast path (computing full-download SHA-256 digests inline) and falls back automatically to parallel chunked transfers on backends without pipelining support. Human output formats sizes in IEC units (`B`, `KiB`, `MiB`, `GiB`), while `--json` keeps exact integer byte fields and optional `files_skipped`. A dynamic-width progress bar renders only on `stderr` (colored via `--color`, `XOPS_COLOR`, and `NO_COLOR`, and disabled automatically on `--json`, `-q`/`--quiet`, `--no-progress`, `TERM=dumb`, or non-TTY):
 
 ```bash
 # Upload a local file (interactive TTY confirms overwrites; -f overwrites, -n refuses/skips)

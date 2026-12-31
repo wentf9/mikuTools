@@ -22,13 +22,13 @@ hero:
       link: /guide/migration
 features:
   - title: OpenSSH 兼容、隧道与复用
-    details: 支持常用 OpenSSH 短参数、可读长别名、56 项选项（含 X11 转发）与自定义 DNS；提供本地/远端/SOCKS5/Unix/TUN 隧道、后台 ControlMaster 复用和原生 /usr/bin/ssh 互操作；提权始终显式开启，不隐式触发。
+    details: 支持常用 OpenSSH 短参数、可读长别名、56 项选项（含 X11 转发）与自定义 DNS；提供本地/远端/SOCKS5/Unix/TUN 隧道、后台 ControlMaster 复用、原生 /usr/bin/ssh 互操作及 xops ssh-compat（支持 rsync、git、sshfs、scp -S/sftp -S）；提权始终显式开启，不隐式触发。
   - title: 零明文多后端凭据库
     details: 配置文件与命令行禁止明文密码；桌面默认使用系统原生钥匙串，无头服务器回退内置离线 AEAD 加密库（支持口令或密钥文件解锁），也可对接外部凭据助手。
   - title: 批量执行、文件传输、Playbook 与 TUI
-    details: 支持跨平台并发执行（含 Windows PowerShell）、并行断点续传 SCP、交互式 SFTP Shell 与单步原子文件命令、声明式 Playbook，以及实时监控和 Docker 日志终端工作台。
+    details: 支持跨平台并发执行（含 Windows PowerShell、--argv 安全传参、--edit/--prompt/--repl 交互模式与批量 --stdin 广播）、滑动窗口流水线断点续传 SFTP/SCP、交互式 SFTP Shell 与单步原子文件命令、纯 Go ZMODEM（rz/sz）、声明式 Playbook，以及实时监控和 Docker 日志终端工作台。
   - title: 安全护栏、审计日志与沙箱 MCP
     details: 提供分级策略、命令黑名单、本地审计日志与白名单修复；内置 7 个 MCP 工具（默认启用 6 个无头核心工具，gui 按需开启），支持 stdio 与 Streamable HTTP、目录沙箱和人工审批。
 ---
 
-本文档面向 **XOps CLI `v0.17.0+`**（配置文件 `version: 2`，需 Go 1.27+）。`v0.16.0` 及更早版本用户请参阅 [从旧版升级迁移](/guide/migration)（`v0.12.0` – `v0.16.0` 可用独立工具 `xops-migrate` 直接升级，更早版本需先升至上一版格式）；各版本变更见 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)。当前已安装二进制的精确参数请以 `xops <command> --help` 为准。
+本文档面向 **XOps CLI `v0.17.0+`**（配置文件 `version: 2`，需 Go 1.27+）。`v0.16.0` 及更早版本用户请参阅 [从旧版升级迁移](/guide/migration)（`v0.12.0` – `v0.16.0` 可从历史 [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0) 归档下载独立工具 `xops-migrate` 直接升级，该工具已于 `v0.19.0` 移出，更早版本需先升至上一版格式）；各版本变更见 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)。当前已安装二进制的精确参数请以 `xops <command> --help` 为准。

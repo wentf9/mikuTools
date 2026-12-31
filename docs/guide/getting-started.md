@@ -154,7 +154,7 @@ xops init --store offline --unlock key_file
 xops init --store offline --key-file ~/.xops/vault.key --json
 ```
 
-- **未初始化拦截（`not_configured`）**：在 `~/.xops/config.yaml` 创建前，仅初始化、独立本机 ZMODEM（`rz`/`sz` 及 `zmodem rz`/`sz`）和离线元命令（`init`、`config init`/`formats`/`schema`、`help`、`version`、`upgrade` 及 `--help`）可直接运行。其余业务命令（`ssh`、`exec`、`scp`、`sftp`、`zmodem send`/`recv`、`tunnel`、`mux`、`hosts`、`creds`、`playbook`、`doctor`、`audit`、`mcp`、`tui`、`config import`）均会拦截并以退出码 `1`（JSON `error_code: "not_configured"`）提示先运行 `xops init`。
+- **未初始化拦截（`not_configured`）**：在 `~/.xops/config.yaml` 创建前，仅初始化、独立本机 ZMODEM（`rz`/`sz` 及 `zmodem rz`/`sz`）和离线元命令（`init`、`config init`/`formats`/`schema`、`help`、`version`、`upgrade` 及 `--help`）可直接运行。其余业务命令（`ssh`、`ssh-compat`、`exec`、`scp`、`sftp`、`zmodem send`/`recv`、`tunnel`、`mux`、`hosts`、`creds`、`playbook`、`doctor`、`audit`、`mcp`、`tui`、`config import`）均会拦截并提示先运行 `xops init`，常规退出码为 `1`（JSON `error_code: "not_configured"`；`ssh-compat` 例外，仅写 `stderr` 并以退出码 `255` 失败关闭）。
 - **离线库解锁模式选择**：当自动回退至 `offline` 或显式传入 `--store offline` 且处于交互终端时，`xops init` 会对比两种解锁模式的安全取舍并引导选择，随后直接初始化 `vault.meta.json` 并原子写入 `config.yaml`（无需另行运行 `xops creds init`）：
   - **`[1] passphrase`（主口令模式）**：使用 Argon2id 派生密钥，口令不落盘。初始化或解锁后，DEK 缓存在同 UID 本地解锁代理中，在 `unlock_idle_ttl`（默认 `15m`）内跨命令复用；持久 MCP 服务支持启动期一次性解锁。**风险**：遗忘主口令将无法恢复密文。
   - **`[2] key_file`（密钥文件自动解锁）**：自动生成仅属主可读（Unix `0600` / Windows 仅当前用户 ACL）的 32 字节密钥文件（默认 `~/.xops/vault.key`），适合无头服务器、定时任务与无人值守 MCP。**风险**：明文密钥保存在本机磁盘，安全性依赖操作系统账户隔离与全盘加密；当前用户账户被攻破或密钥文件泄漏将直接暴露离线库密文。
@@ -237,9 +237,9 @@ XOps 默认将配置与运行状态保存在 `~/.xops/`，可通过环境变量 
 
 - `--lang <en|zh>`：指定本次运行的界面语言（`en` 英文、`zh` 简体中文）。仅当次生效、不写入配置，重复传入时取末次值。
 - `--color <auto|always|never>`：控制本次运行的 ANSI 色彩输出。`auto` 按 `stdout`/`stderr` 独立探测 TTY 及 `NO_COLOR` 等标准环境变量；`always`/`never` 强制开启或禁用并覆盖环境变量。仅当次生效、取末次值、优先于 `XOPS_COLOR`，且 `--json` 模式恒不含 ANSI 转义码。
-- `--json[=true|1|yes|false|0|no]`：在 `stdout` 输出确定性结构化 JSON，失败时输出统一错误信封。交互式 `tui`、交互式 `ssh`、交互式 `sftp <target>`、`exec -t` 以及承载二进制协议流的 `rz`/`sz` 不支持 `--json`。
-- `--policy <profile>`：指定安全策略档：`direct_operator`（CLI 默认）、`strict_operator`（别名 `strict`）或 `strict_agent`（MCP 默认）。`help`、`version`、`upgrade`、`rz` 与 `sz` 不接受该标志。
-- `--dns-server <spec,...>`：临时覆写自定义 DNS 服务器（支持 UDP/TCP/`tls://`/`https://`），优先于 `XOPS_DNS_SERVERS` 与 `config.yaml` 中的 `dns:`。`help`、`version`、`upgrade`、`rz` 与 `sz` 不接受该标志。
+- `--json[=true|1|yes|false|0|no]`：在 `stdout` 输出确定性结构化 JSON，失败时输出统一错误信封。交互式 `tui`、交互式 `ssh`、`exec -t`/`--repl`、交互式 `sftp <target>`、承载二进制协议流的 `rz`/`sz` 以及 `ssh-compat`（写 `stderr` 退出 `255`）不支持 `--json`。
+- `--policy <profile>`：指定安全策略档：`direct_operator`（CLI 默认）、`strict_operator`（别名 `strict`）或 `strict_agent`（MCP 默认）。`help`、`version`、`upgrade`、`rz`、`sz` 与 `ssh-compat` 子命令参数内不接受该标志（`ssh-compat` 如需指定请作为根标志置于其前）。
+- `--dns-server <spec,...>`：临时覆写自定义 DNS 服务器（支持 UDP/TCP/`tls://`/`https://`），优先于 `XOPS_DNS_SERVERS` 与 `config.yaml` 中的 `dns:`。`help`、`version`、`upgrade`、`rz`、`sz` 与 `ssh-compat` 子命令参数内不接受该标志（`ssh-compat` 如需指定请作为根标志置于其前）。
 - `-h` / `--help`、`xops help <command> [subcommand...]`：查看任意命令或子命令帮助，不触发磁盘读写；独立 `-h` 不可与其他短选项合并书写。
 - `-V` / `--version`：独立根级版本开关，可配合 `--lang`/`--color`/`--json` 使用，不可置于其他子命令前。
 
@@ -268,7 +268,7 @@ xops --lang en doctor
 
 ## 下一步
 
-- [从旧版升级迁移](./migration)：使用独立 `xops-migrate` 工具将 `v0.12.0` – `v0.16.0` 升级至 `v0.17.0+`（含 `< v0.12.0` 最早配置的两步升级路径）。
+- [从旧版升级迁移](./migration)：使用历史 `v0.17.0` / `v0.18.0` 独立工具 `xops-migrate`（已于 `v0.19.0` 移出，预编译归档保留在 GitHub Releases）将 `v0.12.0` – `v0.16.0` 升级至 `v0.17.0+`（含 `< v0.12.0` 最早配置的两步升级路径）。
 - [主机资产、复用模板与配置同步](./hosts)：使用 Host / Identity / Profile / Node 资产模型、离线同步与临时主机路由规则。
 - [凭据路由与密钥管理](./credentials) / [离线加密凭据库 (AEAD)](./offline-store)：录入登录密码、加密私钥口令、TOTP 与提权凭据。
 - [SSH、隧道与多路复用](./ssh)：配置跳板机、端口转发、SOCKS5、TUN 与 ControlMaster 连接复用。

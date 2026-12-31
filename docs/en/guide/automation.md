@@ -152,7 +152,7 @@ cat deploy.yaml | xops playbook validate --stdin --json
 cat deploy.yaml | xops playbook run --stdin --policy strict_operator
 ```
 
-> To convert legacy `<= v0.16.0` playbooks into `version: 2` YAML, run `xops-migrate playbook` (see [Upgrading from ≤ v0.16.0](./migration)).
+> To convert legacy `<= v0.16.0` playbooks into `version: 2` YAML, run `xops-migrate playbook` using the historical `v0.18.0` standalone binary (removed in `v0.19.0`, prebuilt archives remain on GitHub Releases; see [Upgrading from ≤ v0.16.0](./migration)).
 
 ### Playbook Privilege Chain and Concurrent Prompting
 

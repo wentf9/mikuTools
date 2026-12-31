@@ -152,7 +152,7 @@ cat deploy.yaml | xops playbook validate --stdin --json
 cat deploy.yaml | xops playbook run --stdin --policy strict_operator
 ```
 
-> 如需将旧版（`v0.16.0` 及更早版本）Playbook 转换为 `version: 2` 格式，请使用 `xops-migrate playbook`（详见 [从旧版升级迁移](./migration)）。
+> 如需将旧版（`v0.16.0` 及更早版本）Playbook 转换为 `version: 2` 格式，请使用历史 `v0.18.0` 独立工具的 `xops-migrate playbook`（已于 `v0.19.0` 移出，预编译归档保留在 GitHub Releases；详见 [从旧版升级迁移](./migration)）。
 
 ### Playbook 提权链与并发口令提示
 
