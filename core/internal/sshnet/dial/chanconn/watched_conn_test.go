@@ -1,7 +1,6 @@
 package chanconn
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -19,14 +18,26 @@ import (
 	"github.com/wentf9/xops-cli/core/conc"
 )
 
-type fastMemChannel struct{}
+type fastMemChannel struct {
+	stderrClosed atomic.Bool
+	stderrDone   chan struct{}
+}
+
+func newFastMemChannel() *fastMemChannel {
+	return &fastMemChannel{stderrDone: make(chan struct{})}
+}
 
 func (*fastMemChannel) Read(b []byte) (int, error)                     { return len(b), nil }
 func (*fastMemChannel) Write(b []byte) (int, error)                    { return len(b), nil }
 func (*fastMemChannel) CloseWrite() error                              { return nil }
 func (*fastMemChannel) Close() error                                   { return nil }
 func (*fastMemChannel) SendRequest(string, bool, []byte) (bool, error) { return true, nil }
-func (*fastMemChannel) Stderr() io.ReadWriter                          { return bytes.NewBuffer(nil) }
+func (c *fastMemChannel) Stderr() io.ReadWriter {
+	if c.stderrDone != nil && c.stderrClosed.CompareAndSwap(false, true) {
+		close(c.stderrDone)
+	}
+	return nil
+}
 
 type switchableBlackholeChannel struct {
 	blackhole    atomic.Bool
@@ -84,7 +95,7 @@ func (c *switchableBlackholeChannel) Write(p []byte) (int, error) {
 func (*switchableBlackholeChannel) CloseWrite() error                              { return nil }
 func (*switchableBlackholeChannel) Close() error                                   { return nil }
 func (*switchableBlackholeChannel) SendRequest(string, bool, []byte) (bool, error) { return true, nil }
-func (*switchableBlackholeChannel) Stderr() io.ReadWriter                          { return bytes.NewBuffer(nil) }
+func (*switchableBlackholeChannel) Stderr() io.ReadWriter                          { return nil }
 
 func workerBufSnapshot(w *watchedIOWorker) (base *byte, capacity int, abandoned bool) {
 	w.mu.Lock()
@@ -117,6 +128,9 @@ func mustWrapTestWatchedConn(t *testing.T, n *conc.Nursery, ch ssh.Channel) (*Wa
 		closeReqs()
 		t.Fatalf("WrapChannel: %v", err)
 	}
+	if fmc, ok := ch.(*fastMemChannel); ok && fmc.stderrDone != nil {
+		<-fmc.stderrDone
+	}
 	return wc, closeReqs
 }
 
@@ -127,6 +141,46 @@ func mustReadWriteFull(t *testing.T, label string, wc *WatchedConn, buf []byte) 
 	}
 	if nw, wErr := wc.Write(buf); wErr != nil || nw != len(buf) {
 		t.Fatalf("%s Write: n=%d err=%v", label, nw, wErr)
+	}
+}
+
+// primePerPRuntimeCaches primes P0's per-P sudogcache and timer heap (both
+// preserved across runtime.GC while GOMAXPROCS stays 1) and lets startup
+// background goroutines settle before testing.AllocsPerRun(1, ...). Without
+// this, WatchedConn's 3-way selects or runtime.bgscavenge resetting its sleep
+// timer after runtime.GC() can trigger a one-off runtime allocation (new(sudog)
+// or timers.heap append) during the single measured AllocsPerRun iteration.
+func primePerPRuntimeCaches(t *testing.T, sudogCount int) {
+	t.Helper()
+	timers := make([]*time.Timer, 8)
+	for i := range timers {
+		timers[i] = time.AfterFunc(time.Hour, func() {})
+	}
+	for _, tm := range timers {
+		tm.Stop()
+	}
+
+	release := make(chan struct{})
+	ready := make(chan struct{}, sudogCount)
+	err := conc.RunWait(context.Background(), func(_ context.Context, g *conc.Nursery) error {
+		for range sudogCount {
+			if gErr := g.Go(func(context.Context) error {
+				ready <- struct{}{}
+				<-release
+				return nil
+			}); gErr != nil {
+				return gErr
+			}
+		}
+		for range sudogCount {
+			<-ready
+		}
+		runtime.Gosched()
+		close(release)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("primePerPRuntimeCaches: %v", err)
 	}
 }
 
@@ -147,6 +201,9 @@ func assertWorkerRetainsSameBuf(t *testing.T, label string, w *watchedIOWorker, 
 
 func TestWatchedConn_WorkerBufSurvivesGCAndZeroExtraAllocs(t *testing.T) {
 	defer goleak.VerifyNone(t)
+	// Keep GOMAXPROCS pinned to 1 across GC + AllocsPerRun so AllocsPerRun does
+	// not shrink GOMAXPROCS via p.destroy() and wipe per-P sudogcache between rounds.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	n, err := conc.NewNursery(context.Background())
 	if err != nil {
@@ -154,11 +211,12 @@ func TestWatchedConn_WorkerBufSurvivesGCAndZeroExtraAllocs(t *testing.T) {
 	}
 	defer func() { _ = n.Close() }()
 
-	wc, closeReqs := mustWrapTestWatchedConn(t, n, &fastMemChannel{})
+	wc, closeReqs := mustWrapTestWatchedConn(t, n, newFastMemChannel())
 	defer func() {
 		closeReqs()
 		_ = wc.Close()
 	}()
+	primePerPRuntimeCaches(t, 16)
 
 	buf := make([]byte, watchedIOChunkCap)
 	mustReadWriteFull(t, "warmup", wc, buf)
@@ -195,6 +253,9 @@ func TestWatchedConn_WorkerBufSurvivesGCAndZeroExtraAllocs(t *testing.T) {
 
 func TestWatchedConn_WorkerBufTieredSizingAndReuse(t *testing.T) {
 	defer goleak.VerifyNone(t)
+	// Keep GOMAXPROCS pinned to 1 across GC + AllocsPerRun so AllocsPerRun does
+	// not shrink GOMAXPROCS via p.destroy() and wipe per-P sudogcache between steps.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 
 	n, err := conc.NewNursery(context.Background())
 	if err != nil {
@@ -202,11 +263,12 @@ func TestWatchedConn_WorkerBufTieredSizingAndReuse(t *testing.T) {
 	}
 	defer func() { _ = n.Close() }()
 
-	wc, closeReqs := mustWrapTestWatchedConn(t, n, &fastMemChannel{})
+	wc, closeReqs := mustWrapTestWatchedConn(t, n, newFastMemChannel())
 	defer func() {
 		closeReqs()
 		_ = wc.Close()
 	}()
+	primePerPRuntimeCaches(t, 16)
 
 	steps := []struct {
 		name    string

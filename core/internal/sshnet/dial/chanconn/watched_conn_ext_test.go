@@ -847,7 +847,7 @@ func (*loopbackFastChannel) Write(b []byte) (int, error)                    { re
 func (*loopbackFastChannel) CloseWrite() error                              { return nil }
 func (*loopbackFastChannel) Close() error                                   { return nil }
 func (*loopbackFastChannel) SendRequest(string, bool, []byte) (bool, error) { return true, nil }
-func (*loopbackFastChannel) Stderr() io.ReadWriter                          { return bytes.NewBuffer(nil) }
+func (*loopbackFastChannel) Stderr() io.ReadWriter                          { return nil }
 
 func BenchmarkWatchedConn_ReadWrite256KiB(b *testing.B) {
 	n, err := conc.NewNursery(context.Background())
