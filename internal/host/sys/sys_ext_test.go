@@ -58,9 +58,13 @@ func TestHelperProcess(t *testing.T) {
 	case "hold-stdout":
 		runHelperHoldStdout()
 	case "detached-noninteractive":
-		runHelperDetachedChild(false)
+		runHelperDetachedChild(false, false)
 	case "detached-interactive":
-		runHelperDetachedChild(true)
+		runHelperDetachedChild(true, false)
+	case "detached-live":
+		runHelperDetachedChild(false, true)
+	case "detached-live-interactive":
+		runHelperDetachedChild(true, true)
 	case "detached-crash":
 		os.Exit(9)
 	case "detached-hang":

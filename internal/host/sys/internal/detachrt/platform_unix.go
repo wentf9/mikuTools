@@ -120,15 +120,12 @@ func startDetachedCmdOS(execPath string, args []string, req SpawnRequest) (*exec
 		cmd.Stdout = dev
 		cmd.Stderr = dev
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if err := cmd.Start(); err != nil {
-			return nil, err
-		}
-		return cmd, nil
+	} else {
+		cmd.Stdin = normalizeDetachedStdioReader(interIO.Stdin, os.Stdin, getNullDev)
+		cmd.Stdout = normalizeDetachedStdioWriter(interIO.Stdout, os.Stdout, getNullDev)
+		cmd.Stderr = normalizeDetachedStdioWriter(interIO.Stderr, os.Stderr, getNullDev)
 	}
-
-	cmd.Stdin = normalizeDetachedStdioReader(interIO.Stdin, os.Stdin, getNullDev)
-	cmd.Stdout = normalizeDetachedStdioWriter(interIO.Stdout, os.Stdout, getNullDev)
-	cmd.Stderr = normalizeDetachedStdioWriter(interIO.Stderr, os.Stderr, getNullDev)
+	markExtraFDsCloexec()
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

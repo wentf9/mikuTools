@@ -86,7 +86,7 @@ type helperDetachedReceipt struct {
 	Prompt string `json:"prompt,omitzero"`
 }
 
-func runHelperDetachedChild(interactive bool) {
+func runHelperDetachedChild(interactive, stayAlive bool) {
 	sockPath := parseHelperFlagValue("--detached-handshake")
 	if sockPath == "" {
 		os.Exit(11)
@@ -142,6 +142,10 @@ func runHelperDetachedChild(interactive bool) {
 	}
 	if err := conn.WriteReceipt(ctx, rawReceipt); err != nil {
 		os.Exit(21)
+	}
+	_ = conn.Close()
+	if stayAlive {
+		waitHelperUntilKilled()
 	}
 	os.Exit(0)
 }
