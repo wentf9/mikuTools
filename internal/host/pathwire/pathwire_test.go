@@ -92,15 +92,3 @@ func TestValidateMCPSandboxExclusion_ChecksDefaultAndExplicitRoots(t *testing.T)
 		t.Fatalf("显式 TransferRoot 内 key_file 必须拦截，实际=%v", err)
 	}
 }
-
-func TestLexicalHelpers_CleanAndWithinRoot(t *testing.T) {
-	if got := pathwire.CleanLexicalPath(`C:\work\sub\..\ok`); got != "C:/work/ok" {
-		t.Fatalf("CleanLexicalPath Windows = %q", got)
-	}
-	if !pathwire.IsPathLexicallyWithinRoot("/opt/xops/transfers/a.key", "/opt/xops/transfers") {
-		t.Fatal("IsPathLexicallyWithinRoot 应命中子路径")
-	}
-	if pathwire.IsPathLexicallyWithinRoot("/opt/xops/transfers-other/a.key", "/opt/xops/transfers") {
-		t.Fatal("IsPathLexicallyWithinRoot 不得误伤同前缀兄弟目录")
-	}
-}

@@ -171,8 +171,8 @@ func TestRuntime_WithEngine_NotConfiguredReturnsExitGeneral(t *testing.T) {
 	}{
 		{"en_missing", domi18n.LocaleEn, cfgErr, []string{"/home/u/.xops/config.yaml", "xops init"}},
 		{"zh_missing", domi18n.LocaleZh, cfgErr, []string{"未找到配置文件", "xops init"}},
-		{"en_legacy", domi18n.LocaleEn, legacyErr, []string{"xops init", "xops-migrate", "xops_config.yaml"}},
-		{"zh_legacy", domi18n.LocaleZh, legacyErr, []string{"xops init", "xops-migrate", "旧版 ≤ v0.16.0 配置"}},
+		{"en_legacy", domi18n.LocaleEn, legacyErr, []string{"xops init", "xops-migrate", "GitHub Releases (v0.18.0)", "xops_config.yaml"}},
+		{"zh_legacy", domi18n.LocaleZh, legacyErr, []string{"xops init", "xops-migrate", "GitHub Releases（v0.18.0 历史版本）", "旧版 ≤ v0.16.0 配置"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertWithEngineNotConfiguredHuman(t, cat, tc.loc, tc.err, tc.wantSub)

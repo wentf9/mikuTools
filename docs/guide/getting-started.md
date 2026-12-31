@@ -229,7 +229,7 @@ XOps 默认将配置与运行状态保存在 `~/.xops/`，可通过环境变量 
 | `~/.xops/journals/` | 可断点续传大文件传输（最高 10 GiB）的校验日志目录 |
 | `~/.xops/install-receipt.json` | 安装脚本与 `xops upgrade` 写入的安装来源回执（记录安装方式、仓库、路径、版本与时间，权限 `0600`） |
 
-离线元命令（`xops version`、`xops --help`、`xops upgrade`、`xops config formats`、`xops config schema`）在未初始化时不产生任何磁盘副作用。其余命令在缺少 `config.yaml` 时统一拦截并报错（`not_configured`），直至运行 `xops init`（或 `xops-migrate apply`）以仅属主访问权限（Unix `0700`/`0600`、Windows 仅当前用户 ACL）创建目录与配置文件。完整配置项见 [配置参考](../reference/config)。
+离线元命令（`xops version`、`xops --help`、`xops upgrade`、`xops config formats`、`xops config schema`）在未初始化时不产生任何磁盘副作用。其余命令在缺少 `config.yaml` 时统一拦截并报错（`not_configured`），直至运行 `xops init`（或使用历史 `v0.17.0` / `v0.18.0` 独立工具执行 `xops-migrate apply`，见 [从旧版升级迁移](./migration)）以仅属主访问权限（Unix `0700`/`0600`、Windows 仅当前用户 ACL）创建目录与配置文件。完整配置项见 [配置参考](../reference/config)。
 
 ## 6. 全局选项与中英双语切换
 

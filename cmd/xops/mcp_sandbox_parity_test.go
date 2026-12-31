@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"go/ast"
 	"os"
 	"path/filepath"
 	"testing"
@@ -171,28 +170,4 @@ func assertMCPSandboxParityCase(
 	if wantBlocked && (!errors.Is(pwErr, engine.ErrInvalidConfig) || !errors.Is(cwErr, engine.ErrInvalidConfig)) {
 		t.Fatalf("阻断错误哨兵失配: pathwire=%v cmdwire=%v", pwErr, cwErr)
 	}
-}
-
-func fileCallsQualifiedSymbol(file *ast.File, pkgIdent, sym string) bool {
-	found := false
-	ast.Inspect(file, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		id, ok := sel.X.(*ast.Ident)
-		if ok && id.Name == pkgIdent && sel.Sel.Name == sym {
-			found = true
-			return false
-		}
-		return true
-	})
-	return found
 }

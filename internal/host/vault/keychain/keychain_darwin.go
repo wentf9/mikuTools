@@ -304,7 +304,7 @@ func (c *cfBridge) copyCFDataBytes(dataRef uintptr) []byte {
 		return []byte{}
 	}
 	// CFDataGetBytePtr 返回不可变 CoreFoundation 只读指针，严禁调用 clear()；
-	// 拷贝至 Go 堆切片后，由上层 Store.WithSecret / WithLegacySecret 负责 defer clear(raw)。
+	// 拷贝至 Go 堆切片后，由上层 Store.WithSecret 负责 defer clear(raw)。
 	ptr := *(*unsafe.Pointer)(unsafe.Pointer(&bytePtrAddr))
 	src := unsafe.Slice((*byte)(ptr), n)
 	out := make([]byte, n)

@@ -50,18 +50,3 @@ func applyDBusUnixField(cur, key, val string) (string, error) {
 		return "", i18n.E(i18n.KeyHostVaultSSDBusUnknownParam, i18n.BoundStr("param", key))
 	}
 }
-
-func LegacyAttributes(store, item string) map[string]string {
-	if !isValidLegacyKey(store, item) {
-		return nil
-	}
-	return map[string]string{
-		"xops-store": store,
-		"xops-item":  item,
-	}
-}
-
-func isValidLegacyKey(store, item string) bool {
-	return store != "" && item != "" &&
-		!strings.ContainsRune(store, 0) && !strings.ContainsRune(item, 0)
-}

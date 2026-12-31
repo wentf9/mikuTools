@@ -296,6 +296,19 @@ func TestClassifyPackageAndWhitelists(t *testing.T) {
 			wantXops:  true,
 		},
 		{
+			name:        "cmd_xops_external_test_denied",
+			pkgPath:     "github.com/wentf9/xops-cli/cmd/xops_test",
+			wantLayer:   vetutil.LayerCmdXops,
+			wantExtTest: true,
+			wantXops:    true,
+		},
+		{
+			name:      "cmd_xops_migrate_prefix_boundary_unknown",
+			pkgPath:   "github.com/wentf9/xops-cli/cmd/xops-migrate",
+			wantLayer: vetutil.LayerUnknown,
+			wantXops:  true,
+		},
+		{
 			name:       "mcpruntime",
 			pkgPath:    "github.com/wentf9/xops-cli/core/internal/mcpruntime",
 			wantLayer:  vetutil.LayerCoreMCPRuntime,

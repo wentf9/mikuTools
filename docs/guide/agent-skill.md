@@ -62,7 +62,7 @@ xops sftp stat --policy strict_agent --json web-01 /etc/hostname
    - `policy.guardrail.blocked_patterns` 是基于原始命令字符串的 UTF-8 Glob **防误操作护栏**（全策略档命中即拒绝且不可审批），并非不可绕过的 Shell 语义沙箱（引号拼接、脚本编码或子进程间接执行均可绕过纯文本匹配）。实际安全边界由 `strict_agent` 人工审批、审计熔断与远端 OS 最小权限共同保证。
 3. **显式提权与显式覆写**：CLI 不会隐式继承节点的 `privilege` 配置，必须显式传入 `--priv`、`--sudo`、`--su` 或 `--doas`。非交互 CLI（`--json`、非 TTY、批量执行）与 MCP 默认拒绝覆盖已有文件（返回 `already_exists`），须显式传入 `-f`/`--force`、`overwrite: true` 或乐观锁 `expected_anchor`。
 4. **严禁盲目重试不确定结果**：遇到 `outcome_unknown`（`do_not_retry: true`）或 Vault `uncertain_durability` 时，先通过只读查询与 `xops audit tail --json`、`xops creds doctor --json` 核验实际状态，不要盲目重放写操作或删除凭据。
-5. **响应熔断停机并先预览后修改**：收到 `engine_halted` 时立即停止后续操作，检查审计日志磁盘空间与权限并执行 `xops audit reconcile --json`。执行配置修复或版本迁移前，先运行 `xops doctor --fix --dry-run --json` 或 `xops-migrate plan --json` 预览变更。
+5. **响应熔断停机并先预览后修改**：收到 `engine_halted` 时立即停止后续操作，检查审计日志磁盘空间与权限并执行 `xops audit reconcile --json`。执行配置修复前先运行 `xops doctor --fix --dry-run --json` 预览变更；若使用历史 `v0.17.0` / `v0.18.0` 发行版中的独立 `xops-migrate` 执行旧版升级（已于 `v0.19.0` 移出，详见 [从旧版升级迁移](./migration)），也应先运行 `xops-migrate plan --json` 预览。
 
 ## 相关文档
 

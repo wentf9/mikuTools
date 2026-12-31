@@ -25,7 +25,7 @@
   1. **缺失 `~/.xops/config.yaml`（`not_configured`）**：
      - 新版 XOps 不再在首次写盘时隐式补建配置，除 `init`、`config init`/`formats`/`schema`、独立本机 `rz`/`sz`（`zmodem rz`/`sz`）、`help`、`version`、`upgrade` 与 `--help` 外一律前置拦截。
      - 全新环境请运行 **`xops init`**（非交互/CI 离线环境使用 `xops init --store offline --unlock key_file`）初始化配置与默认凭据库。
-     - 若同时检测到旧版 `xops_config.yaml`，请运行独立工具 **`xops-migrate plan`** 与 **`xops-migrate apply`** 无损升级。
+     - 若同时检测到旧版 `xops_config.yaml`，请从 [GitHub Releases](https://github.com/wentf9/xops-cli/releases)（`v0.17.0` / [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)）下载历史独立工具 `xops-migrate`（已于 `v0.19.0` 移出），再运行 **`xops-migrate plan`** 与 **`xops-migrate apply`** 无损升级（详见 [从旧版升级迁移](../guide/migration)）。
   2. **拒绝旧版格式或 `legacy_config_detected`**：
      - `v0.17.0+` 仅读取 `version: 2` 的 `~/.xops/config.yaml`（`XOPS_HOME` 可覆写），不加载 `v0.16.0` 及更早版本的 `xops_config.yaml`（含 `< v0.12.0` 最早配置与 `v0.12.0` – `v0.16.0` 上一版配置）或明文密码字段。
      - 迁移验收后将旧 `xops_config.yaml` 归档或移走即可消除 `xops doctor` 的 `legacy_config_detected` 告警，详见 [从旧版升级迁移](../guide/migration)。

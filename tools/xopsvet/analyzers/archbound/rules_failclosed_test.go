@@ -145,6 +145,9 @@ func TestCheckExternalImportFailClosedMatrix(t *testing.T) {
 		{name: "engine_test_allows_ssh", pkgPath: mod + "/core/engine", isTest: true, impPath: "golang.org/x/crypto/ssh", wantOK: true},
 		{name: "cmd_xops_prod_denies_ssh", pkgPath: mod + "/cmd/xops", impPath: "golang.org/x/crypto/ssh", wantOK: false},
 		{name: "cmd_xops_test_allows_ssh", pkgPath: mod + "/cmd/xops", isTest: true, impPath: "golang.org/x/crypto/ssh", wantOK: true},
+		{name: "cmd_xops_prod_denies_bubbletea", pkgPath: mod + "/cmd/xops", impPath: "charm.land/bubbletea/v2", wantOK: false},
+		{name: "cmd_xops_test_allows_bubbletea", pkgPath: mod + "/cmd/xops", isTest: true, impPath: "charm.land/bubbletea/v2", wantOK: true},
+		{name: "cmd_xops_test_denies_purego", pkgPath: mod + "/cmd/xops", isTest: true, impPath: "github.com/ebitengine/purego", wantOK: false},
 		{name: "mcpruntime_denies_thirdparty", pkgPath: mod + "/core/internal/mcpruntime", impPath: "example.com/thirdparty", wantOK: false},
 		{name: "unknown_layer_denies_thirdparty", pkgPath: "example.com/rogue", impPath: "example.com/thirdparty", wantOK: false},
 	}
@@ -182,12 +185,46 @@ func TestCheckStdlibImportFailClosedMatrix(t *testing.T) {
 		{name: "vault_wincred_allows_unsafe", pkgPath: mod + "/internal/host/vault/wincred", impPath: "unsafe", wantOK: true},
 		{name: "vault_offline_denies_unsafe", pkgPath: mod + "/internal/host/vault/offline", impPath: "unsafe", wantOK: false},
 		{name: "cmd_xops_denies_unsafe", pkgPath: mod + "/cmd/xops", impPath: "unsafe", wantOK: false},
+		{name: "cmd_xops_denies_crypto_tls", pkgPath: mod + "/cmd/xops", impPath: "crypto/tls", wantOK: false},
+		{name: "cmd_xops_allows_os_signal", pkgPath: mod + "/cmd/xops", impPath: "os/signal", wantOK: true},
+		{name: "cmd_xops_allows_syscall", pkgPath: mod + "/cmd/xops", impPath: "syscall", wantOK: true},
+		{name: "cmd_xops_prod_denies_os_exec", pkgPath: mod + "/cmd/xops", impPath: "os/exec", wantOK: false},
+		{name: "cmd_xops_test_allows_os_exec", pkgPath: mod + "/cmd/xops", isTest: true, impPath: "os/exec", wantOK: true},
+		{name: "cmd_xops_prod_denies_net", pkgPath: mod + "/cmd/xops", impPath: "net", wantOK: false},
 		{name: "sshnet_mux_allows_syscall", pkgPath: mod + "/core/internal/sshnet/mux", impPath: "syscall", wantOK: true},
 		{name: "sshnet_forward_denies_syscall", pkgPath: mod + "/core/internal/sshnet/forward", impPath: "syscall", wantOK: false},
 		{name: "engine_prod_denies_os_exec", pkgPath: mod + "/core/engine", impPath: "os/exec", wantOK: false},
 		{name: "engine_test_allows_os_exec", pkgPath: mod + "/core/engine", isTest: true, impPath: "os/exec", wantOK: true},
 		{name: "entry_denies_os", pkgPath: mod + "/internal/entry/cli", impPath: "os", wantOK: false},
 		{name: "unknown_layer_denies_fmt", pkgPath: "example.com/rogue", impPath: "fmt", wantOK: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := vetutil.ClassifyPackage(tc.pkgPath)
+			reason, ok := checkImportAllowed(src, tc.isTest, tc.impPath)
+			if ok != tc.wantOK {
+				t.Fatalf("checkImportAllowed(%s, test=%v, %s) = (%q, %v), want %v", tc.pkgPath, tc.isTest, tc.impPath, reason, ok, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestCheckImportAllowedUnknownLayerTargetFailClosed(t *testing.T) {
+	mod := vetutil.ModulePrefix
+	tests := []struct {
+		name    string
+		pkgPath string
+		isTest  bool
+		impPath string
+		wantOK  bool
+	}{
+		{name: "cmd_xops_denies_removed_cmd_migrate", pkgPath: mod + "/cmd/xops", impPath: mod + "/cmd/xops-migrate", wantOK: false},
+		{name: "cmd_xops_test_denies_removed_cmd_migrate", pkgPath: mod + "/cmd/xops", isTest: true, impPath: mod + "/cmd/xops-migrate", wantOK: false},
+		{name: "cmd_xops_denies_unregistered_internal_rogue", pkgPath: mod + "/cmd/xops", impPath: mod + "/internal/rogue", wantOK: false},
+		{name: "entry_denies_unregistered_internal_rogue", pkgPath: mod + "/internal/entry/cli", impPath: mod + "/internal/rogue", wantOK: false},
+		{name: "host_sys_denies_removed_internal_migrate", pkgPath: mod + "/internal/host/sys", impPath: mod + "/internal/migrate/apply", wantOK: false},
+		{name: "unknown_cmd_migrate_src_denies_domain", pkgPath: mod + "/cmd/xops-migrate", impPath: mod + "/core/domain/inventory", wantOK: false},
 	}
 
 	for _, tc := range tests {

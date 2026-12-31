@@ -229,7 +229,7 @@ By default, XOps stores configuration and runtime state under `~/.xops/`. Overri
 | `~/.xops/journals/` | Checksummed transfer journals for resumable transfers up to 10 GiB |
 | `~/.xops/install-receipt.json` | Installation receipt written by installer scripts and `xops upgrade` (records install method, repo, binary path, version, and timestamp; owner-only `0600`) |
 
-Offline meta commands (`xops version`, `xops --help`, `xops upgrade`, `xops config formats`, `xops config schema`) do not create files when no config exists yet. All operational commands fail closed with `not_configured` until `xops init` (or `xops-migrate apply`) creates `~/.xops/config.yaml` with owner-only permissions (Unix `0700`/`0600`, Windows current-user ACL). See [Config Reference](../reference/config) for full schema details.
+Offline meta commands (`xops version`, `xops --help`, `xops upgrade`, `xops config formats`, `xops config schema`) do not create files when no config exists yet. All operational commands fail closed with `not_configured` until `xops init` (or `xops-migrate apply` via the historical `v0.17.0` / `v0.18.0` standalone binary; see [Upgrading from ≤ v0.16.0](./migration)) creates `~/.xops/config.yaml` with owner-only permissions (Unix `0700`/`0600`, Windows current-user ACL). See [Config Reference](../reference/config) for full schema details.
 
 ## 6. Global Flags and Language Switching
 

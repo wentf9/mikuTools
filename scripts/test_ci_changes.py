@@ -468,7 +468,7 @@ class TestReleaseArchiveParity(unittest.TestCase):
         m = re.search(r"var\s+coreArchiveNames\s*=\s*\[\]string\s*\{(.*?)\}", distgen_src, re.S)
         self.assertIsNotNone(m, "coreArchiveNames block not found in scripts/release/distgen.go")
         distgen_archives = re.findall(r'"([^"]+)"', m.group(1))
-        package_archives = sorted(re.findall(r'(?:cliArchive|migArchive):\s*"([^"]+)"', package_src))
+        package_archives = sorted(re.findall(r'cliArchive:\s*"([^"]+)"', package_src))
 
         self.assertEqual(distgen_archives, sorted(distgen_archives), "coreArchiveNames must stay sorted")
         self.assertEqual(distgen_archives, package_archives)

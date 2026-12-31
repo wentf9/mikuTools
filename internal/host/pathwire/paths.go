@@ -2,12 +2,10 @@ package pathwire
 
 import (
 	"path"
-	"runtime"
 	"strings"
 
 	"github.com/wentf9/xops-cli/core/domain/algebraic"
 	"github.com/wentf9/xops-cli/core/domain/pathalg"
-	"github.com/wentf9/xops-cli/core/osfs"
 	"github.com/wentf9/xops-cli/core/ports"
 )
 
@@ -25,7 +23,7 @@ func ExpandTildePrefix(raw string, homeDir pathalg.LocalDir) string {
 	return raw
 }
 
-func ResolvePathUnderBase(raw string, baseDir, homeDir pathalg.LocalDir) (string, error) {
+func resolvePathUnderBase(raw string, baseDir, homeDir pathalg.LocalDir) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || hasPathControlChars(trimmed) {
 		return "", pathalg.ErrInvalidLocalSource
@@ -52,7 +50,7 @@ func ResolveDirUnderBase(raw, defaultRel string, baseDir, homeDir pathalg.LocalD
 	if trimmed == "" {
 		return algebraic.Zero[pathalg.LocalDir](), pathalg.ErrInvalidLocalDir
 	}
-	absPath, err := ResolvePathUnderBase(trimmed, baseDir, homeDir)
+	absPath, err := resolvePathUnderBase(trimmed, baseDir, homeDir)
 	if err != nil {
 		return algebraic.Zero[pathalg.LocalDir](), err
 	}
@@ -75,7 +73,7 @@ func SplitScopedFilePathFor(raw string, baseDir, homeDir pathalg.LocalDir, flavo
 	if trimmed == "" || hasPathControlChars(trimmed) || hasTrailingDirToken(trimmed) {
 		return algebraic.Zero[pathalg.LocalDir](), algebraic.Zero[pathalg.LocalRootedDest](), pathalg.ErrInvalidLocalSource
 	}
-	absPath, err := ResolvePathUnderBase(trimmed, baseDir, homeDir)
+	absPath, err := resolvePathUnderBase(trimmed, baseDir, homeDir)
 	if err != nil {
 		return algebraic.Zero[pathalg.LocalDir](), algebraic.Zero[pathalg.LocalRootedDest](), err
 	}
@@ -168,33 +166,6 @@ func ResolveHomeDir(explicit pathalg.LocalDir, env ports.EnvPort) pathalg.LocalD
 	return parsed
 }
 
-func SamePhysicalPath(a, b string) (bool, error) {
-	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
-		return false, nil
-	}
-	pa, err := osfs.ResolvePhysicalPath(a)
-	if err != nil {
-		return false, err
-	}
-	pb, err := osfs.ResolvePhysicalPath(b)
-	if err != nil {
-		return false, err
-	}
-	return equalNormPath(pa, pb), nil
-}
-
-func PathsOverlap(a, b string) (bool, error) {
-	same, err := SamePhysicalPath(a, b)
-	if err != nil || same {
-		return same, err
-	}
-	insideAB, err := osfs.IsPathWithinRoot(a, b)
-	if err != nil || insideAB {
-		return insideAB, err
-	}
-	return osfs.IsPathWithinRoot(b, a)
-}
-
 func resolveAbsCandidate(trimmed string, baseDir, homeDir pathalg.LocalDir) (string, error) {
 	if IsTildePath(trimmed) {
 		return resolveTildeCandidate(trimmed, homeDir)
@@ -269,17 +240,4 @@ func toUpperASCII(b byte) byte {
 		return b - ('a' - 'A')
 	}
 	return b
-}
-
-func equalNormPath(a, b string) bool {
-	return equalNormPathFor(a, b, runtime.GOOS == "windows" || runtime.GOOS == "darwin")
-}
-
-func equalNormPathFor(a, b string, caseInsensitive bool) bool {
-	na := strings.TrimRight(strings.ReplaceAll(a, `\`, "/"), "/")
-	nb := strings.TrimRight(strings.ReplaceAll(b, `\`, "/"), "/")
-	if caseInsensitive {
-		return pathalg.EqualFoldASCII(na, nb)
-	}
-	return na == nb
 }

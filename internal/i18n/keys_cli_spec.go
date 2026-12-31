@@ -134,7 +134,6 @@ const (
 
 	KeyCLIUnknownCommand         domi18n.MessageID = "cli.err.unknown_command"
 	KeyCLIUnknownSubcommand      domi18n.MessageID = "cli.err.unknown_subcommand"
-	KeyCLIHelpTooManyTopics      domi18n.MessageID = "cli.err.help_too_many_topics"
 	KeyCLIUnknownHelpTopic       domi18n.MessageID = "cli.err.unknown_help_topic"
 	KeyCLIVersionInvalidArg      domi18n.MessageID = "cli.err.version_invalid_arg"
 	KeyCLIMissingShortValue      domi18n.MessageID = "cli.err.missing_short_value"

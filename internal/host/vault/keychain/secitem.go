@@ -1,12 +1,9 @@
 package keychain
 
 import (
-	"context"
 	"errors"
-	"strings"
 
 	domi18n "github.com/wentf9/xops-cli/core/domain/i18n"
-	"github.com/wentf9/xops-cli/core/domain/secret"
 	"github.com/wentf9/xops-cli/core/ports"
 	"github.com/wentf9/xops-cli/internal/i18n"
 )
@@ -25,46 +22,8 @@ const (
 	secWritePermStatus   = uint32(4)
 )
 
-//xops:opaque
-//xops:failclosed
-type LegacySlotStatus uint8
-
-const (
-	LegacySlotStatusInvalid LegacySlotStatus = iota
-	LegacySlotStatusFound
-	LegacySlotStatusNotFound
-	LegacySlotStatusAuthFailed
-	LegacySlotStatusInteractionNotAllowed
-)
-
-func (s LegacySlotStatus) IsValid() bool {
-	return s >= LegacySlotStatusFound && s <= LegacySlotStatusInteractionNotAllowed
-}
-
-func (s LegacySlotStatus) String() string {
-	switch s {
-	case LegacySlotStatusFound:
-		return "found"
-	case LegacySlotStatusNotFound:
-		return "not_found"
-	case LegacySlotStatusAuthFailed:
-		return "auth_failed"
-	case LegacySlotStatusInteractionNotAllowed:
-		return "interaction_not_allowed"
-	default:
-		return "invalid"
-	}
-}
-
 type readOnlyProber interface {
 	ProbeReadOnly(service, account string) error
-}
-
-func LegacyServiceAccount(store, item string) (service, account string) {
-	if !isValidLegacyKey(store, item) {
-		return "", ""
-	}
-	return servicePrefix + store, item
 }
 
 func MapOSStatus(status int32) error {
@@ -88,79 +47,6 @@ func MapOSStatus(status int32) error {
 	default:
 		return i18n.EF(ports.ErrUnsupported, i18n.KeyHostVaultKeychainOSStatus, i18n.Int("status", int(status)))
 	}
-}
-
-func (s *Store) VerifyLegacySlot(ctx context.Context, store, item string) (LegacySlotStatus, error) {
-	if err := s.checkLegacyArgs(ctx, store, item); err != nil {
-		return LegacySlotStatusInvalid, err
-	}
-	svc, acct := LegacyServiceAccount(store, item)
-	var err error
-	if prober, ok := s.backend.(readOnlyProber); ok {
-		err = prober.ProbeReadOnly(svc, acct)
-	} else {
-		var raw []byte
-		raw, err = s.backend.Read(svc, acct)
-		clear(raw)
-	}
-	return classifyLegacySlotError(err)
-}
-
-//xops:syncclosure
-//xops:borrowed
-func (s *Store) WithLegacySecret(ctx context.Context, store, item string, fn func(box *secret.SecretBox) error) error {
-	if err := s.checkLegacyArgs(ctx, store, item); err != nil {
-		return err
-	}
-	if fn == nil {
-		return ports.ErrNilCallback
-	}
-	svc, acct := LegacyServiceAccount(store, item)
-	raw, err := s.backend.Read(svc, acct)
-	if err != nil {
-		if errors.Is(err, ports.ErrSecretNotFound) {
-			return domi18n.WrapSentinel(ports.ErrNotFound, err)
-		}
-		return err
-	}
-	defer clear(raw)
-	return secret.WithBytes(raw, func(box *secret.SecretBox) error { return fn(box) })
-}
-
-func classifyLegacySlotError(err error) (LegacySlotStatus, error) {
-	switch {
-	case err == nil:
-		return LegacySlotStatusFound, nil
-	case errors.Is(err, ports.ErrSecretNotFound), errors.Is(err, ports.ErrNotFound):
-		return LegacySlotStatusNotFound, nil
-	case errors.Is(err, ports.ErrAuthFailed):
-		return LegacySlotStatusAuthFailed, nil
-	case errors.Is(err, ports.ErrInteractionUnavailable):
-		return LegacySlotStatusInteractionNotAllowed, nil
-	default:
-		return LegacySlotStatusInvalid, err
-	}
-}
-
-func (s *Store) checkLegacyArgs(ctx context.Context, store, item string) error {
-	if ctx == nil {
-		return ports.ErrNilContext
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if s == nil || !s.valid || s.backend == nil {
-		return i18n.EF(ports.ErrInvalidArgument, i18n.KeyHostNotInitialized, i18n.Str("component", "keychain.Store"))
-	}
-	if !isValidLegacyKey(store, item) {
-		return i18n.EF(ports.ErrInvalidArgument, i18n.KeyHostInvalidSecretRef)
-	}
-	return nil
-}
-
-func isValidLegacyKey(store, item string) bool {
-	return store != "" && item != "" &&
-		!strings.ContainsRune(store, 0) && !strings.ContainsRune(item, 0)
 }
 
 type secItemConstants struct {

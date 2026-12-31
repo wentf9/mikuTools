@@ -77,7 +77,7 @@ uc.doctor.key_signer_unavailable: "KeySignerPort is not configured; skipping pri
 uc.doctor.unknown_auth_method: "identity uses an unknown or invalid authentication method"
 uc.doctor.private_key_inspect_failed: "failed to verify private key ({path})"
 uc.doctor.private_key_fp_mismatch: "encrypted private key fingerprint does not match configured binding"
-uc.doctor.legacy_config_detected: "legacy configuration file detected; run xops-migrate to migrate to v2"
+uc.doctor.legacy_config_detected: "legacy configuration file detected; to migrate to v2, download the historical standalone binary 'xops-migrate' from GitHub Releases (v0.18.0)"
 uc.doctor.node_id_endpoint_mismatch: "node ID contains stale endpoint or user token ({token}) that disagrees with current target ({endpoint})"
 uc.doctor.global_proxy_hop_missing: "global options.proxy jump hop {hop} does not match any managed node"
 

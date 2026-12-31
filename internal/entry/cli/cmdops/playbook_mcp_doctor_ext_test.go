@@ -586,7 +586,7 @@ func TestRunDoctor_StoreStatusesLegacyConfigAndSuppressHint(t *testing.T) {
 				Severity:  engine.DoctorSeverityWarn,
 				Code:      "legacy_config_detected",
 				Subject:   "/home/ops/.xops/xops_config.yaml",
-				Message:   "legacy configuration file detected; run xops-migrate to migrate to v2",
+				Message:   "legacy configuration file detected; to migrate to v2, download the historical standalone binary 'xops-migrate' from GitHub Releases (v0.18.0)",
 				Localized: algebraic.Some(domi18n.NewMessage(domi18n.KeyUCDoctorLegacyConfigDetected)),
 			}},
 		},

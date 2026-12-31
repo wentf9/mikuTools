@@ -174,7 +174,8 @@ func TestInventory_AdHocNodeExecutionIsNone(t *testing.T) {
 		t.Fatalf("OriginAdHoc DefaultProfile/EffectiveDefaultProfile 应回退 Global(fish): got=%+v ok=%v", p, ok)
 	}
 	msg := domi18n.NewMessage(domi18n.KeyUCDoctorLegacyConfigDetected)
-	if !msg.IsValid() || msg.Canonical() != "legacy configuration file detected; run xops-migrate to migrate to v2" {
+	wantLegacyMsg := "legacy configuration file detected; to migrate to v2, download the historical standalone binary 'xops-migrate' from GitHub Releases (v0.18.0)"
+	if !msg.IsValid() || msg.Canonical() != wantLegacyMsg {
 		t.Fatalf("KeyUCDoctorLegacyConfigDetected 规范文本异常: %q", msg.Canonical())
 	}
 }

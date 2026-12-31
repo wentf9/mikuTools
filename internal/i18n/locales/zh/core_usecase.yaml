@@ -77,7 +77,7 @@ uc.doctor.key_signer_unavailable: "未配置密钥签名器（KeySignerPort）�
 uc.doctor.unknown_auth_method: "身份使用了未知或无效的认证方式"
 uc.doctor.private_key_inspect_failed: "校验私钥（{path}）失败"
 uc.doctor.private_key_fp_mismatch: "加密私钥指纹与已配置的绑定信息不匹配"
-uc.doctor.legacy_config_detected: "检测到旧版配置文件，请运行 xops-migrate 迁移至 v2 格式"
+uc.doctor.legacy_config_detected: "检测到旧版配置文件；如需迁移至 v2 格式，请从 GitHub Releases（v0.18.0 历史版本）下载独立工具 'xops-migrate'"
 uc.doctor.node_id_endpoint_mismatch: "节点 ID 包含与当前目标（{endpoint}）不符的过期端点或用户片段（{token}）"
 uc.doctor.global_proxy_hop_missing: "顶层全局 options.proxy 跳板 {hop} 未匹配任何托管节点"
 

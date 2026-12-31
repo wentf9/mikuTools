@@ -236,6 +236,30 @@ func findGraphNodeByID(g inventory.Graph, id inventory.NodeID) (inventory.Node, 
 	return zero, false
 }
 
+func fileCallsQualifiedSymbol(file *ast.File, pkgIdent, sym string) bool {
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if ok && id.Name == pkgIdent && sel.Sel.Name == sym {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func fileRefsQualifiedSymbol(file *ast.File, pkgIdent, sym string) bool {
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {

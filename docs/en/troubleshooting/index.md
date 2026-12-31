@@ -25,7 +25,7 @@ This guide covers common operational issues in XOps across configuration, vaults
   1. **Missing `~/.xops/config.yaml` (`not_configured`)**:
      - XOps no longer auto-bootstraps `config.yaml` on first write; only `init`, `config init`/`formats`/`schema`, standalone local `rz`/`sz` (`zmodem rz`/`sz`), `help`, `version`, `upgrade`, and `--help` run without `config.yaml`.
      - For a fresh setup, run **`xops init`** (or `xops init --store offline --unlock key_file` in non-interactive/CI environments) to create `config.yaml` and initialize the default vault.
-     - If a legacy `xops_config.yaml` is also detected, run **`xops-migrate plan`** and **`xops-migrate apply`** instead for a lossless upgrade.
+     - If a legacy `xops_config.yaml` is also detected, download the historical standalone `xops-migrate` binary (removed in `v0.19.0`) from [GitHub Releases](https://github.com/wentf9/xops-cli/releases) (`v0.17.0` / [`v0.18.0`](https://github.com/wentf9/xops-cli/releases/tag/v0.18.0)) and run **`xops-migrate plan`** and **`xops-migrate apply`** for a lossless upgrade (see [Upgrading from ≤ v0.16.0](../guide/migration)).
   2. **Legacy config or `legacy_config_detected`**:
      - XOps `v0.17.0+` reads `~/.xops/config.yaml` (override with `XOPS_HOME`) using strict `version: 2` validation and never loads legacy `<= v0.16.0` `xops_config.yaml` files (neither `< v0.12.0` nor `v0.12.0` – `v0.16.0`) or plaintext password keys.
      - Once migrated and verified, archive or remove the old `xops_config.yaml` to clear `legacy_config_detected`; see [Upgrading from ≤ v0.16.0](../guide/migration).

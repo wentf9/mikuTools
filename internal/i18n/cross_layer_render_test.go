@@ -219,7 +219,7 @@ func assertGateCustomNodeBilingualTemplates(t *testing.T, enLoc, zhLoc *Localize
 		{
 			name:     "doctor/legacy-config-detected",
 			err:      legacyConfigNode,
-			wantZh:   []string{"旧版配置文件", "xops-migrate"},
+			wantZh:   []string{"旧版配置文件", "xops-migrate", "GitHub Releases", "v0.18.0"},
 			forbidZh: []string{"legacy configuration file detected"},
 		},
 		{
