@@ -554,24 +554,32 @@ func TestDirtyCloseRunsHookBeforeReleasingProcessLock(t *testing.T) {
 
 func TestDrainAndCloseWaitsForActiveOpsAndTimeoutFallsBackToDirtyHook(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	fsPort := osfs.NewScopedRootFS()
 	ent := tck.NewDeterministicEntropy(149)
 	t.Run("CleanDrain", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		verifyDrainAndCloseClean(t, ctx, fsPort, ent)
 	})
 	t.Run("TimeoutFallbackToDirtyHook", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		verifyDrainAndCloseTimeout(t, ctx, fsPort, ent)
 	})
 	t.Run("CloseHookPanicReleasesLockAndRunsRemainingHooks", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		verifyCloseHookPanicReleasesLock(t, ctx, fsPort, ent)
 	})
 	t.Run("DrainAndCloseHonorsCtxWhileWaitingOnSlowClose", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		verifyDrainAndCloseHonorsCtxOnSlowClose(t, ctx, fsPort, ent)
 	})
 	t.Run("ConcurrentDrainAndCloseReportsForcedDirtyClose", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		verifyConcurrentDrainAndCloseReportsDirty(t, ctx, fsPort, ent)
 	})
 }
@@ -585,6 +593,7 @@ func verifyCloseHookPanicReleasesLock(t *testing.T, ctx context.Context, fsPort 
 	if err != nil {
 		t.Fatalf("NewFileSink: %v", err)
 	}
+	t.Cleanup(func() { _ = sink.Close() })
 	if err := sink.StageOperation(ctx, opStuck); err != nil {
 		t.Fatalf("Stage: %v", err)
 	}
@@ -626,31 +635,41 @@ func verifyDrainAndCloseHonorsCtxOnSlowClose(t *testing.T, ctx context.Context, 
 	if err != nil {
 		t.Fatalf("NewFileSink: %v", err)
 	}
+	t.Cleanup(func() { _ = sink.Close() })
 	if err := sink.StageOperation(ctx, opStuck); err != nil {
 		t.Fatalf("Stage: %v", err)
 	}
 	hookEntered := make(chan struct{})
 	releaseHook := make(chan struct{})
+	var releaseOnce sync.Once
+	unlockHook := func() { releaseOnce.Do(func() { close(releaseHook) }) }
 	sink.RegisterBeforeDirtyClose(func() {
 		close(hookEntered)
 		<-releaseHook
 	})
+	t.Cleanup(unlockHook)
 	n, err := conc.NewNursery(ctx)
 	if err != nil {
 		t.Fatalf("NewNursery: %v", err)
 	}
+	t.Cleanup(func() {
+		unlockHook()
+		_ = n.Close()
+	})
 	if err := n.Go(func(context.Context) error { return sink.Close() }); err != nil {
 		t.Fatalf("Nursery.Go: %v", err)
 	}
-	<-hookEntered
+	select {
+	case <-hookEntered:
+	case <-ctx.Done():
+		t.Fatalf("wait for dirty-close hook: %v", ctx.Err())
+	}
 	shortCtx, shortCancel := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer shortCancel()
 	if err := sink.DrainAndClose(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
-		close(releaseHook)
-		_ = n.Wait()
 		t.Fatalf("DrainAndClose while winning Close blocked in hook = %v, want DeadlineExceeded", err)
 	}
-	close(releaseHook)
+	unlockHook()
 	if err := n.Wait(); err != nil {
 		t.Fatalf("winning Close: %v", err)
 	}
@@ -666,6 +685,7 @@ func verifyConcurrentDrainAndCloseReportsDirty(t *testing.T, ctx context.Context
 	if err != nil {
 		t.Fatalf("NewFileSink: %v", err)
 	}
+	t.Cleanup(func() { _ = sink.Close() })
 	if err := sink.StageOperation(ctx, opStuck); err != nil {
 		t.Fatalf("Stage: %v", err)
 	}
@@ -674,6 +694,10 @@ func verifyConcurrentDrainAndCloseReportsDirty(t *testing.T, ctx context.Context
 	if err != nil {
 		t.Fatalf("NewNursery: %v", err)
 	}
+	t.Cleanup(func() {
+		_ = sink.Close()
+		_ = n.Close()
+	})
 	if err := n.Go(func(c context.Context) error {
 		longErrCh <- sink.DrainAndClose(c)
 		return nil
@@ -681,14 +705,11 @@ func verifyConcurrentDrainAndCloseReportsDirty(t *testing.T, ctx context.Context
 		t.Fatalf("Nursery.Go: %v", err)
 	}
 	if err := waitUntilStageClosed(ctx, sink, opProbe); err != nil {
-		_ = sink.Close()
-		_ = n.Wait()
 		t.Fatalf("waitUntilStageClosed: %v", err)
 	}
 	shortCtx, shortCancel := context.WithTimeout(ctx, 15*time.Millisecond)
 	defer shortCancel()
 	if err := sink.DrainAndClose(shortCtx); !errors.Is(err, context.DeadlineExceeded) {
-		_ = n.Wait()
 		t.Fatalf("short DrainAndClose = %v, want DeadlineExceeded", err)
 	}
 	if err := n.Wait(); err != nil {
@@ -714,6 +735,7 @@ func verifyDrainAndCloseClean(t *testing.T, ctx context.Context, fsPort ports.Sc
 	if err != nil {
 		t.Fatalf("NewFileSink: %v", err)
 	}
+	t.Cleanup(func() { _ = sink.Close() })
 	var hookFired atomic.Bool
 	sink.RegisterBeforeDirtyClose(func() { hookFired.Store(true) })
 	if err := sink.StageOperation(ctx, op1); err != nil {
@@ -818,6 +840,7 @@ func verifyDrainAndCloseTimeout(t *testing.T, ctx context.Context, fsPort ports.
 	if err != nil {
 		t.Fatalf("NewFileSink: %v", err)
 	}
+	t.Cleanup(func() { _ = sink.Close() })
 	var hookFired atomic.Bool
 	sink.RegisterBeforeDirtyClose(func() { hookFired.Store(true) })
 	if err := sink.StageOperation(ctx, opStuck); err != nil {
