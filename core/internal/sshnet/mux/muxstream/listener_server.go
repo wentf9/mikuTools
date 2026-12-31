@@ -18,10 +18,11 @@ type bridgedStream struct {
 	// conn 创建后不可变，底层 net.Conn 的并发 Read/Write/Close 由实现保证线程安全。
 	conn net.Conn
 
-	// 以下 3 个半关闭/生命周期字段一律在 listenerBridge.mu 下访问。
-	peerReadEOF       bool
-	clientWriteClosed bool
-	clientClosed      bool
+	// 以下 4 个半关闭/生命周期字段一律在 listenerBridge.mu 下访问。
+	peerReadEOF           bool
+	clientHalfCloseQueued bool
+	clientWriteClosed     bool
+	clientClosed          bool
 
 	// outMu 保护每流有界出站写缓冲队列（客户端 LstMsgData/LstMsgCloseWrite -> bs.conn），
 	// 由独立写协程消费，避免慢对端阻塞 readClientFrames 引发服务端队头死锁。
@@ -67,13 +68,16 @@ func (bs *bridgedStream) enqueueData(data []byte) bool {
 	return true
 }
 
-func (bs *bridgedStream) enqueueCloseWrite() {
+func (bs *bridgedStream) enqueueCloseWrite() bool {
 	bs.outMu.Lock()
+	enqueued := false
 	if !bs.outClosed && !bs.outCloseWrite {
 		bs.outCloseWrite = true
 		bs.outCond.Signal()
+		enqueued = true
 	}
 	bs.outMu.Unlock()
+	return enqueued
 }
 
 func (bs *bridgedStream) closeOutbound() {
@@ -275,6 +279,9 @@ func (b *listenerBridge) pumpAcceptedToMuxFrames(id uint32, bs *bridgedStream) {
 					b.closeAll()
 					return
 				}
+				if bs.suppressS2C.Load() {
+					return
+				}
 				b.failStreamAndNotify(id, bs)
 				return
 			}
@@ -325,6 +332,9 @@ func (b *listenerBridge) handlePeerReadDone(id uint32, bs *bridgedStream, readEr
 		if err := bs.emitS2CCloseWrite(b.fw, id); err != nil {
 			if b.fw.Failed() {
 				b.closeAll()
+				return
+			}
+			if bs.suppressS2C.Load() {
 				return
 			}
 			b.failStreamAndNotify(id, bs)
@@ -384,6 +394,39 @@ func (b *listenerBridge) abortStreamOnOverflow(id uint32, bs *bridgedStream) {
 	_ = bs.conn.Close()
 }
 
+func (b *listenerBridge) markClientHalfCloseQueued(id uint32, bs *bridgedStream) {
+	b.mu.Lock()
+	if b.streams[id] == bs && !bs.clientClosed {
+		bs.clientHalfCloseQueued = true
+	}
+	b.mu.Unlock()
+}
+
+// handleClientClose 处理客户端 LstMsgClose：
+//   - 若客户端已先入队 LstMsgCloseWrite 且出站写协程尚未完成半关闭（clientHalfCloseQueued && !clientWriteClosed），
+//     仅抑制后续 S2C 帧并保留流在 b.streams 中的跟踪（确保 closeAll 停机仍可立即中止慢对端），
+//     由 pumpClientToPeer 排空已入队 outChunks 并执行 CloseWrite 后在 handleClientHalfClose 中关闭 bs.conn。
+//   - 若客户端未先发送 LstMsgCloseWrite（异常中止/溢出拒绝）或出站半关闭已完成，则立即丢弃队列并关闭 bs.conn。
+func (b *listenerBridge) handleClientClose(id uint32) {
+	b.mu.Lock()
+	bs := b.streams[id]
+	if bs == nil || bs.clientClosed {
+		b.mu.Unlock()
+		return
+	}
+	bs.clientClosed = true
+	bs.suppressS2C.Store(true)
+	deferClose := bs.clientHalfCloseQueued && !bs.clientWriteClosed
+	if !deferClose {
+		delete(b.streams, id)
+	}
+	b.mu.Unlock()
+	if !deferClose {
+		bs.closeOutbound()
+		_ = bs.conn.Close()
+	}
+}
+
 func (b *listenerBridge) removeAndCloseStream(id uint32) {
 	b.mu.Lock()
 	bs := b.streams[id]
@@ -418,6 +461,9 @@ func (b *listenerBridge) dispatchClientFrame(msgType uint32, body []byte) {
 	}
 	b.mu.Lock()
 	bs := b.streams[id]
+	if bs != nil && bs.clientClosed {
+		bs = nil
+	}
 	b.mu.Unlock()
 	if bs == nil {
 		return
@@ -430,9 +476,11 @@ func (b *listenerBridge) dispatchClientFrame(msgType uint32, body []byte) {
 			}
 		}
 	case LstMsgCloseWrite:
-		bs.enqueueCloseWrite()
+		if bs.enqueueCloseWrite() {
+			b.markClientHalfCloseQueued(id, bs)
+		}
 	case LstMsgClose:
-		b.removeAndCloseStream(id)
+		b.handleClientClose(id)
 	}
 }
 
@@ -447,13 +495,14 @@ func (b *listenerBridge) handleClientHalfClose(id uint32, bs *bridgedStream) {
 	}
 	b.mu.Lock()
 	bs.clientWriteClosed = true
-	done := bs.peerReadEOF || !hasHalfClose
+	done := bs.peerReadEOF || bs.clientClosed || !hasHalfClose
 	needConnClose := false
 	if done && b.streams[id] == bs {
 		delete(b.streams, id)
 		needConnClose = true
 	}
-	// 当对端读侧早已 EOF 或底层连接不支持半关闭时，对称回发 LstMsgClose，确保客户端及时回收流。
+	// 当对端读侧早已 EOF、客户端已关闭或底层连接不支持半关闭时，关闭底层连接；
+	// 仅在客户端尚未发送 LstMsgClose 时对称回发 LstMsgClose，确保客户端及时回收流。
 	sendClose := done && !bs.clientClosed
 	b.mu.Unlock()
 	if needConnClose {

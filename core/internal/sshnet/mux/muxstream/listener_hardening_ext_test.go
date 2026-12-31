@@ -1881,3 +1881,387 @@ func verifyClientHalfCloseEdgeCase(t *testing.T, useCloseWriteErrConn bool) {
 		t.Fatalf("handleClientHalfClose 边界测试失败 (useCloseWriteErrConn=%v): %v", useCloseWriteErrConn, err)
 	}
 }
+
+type gatedWritePeerConn struct {
+	net.Conn
+	mu               sync.Mutex
+	written          bytes.Buffer
+	writeEntered     chan struct{}
+	enterOnce        sync.Once
+	allowWrite       chan struct{}
+	readRelease      chan struct{}
+	readPayload      []byte
+	readReturned     chan struct{}
+	readReturnOnce   sync.Once
+	closeWriteCalled atomic.Bool
+	closeWriteBefore atomic.Bool
+	closedCh         chan struct{}
+	closeOnce        sync.Once
+}
+
+func newGatedWritePeerConn(readPayload []byte) *gatedWritePeerConn {
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return &gatedWritePeerConn{
+		Conn:         c1,
+		writeEntered: make(chan struct{}),
+		allowWrite:   make(chan struct{}),
+		readRelease:  make(chan struct{}),
+		readPayload:  append([]byte(nil), readPayload...),
+		readReturned: make(chan struct{}),
+		closedCh:     make(chan struct{}),
+	}
+}
+
+func (c *gatedWritePeerConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.readRelease:
+		c.mu.Lock()
+		payload := c.readPayload
+		c.readPayload = nil
+		c.mu.Unlock()
+		c.readReturnOnce.Do(func() { close(c.readReturned) })
+		if len(payload) > 0 {
+			n := copy(p, payload)
+			return n, nil
+		}
+		return 0, io.EOF
+	case <-c.closedCh:
+		return 0, net.ErrClosed
+	}
+}
+
+func (c *gatedWritePeerConn) Write(p []byte) (int, error) {
+	c.enterOnce.Do(func() { close(c.writeEntered) })
+	select {
+	case <-c.allowWrite:
+	case <-c.closedCh:
+		return 0, net.ErrClosed
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	select {
+	case <-c.closedCh:
+		return 0, net.ErrClosed
+	default:
+	}
+	return c.written.Write(p)
+}
+
+func (c *gatedWritePeerConn) CloseWrite() error {
+	c.closeWriteCalled.Store(true)
+	select {
+	case <-c.closedCh:
+	default:
+		c.closeWriteBefore.Store(true)
+	}
+	return nil
+}
+
+func (c *gatedWritePeerConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closedCh) })
+	return c.Conn.Close()
+}
+
+func (c *gatedWritePeerConn) writtenString() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.written.String()
+}
+
+// Wrap only net.Conn methods so plainConnOnly does NOT satisfy muxstream.HalfWriteCloser.
+type plainConnOnly struct {
+	inner *gatedWritePeerConn
+}
+
+func (p plainConnOnly) Read(b []byte) (int, error)         { return p.inner.Read(b) }
+func (p plainConnOnly) Write(b []byte) (int, error)        { return p.inner.Write(b) }
+func (p plainConnOnly) Close() error                       { return p.inner.Close() }
+func (p plainConnOnly) LocalAddr() net.Addr                { return p.inner.LocalAddr() }
+func (p plainConnOnly) RemoteAddr() net.Addr               { return p.inner.RemoteAddr() }
+func (p plainConnOnly) SetDeadline(t time.Time) error      { return p.inner.SetDeadline(t) }
+func (p plainConnOnly) SetReadDeadline(t time.Time) error  { return p.inner.SetReadDeadline(t) }
+func (p plainConnOnly) SetWriteDeadline(t time.Time) error { return p.inner.SetWriteDeadline(t) }
+
+func waitReadClientFramesBarrier(
+	ctx context.Context,
+	ln *chanListener,
+	fw *muxstream.SyncFrameWriter,
+	rec *s2cWireRecorder,
+) error {
+	barrierSrv, barrierPeer := net.Pipe()
+	defer func() { _ = barrierPeer.Close() }()
+	ln.enqueue(barrierSrv)
+	var barrierID uint32
+	select {
+	case barrierID = <-rec.acceptCh:
+	case <-ctx.Done():
+		return errors.New("等待 barrier 流 LstMsgAccept 超时")
+	}
+	if err := fw.Write(muxstream.LstMsgData, muxstream.AppendBytes(muxstream.AppendU32(nil, barrierID), []byte("sync"))); err != nil {
+		return err
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(barrierPeer, buf); err != nil {
+		return fmt.Errorf("barrier 流等待服务端排空 readClientFrames 失败: %w", err)
+	}
+	_ = fw.Write(muxstream.LstMsgClose, muxstream.AppendU32(nil, barrierID))
+	return nil
+}
+
+func assertZeroS2CFramesForStream(t *testing.T, frames []capturedWireFrame, id uint32) {
+	t.Helper()
+	for idx, f := range frames {
+		if f.streamID == id {
+			t.Fatalf("流 %d 在客户端 LstMsgClose 抑制后出现非法 S2C 帧 #%d (type=%#x)", id, idx, f.msgType)
+		}
+	}
+}
+
+func TestMuxStream_ListenerBridgeGracefulCloseFlushAndAbruptAbort(t *testing.T) {
+	t.Run("GracefulCloseWriteThenCloseFlushesQueuedDataAndSuppressesS2C", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		verifyGracefulCloseFlushScenario(t, nil, false, true)
+	})
+	t.Run("GracefulCloseFlushSurvivesPeerDataDuringDrain", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		verifyGracefulCloseFlushScenario(t, []byte("late-peer-data"), true, true)
+	})
+	t.Run("GracefulCloseFlushSurvivesPeerEOFDuringDrain", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		verifyGracefulCloseFlushScenario(t, nil, true, true)
+	})
+	t.Run("GracefulCloseOnNonHalfWriteCloserFlushesWithoutS2CClose", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		verifyGracefulCloseFlushScenario(t, nil, false, false)
+	})
+	t.Run("AbruptCloseWithoutCloseWriteAbortsStalledPeerPromptly", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		verifyAbruptCloseAbortsStalledPeer(t)
+	})
+	t.Run("BridgeShutdownAbortsStalledGracefulDrainPromptly", func(t *testing.T) {
+		defer goleak.VerifyNone(t)
+		verifyBridgeShutdownAbortsStalledGracefulDrain(t)
+	})
+}
+
+func verifyGracefulCloseFlushScenario(t *testing.T, peerReadPayload []byte, releasePeerReadBeforeFlush, supportHalfClose bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ln := newChanListener(4)
+	cliPipe, srvPipe := net.Pipe()
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+	rec := newS2CWireRecorder(4)
+	peer := newGatedWritePeerConn(peerReadPayload)
+
+	var streamID uint32
+	err := conc.RunWait(ctx, func(_ context.Context, n *conc.Nursery) error {
+		if gErr := n.Go(func(context.Context) error {
+			muxstream.ServeListenerBridge(bridgeCtx, srvPipe, ln)
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+		defer cancelBridge()
+		defer func() { _ = cliPipe.Close() }()
+
+		if gErr := n.Go(func(context.Context) error {
+			rec.run(cliPipe)
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+
+		var acceptedConn net.Conn = peer
+		if !supportHalfClose {
+			acceptedConn = plainConnOnly{inner: peer}
+		}
+		ln.enqueue(acceptedConn)
+		select {
+		case streamID = <-rec.acceptCh:
+		case <-ctx.Done():
+			return errors.New("等待 LstMsgAccept 超时")
+		}
+		fw := muxstream.NewSyncFrameWriter(cliPipe)
+		if err := sendPausedGracefulCloseBurst(ctx, ln, fw, rec, peer, streamID); err != nil {
+			return err
+		}
+		if releasePeerReadBeforeFlush {
+			close(peer.readRelease)
+			select {
+			case <-peer.readReturned:
+			case <-ctx.Done():
+				return errors.New("等待对端 Read 返回超时")
+			}
+		}
+		close(peer.allowWrite)
+		select {
+		case <-peer.closedCh:
+		case <-ctx.Done():
+			return errors.New("等待优雅排空完成后关闭对端连接超时")
+		}
+		cancelBridge()
+		_ = cliPipe.Close()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("优雅关闭排空回归测试失败: %v", err)
+	}
+	if got := peer.writtenString(); got != "chunk-1-chunk-2-tail" {
+		t.Fatalf("优雅关闭排空后写入对端载荷失配: got=%q want=%q", got, "chunk-1-chunk-2-tail")
+	}
+	if supportHalfClose && (!peer.closeWriteCalled.Load() || !peer.closeWriteBefore.Load()) {
+		t.Fatalf("支持半关闭的对端必须在 Close 前完成 CloseWrite (called=%v beforeClose=%v)",
+			peer.closeWriteCalled.Load(), peer.closeWriteBefore.Load())
+	}
+	assertZeroS2CFramesForStream(t, rec.snapshot(), streamID)
+}
+
+func sendPausedGracefulCloseBurst(
+	ctx context.Context,
+	ln *chanListener,
+	fw *muxstream.SyncFrameWriter,
+	rec *s2cWireRecorder,
+	peer *gatedWritePeerConn,
+	id uint32,
+) error {
+	if err := fw.Write(muxstream.LstMsgData, muxstream.AppendBytes(muxstream.AppendU32(nil, id), []byte("chunk-1-"))); err != nil {
+		return err
+	}
+	select {
+	case <-peer.writeEntered:
+	case <-ctx.Done():
+		return errors.New("等待 pumpClientToPeer 进入 Write 超时")
+	}
+	if err := fw.Write(muxstream.LstMsgData, muxstream.AppendBytes(muxstream.AppendU32(nil, id), []byte("chunk-2-tail"))); err != nil {
+		return err
+	}
+	if err := fw.Write(muxstream.LstMsgCloseWrite, muxstream.AppendU32(nil, id)); err != nil {
+		return err
+	}
+	if err := fw.Write(muxstream.LstMsgClose, muxstream.AppendU32(nil, id)); err != nil {
+		return err
+	}
+	// FIFO barrier: guarantee readClientFrames has finished processing LstMsgClose(id)
+	// before the caller unblocks pumpClientToPeer.
+	return waitReadClientFramesBarrier(ctx, ln, fw, rec)
+}
+
+func verifyAbruptCloseAbortsStalledPeer(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ln := newChanListener(2)
+	cliPipe, srvPipe := net.Pipe()
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+	rec := newS2CWireRecorder(2)
+	peer := newGatedWritePeerConn(nil)
+
+	var streamID uint32
+	err := conc.RunWait(ctx, func(_ context.Context, n *conc.Nursery) error {
+		if gErr := n.Go(func(context.Context) error {
+			muxstream.ServeListenerBridge(bridgeCtx, srvPipe, ln)
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+		defer cancelBridge()
+		defer func() { _ = cliPipe.Close() }()
+
+		if gErr := n.Go(func(context.Context) error {
+			rec.run(cliPipe)
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+
+		ln.enqueue(peer)
+		streamID = <-rec.acceptCh
+		fw := muxstream.NewSyncFrameWriter(cliPipe)
+		if err := fw.Write(muxstream.LstMsgData, muxstream.AppendBytes(muxstream.AppendU32(nil, streamID), []byte("stalled-1"))); err != nil {
+			return err
+		}
+		<-peer.writeEntered
+		if err := fw.Write(muxstream.LstMsgData, muxstream.AppendBytes(muxstream.AppendU32(nil, streamID), []byte("stalled-2"))); err != nil {
+			return err
+		}
+		// Send LstMsgClose WITHOUT LstMsgCloseWrite: must abort the stalled peer promptly.
+		if err := fw.Write(muxstream.LstMsgClose, muxstream.AppendU32(nil, streamID)); err != nil {
+			return err
+		}
+		select {
+		case <-peer.closedCh:
+		case <-ctx.Done():
+			return errors.New("未先发 CloseWrite 的异常 LstMsgClose 未立即中止慢对端")
+		}
+		cancelBridge()
+		_ = cliPipe.Close()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("异常 LstMsgClose 立即中止慢对端验证失败: %v", err)
+	}
+	assertZeroS2CFramesForStream(t, rec.snapshot(), streamID)
+}
+
+func verifyBridgeShutdownAbortsStalledGracefulDrain(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ln := newChanListener(4)
+	cliPipe, srvPipe := net.Pipe()
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+	rec := newS2CWireRecorder(4)
+	peer := newGatedWritePeerConn(nil)
+	bridgeDone := make(chan struct{})
+
+	err := conc.RunWait(ctx, func(_ context.Context, n *conc.Nursery) error {
+		if gErr := n.Go(func(context.Context) error {
+			defer close(bridgeDone)
+			muxstream.ServeListenerBridge(bridgeCtx, srvPipe, ln)
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+		defer cancelBridge()
+		defer func() { _ = cliPipe.Close() }()
+
+		if gErr := n.Go(func(context.Context) error {
+			rec.run(cliPipe)
+			return nil
+		}); gErr != nil {
+			return gErr
+		}
+
+		ln.enqueue(peer)
+		streamID := <-rec.acceptCh
+		fw := muxstream.NewSyncFrameWriter(cliPipe)
+		if err := sendPausedGracefulCloseBurst(ctx, ln, fw, rec, peer, streamID); err != nil {
+			return err
+		}
+		// Never release peer.allowWrite: bridge shutdown (closeAll) must abort the stalled drain promptly.
+		cancelBridge()
+		select {
+		case <-peer.closedCh:
+		case <-ctx.Done():
+			return errors.New("桥接停机 closeAll 未中止阻塞在优雅排空中的慢对端")
+		}
+		select {
+		case <-bridgeDone:
+		case <-ctx.Done():
+			return errors.New("桥接停机后 ServeListenerBridge 挂死")
+		}
+		_ = cliPipe.Close()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("桥接停机中止阻塞优雅排空验证失败: %v", err)
+	}
+}

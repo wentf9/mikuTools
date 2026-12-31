@@ -611,7 +611,7 @@
         "abstract_summary": "双进程 xops-stream-mux 远端监听多流复用桥：双向帧序互斥、原子封口与三重对抗队头阻塞（HOL）免疫。",
         "protocol_seams": [
           "客户端 c.mu -> l.mu -> writeMu 与 closeQueueMu -> writeMu 锁边界",
-          "服务端 s2cMu -> b.mu -> s2cMu 与 popOutbound -> writeAllToPeer 锁边界",
+          "服务端 s2cMu -> b.mu -> s2cMu、popOutbound -> writeAllToPeer 与优雅半关闭排空（LstMsgCloseWrite -> LstMsgClose 抑制 S2C 并延后关流至 handleClientHalfClose）边界",
           "SyncFrameWriter.WriteFinal 原子写 LstMsgListenerClosed 并封口",
           "双进程零窥视：仅通过本地状态与管道 EOF/EPIPE 边界交互"
         ],
@@ -662,7 +662,8 @@
           "expected_constants": {
             "Profile": "concurrency",
             "AcceptBlocksReadLoop": "FALSE",
-            "UnlockedWriteAfterClose": "FALSE"
+            "UnlockedWriteAfterClose": "FALSE",
+            "CloseAbortsGracefulDrain": "FALSE"
           },
           "budget_notes": "Decoupled per-stream budgets (MaxS2CChunks=2 > MaxBufChunks=1, MaxWriteChunks=2 > MaxSrvOutBuf=1) guarantee Write-vs-pushData-overflow and SrvPumpEmit-vs-SrvPumpOutOverflow reachability."
         },
@@ -687,7 +688,8 @@
           "expected_constants": {
             "Profile": "hol",
             "AcceptBlocksReadLoop": "FALSE",
-            "UnlockedWriteAfterClose": "FALSE"
+            "UnlockedWriteAfterClose": "FALSE",
+            "CloseAbortsGracefulDrain": "FALSE"
           },
           "budget_notes": "3-stream adversarial HOL liveness profile (NextHOL, omitting shutdown/close/error/overflow) stalling CliAppAccept, SrvPumpOutPop/WriteOk(1), and CliAppRead(1) simultaneously; by pigeonhole, Stream-2 active I/O and acceptCh overflow execute in disjoint branches, and 7/8 safety invariants are trivial/guard-untested here (only NoDataAfterCloseWrite exercises its lock guard; all 8/8 are non-vacuous single-stream in MuxListenerBridge.cfg)."
         }
@@ -717,6 +719,18 @@
           ],
           "go_test_refs": [
             "core/internal/sshnet/mux/muxstream/listener_hardening_ext_test.go::TestMuxStream_WireOrderingWriteCloseAndOverflow"
+          ]
+        },
+        {
+          "cfg": "MuxListenerBridge_GracefulDropHazard.cfg",
+          "expected_property": "NoGracefulOutboundDropOnClose",
+          "property_kind": "Action property",
+          "fault_constant": "CloseAbortsGracefulDrain",
+          "go_fix_refs": [
+            "core/internal/sshnet/mux/muxstream/listener_server.go"
+          ],
+          "go_test_refs": [
+            "core/internal/sshnet/mux/muxstream/listener_hardening_ext_test.go::TestMuxStream_ListenerBridgeGracefulCloseFlushAndAbruptAbort"
           ]
         }
       ]

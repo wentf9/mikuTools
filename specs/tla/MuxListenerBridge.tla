@@ -17,7 +17,7 @@
  *        pumpAcceptedToMuxFrames, pumpClientToPeer decoupled popOutbound vs writeAllToPeer,
  *        handlePeerReadDone/completePeerReadEOF split across s2cMu -> b.mu -> s2cMu,
  *        handleClientHalfClose split across b.mu -> s2cMu,
- *        failStreamAndNotify/abortStreamOnOverflow/removeAndCloseStream,
+ *        failStreamAndNotify/abortStreamOnOverflow/handleClientClose/removeAndCloseStream,
  *        readClientFrames/dispatchClientFrame)
  *   - core/internal/sshnet/mux/muxstream/listener_client.go
  *       (RemoteListener, Accept re-check on close, closeConnOnly/drainAcceptQueue,
@@ -50,7 +50,7 @@
  *       only NoDataAfterCloseWrite exercises its lock guard there, while all 8/8 are non-vacuous
  *       in MuxListenerBridge.cfg).
  *
- * Configurable historical hazard switches (BOTH pre-fix hazards are FIXED in Go;
+ * Configurable historical hazard switches (ALL THREE pre-fix hazards are FIXED in Go;
  * the TRUE switches remain as regression counterexample proofs):
  *   - AcceptBlocksReadLoop:
  *       FALSE -> non-blocking acceptCh handoff + bounded closeQueue/closeSenderLoop +
@@ -61,6 +61,13 @@
  *                across Close() and overflow closeSenderLoop
  *       TRUE  -> historical pre-fix hazard (Write checks closed without holding writeMu
  *                across fw.Write, allowing LstMsgData after LstMsgClose / LstMsgCloseWrite)
+ *   - CloseAbortsGracefulDrain:
+ *       FALSE -> LstMsgClose after enqueued LstMsgCloseWrite suppresses S2C and keeps the
+ *                stream tracked so pumpClientToPeer finishes flushing outChunks + CloseWrite
+ *                before closing bs.conn (while abrupt LstMsgClose without CloseWrite and
+ *                bridge closeAll still abort stalled peers immediately)
+ *       TRUE  -> historical pre-fix hazard (LstMsgClose immediately calls bs.closeOutbound()
+ *                and bs.conn.Close(), discarding queued outChunks and CloseWrite)
  *
  * Non-vacuous protocol & concurrency guarantees:
  *   - Zero cross-process telepathy: Server and Client inspect ONLY their own local
@@ -92,7 +99,8 @@ CONSTANTS
     MaxWireLen,               \* Bounded wire channel depth (2 for pipelined multi-frame wires)
     Profile,                  \* "concurrency" (full single-stream races/faults) or "hol" (3-stream HOL)
     AcceptBlocksReadLoop,     \* FALSE = current Go fix; TRUE = historical HOL deadlock
-    UnlockedWriteAfterClose   \* FALSE = current Go fix; TRUE = historical write-after-close race
+    UnlockedWriteAfterClose,  \* FALSE = current Go fix; TRUE = historical write-after-close race
+    CloseAbortsGracefulDrain  \* FALSE = current Go fix; TRUE = historical LstMsgClose dropping graceful drain
 
 ASSUME StreamIDs /= {}
 ASSUME \A s \in StreamIDs : s \in 1..Cardinality(StreamIDs)
@@ -106,6 +114,7 @@ ASSUME MaxWireLen \in Nat /\ MaxWireLen >= 2
 ASSUME Profile \in {"concurrency", "hol"}
 ASSUME AcceptBlocksReadLoop \in BOOLEAN
 ASSUME UnlockedWriteAfterClose \in BOOLEAN
+ASSUME CloseAbortsGracefulDrain \in BOOLEAN
 
 MaxStreamID         == Cardinality(StreamIDs)
 MaxActiveAppStreams == 2      \* Client-local worker concurrency cap (allows 2-stream full-duplex I/O)
@@ -176,10 +185,10 @@ cliVars  == <<cli, cliS>>
 SrvStreamDead(st) ==
     st.state = "closed" /\ st.readOp = "done" /\ st.writeOp = "done" /\ st.outFlag = "closed"
 
-\* Release dead *bridgedStream fields (NEVER touches obs); also zero budget once closed or peerEOF.
+\* Release dead *bridgedStream fields (NEVER touches obs or monotonic cliWC); also zero budget once closed or peerEOF.
 GCSrvStream(st) ==
     IF SrvStreamDead(st) THEN
-        [st EXCEPT !.peerEOF = FALSE, !.cliWC = FALSE, !.s2cSent = "none",
+        [st EXCEPT !.peerEOF = FALSE, !.s2cSent = "none",
                    !.suppress = FALSE, !.budget = 0]
     ELSE IF st.state = "closed" \/ st.peerEOF THEN
         [st EXCEPT !.budget = 0]
@@ -374,10 +383,14 @@ SrvPumpEmit(s, kind) ==
                /\ srvS' = [srvS EXCEPT ![s] = [@ EXCEPT !.readOp = nextOp, !.s2cSent = nextSent]]
                /\ EmitS2C(kind, s)
                /\ UNCHANGED <<c2sWire, srv>>
-       ELSE
-           \* emitS2CData/CloseWrite returned net.ErrClosed -> failStreamAndNotify
-           /\ srvS' = [srvS EXCEPT ![s] = GCSrvStream([DetachSrvStream(st) EXCEPT !.readOp = "done"])]
+       ELSE IF st.suppress THEN
+           \* Client closed (suppressS2C): stop S2C pump without aborting graceful outbound drain.
+           /\ srvS' = [srvS EXCEPT ![s] = GCSrvStream([st EXCEPT !.readOp = "done", !.budget = 0])]
            /\ UNCHANGED <<wireVars, srv>>
+       ELSE                                                                \* cov:profile-concurrency-only-start
+           \* emitS2CData/CloseWrite returned net.ErrClosed (s2cCloseSent or fw.Close) -> failStreamAndNotify
+           /\ srvS' = [srvS EXCEPT ![s] = GCSrvStream([DetachSrvStream(st) EXCEPT !.readOp = "done"])]
+           /\ UNCHANGED <<wireVars, srv>>                                  \* cov:profile-concurrency-only-end
     /\ UNCHANGED cliVars
 
 \* Server pumpAcceptedToMuxFrames EOF Phase 1: bs.conn.Read returns io.EOF (before s2cMu).
@@ -428,7 +441,7 @@ SrvRecvClientFrame ==
            st == srvS[s]
        IN
        /\ c2sWire' = Tail(c2sWire)
-       /\ IF st.state /= "open" \/ (f.kind \in DataOrCW /\ st.outFlag /= "open") THEN
+       /\ IF st.state /= "open" \/ st.suppress \/ (f.kind \in DataOrCW /\ st.outFlag /= "open") THEN
               UNCHANGED srvS                                               \* cov:profile-concurrency-only
           ELSE IF f.kind = "Data" THEN
               IF st.outBuf < MaxSrvOutBuf THEN
@@ -439,9 +452,15 @@ SrvRecvClientFrame ==
                                                         !.state = "closed", !.budget = 0]] \* cov:profile-concurrency-only-end
           ELSE IF f.kind = "CloseWrite" THEN
               srvS' = [srvS EXCEPT ![s].outFlag = "cw"]
-          ELSE \* f.kind = "Close" -> removeAndCloseStream(s) (NEVER mutates obs!)
-              srvS' = [srvS EXCEPT ![s] = GCSrvStream([DetachSrvStream(st) EXCEPT
-                  !.suppress = TRUE, !.readOp = IF @ = "idle" THEN "done" ELSE @])]
+          ELSE \* f.kind = "Close" -> handleClientClose(s) (NEVER mutates obs!)
+              IF ~CloseAbortsGracefulDrain /\ st.outFlag = "cw" /\ ~st.cliWC THEN \* cov:profile-concurrency-only-start
+                  \* Graceful outbound drain in progress: suppress S2C, keep stream tracked so
+                  \* pumpClientToPeer drains outChunks + CloseWrite and closeAll() can still abort.
+                  srvS' = [srvS EXCEPT ![s].suppress = TRUE]               \* cov:profile-concurrency-only-end
+              ELSE
+                  \* Abrupt close (or pre-fix CloseAbortsGracefulDrain hazard): wipe outChunks & close.
+                  srvS' = [srvS EXCEPT ![s] = GCSrvStream([DetachSrvStream(st) EXCEPT
+                      !.suppress = TRUE, !.readOp = IF @ = "idle" THEN "done" ELSE @])]
     /\ UNCHANGED <<s2cWire, obs, srv, cliVars>>
 
 \* Server readClientFrames sees io.EOF on b.conn after draining c2sWire -> defer b.closeAll().
@@ -478,11 +497,13 @@ SrvPumpOutOverflow(s) ==
     /\ UNCHANGED <<wireVars, srv, cliVars>>
 
 \* Server pumpClientToPeer drains queued CloseWrite -> handleClientHalfClose Lock 1 (b.mu).
-\* If peerEOF, detaches b.streams[s] and hands off to SrvHalfCloseEmitClose (Lock 2: s2cMu).
+\* If peerEOF or client already closed (suppress), detaches b.streams[s] & closes bs.conn;
+\* emits S2C Close only when ~suppress.
 SrvPumpOutCloseWrite(s) ==
     LET st == srvS[s]
-        base == IF st.peerEOF THEN
+        base == IF st.peerEOF \/ st.suppress THEN
                     [st EXCEPT !.state = IF @ = "open" THEN "closed" ELSE @,
+                               !.readOp = IF st.suppress /\ @ = "idle" THEN "done" ELSE @, \* cov:profile-concurrency-only
                                !.writeOp = IF ~st.suppress THEN "emit_close" ELSE "done"]
                 ELSE [st EXCEPT !.writeOp = "done"]
     IN
@@ -869,6 +890,19 @@ NoS2CFrameAfterListenerClosed  == ~obs.postClosedBad
 NoHOLDeadlockState ==
     ~(cli.blockedOn /= 0 /\ Len(cli.acceptCh) = AcceptChCap
       /\ \E s \in cli.accepted : cliS[s].buf = 0 /\ ~cliS[s].eof /\ ~cliS[s].closed)
+
+\* 4. Server graceful half-close drain safety (CloseAbortsGracefulDrain = FALSE):
+\*    Once LstMsgCloseWrite is enqueued (outFlag = "cw" /\ ~cliWC), non-error/non-shutdown
+\*    transitions (including client LstMsgClose and suppressed S2C pump exits) must never
+\*    discard queued outChunks or drop CloseWrite before handleClientHalfClose completes.
+NoGracefulOutboundDropOnClose ==
+    [][\A s \in StreamIDs :
+        (srvS[s].state = "open" /\ srvS[s].outFlag = "cw" /\ ~srvS[s].cliWC
+         /\ ~srv'.closed /\ srvS'[s].readOp /= "emit_close" /\ srvS'[s].writeOp /= "emit_close")
+        => \/ (srvS'[s].outFlag = "cw"
+               /\ (srvS'[s].outBuf = srvS[s].outBuf
+                   \/ (srvS'[s].outBuf + 1 = srvS[s].outBuf /\ srvS'[s].writeOp = "writing")))
+           \/ (srvS'[s].cliWC /\ srvS[s].outBuf = 0 /\ srvS[s].writeOp = "idle")]_vars
 
 \* ---------------------------------------------------------------------------
 \* Temporal / Liveness Properties
