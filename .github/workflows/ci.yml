@@ -208,7 +208,7 @@ jobs:
 
       - name: golangci-lint (tools/xopsvet)
         if: needs.detect.outputs.has_xopsvet == 'true'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           GOWORK: off
         with:
@@ -218,7 +218,7 @@ jobs:
 
       - name: golangci-lint (core)
         if: needs.detect.outputs.has_core == 'true'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           GOWORK: off
         with:
@@ -228,7 +228,7 @@ jobs:
 
       - name: golangci-lint (root CLI)
         if: needs.detect.outputs.has_root == 'true'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15
           args: --max-issues-per-linter=0 --max-same-issues=0 ./...
@@ -262,7 +262,7 @@ jobs:
 
       - name: golangci-lint (core, GOOS=${{ matrix.goos }})
         if: needs.detect.outputs.has_core == 'true'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           GOWORK: off
           GOOS: ${{ matrix.goos }}
@@ -276,7 +276,7 @@ jobs:
 
       - name: golangci-lint (root CLI, GOOS=${{ matrix.goos }})
         if: needs.detect.outputs.has_root == 'true'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: amd64
